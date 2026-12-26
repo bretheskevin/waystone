@@ -3,7 +3,7 @@
 
 use crate::error::CmdError;
 use crate::progress::TauriSink;
-use crate::state::{AppState, HeldSession};
+use crate::state::{AppState, HeldSession, drop_off_runtime};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -574,7 +574,13 @@ pub async fn setup(
         if keeps_server(&result) {
             let mut config = state.config.lock().await;
             let next = with_server(&config, server_url, username);
-            state.save_config(&next)?;
+            if let Err(e) = state.save_config(&next) {
+                // The new session must not be dropped here, on the async runtime.
+                if let Ok((creds, _)) = result {
+                    drop_off_runtime(creds);
+                }
+                return Err(e.into());
+            }
             *config = next;
         }
         let (creds, outcome) = result?;
@@ -967,10 +973,7 @@ pub async fn save_settings(
         match effect {
             SettingsEffect::ClearSession => state.forget_session().await,
             SettingsEffect::RebuildCreds(password) => {
-                let Some(session) = state.held_session().await else {
-                    return Err(CmdError::locked());
-                };
-                let vault = session.vault.clone();
+                let vault = require_session(&state).await?.vault.clone();
                 let creds = actions::rebuild_creds(
                     &config.server_url,
                     config.username.clone(),

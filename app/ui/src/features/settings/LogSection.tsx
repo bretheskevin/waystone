@@ -1,10 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { api, logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { reportFailure } from "@/lib/notify";
 import { openFolder } from "@/lib/openFolder";
 
 export function LogSection({ logDir, onLoggedOut }: { logDir: string; onLoggedOut: () => void }) {
@@ -15,10 +14,7 @@ export function LogSection({ logDir, onLoggedOut }: { logDir: string; onLoggedOu
       logUi("info", "logged out");
       onLoggedOut();
     },
-    onError: (err) => {
-      logUi("error", `logout failed: ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
-    },
+    onError: (err) => reportFailure("logout", err),
   });
 
   return (

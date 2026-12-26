@@ -13,7 +13,7 @@ import {
 import { useSelection } from "@/features/shell/selection";
 import { SYNC_MODES, useSyncStore, useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { reportFailure } from "@/lib/notify";
 import { keys, resetPerTargetCaches } from "@/lib/queries";
 import { conflictsWithoutTarget, scansWithoutTarget, shiftedTargetId } from "@/lib/scans";
 import type { ConflictScan, SaveRow, Target, TargetScan } from "@/lib/types";
@@ -52,10 +52,7 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
       if (active !== "all") onChange(shiftedTargetId(active, t.id) ?? "all");
       toast.success(`Removed ${t.name}.`);
     },
-    onError: (err, t) => {
-      logUi("error", `source remove failed (id=${t.id}): ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
-    },
+    onError: (err, t) => reportFailure(`source remove (id=${t.id})`, err),
   });
 
   const rescan = useMutation({
@@ -67,10 +64,7 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
       );
       qc.invalidateQueries({ queryKey: keys.conflicts });
     },
-    onError: (err, t) => {
-      logUi("error", `source rescan failed (id=${t.id}): ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
-    },
+    onError: (err, t) => reportFailure(`source rescan (id=${t.id})`, err),
   });
 
   return (

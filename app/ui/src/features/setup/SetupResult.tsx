@@ -2,7 +2,7 @@ import { toast } from "sonner";
 import { TitleBlock } from "@/components/TitleBlock";
 import { Button } from "@/components/ui/button";
 import { api, logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { reportFailure } from "@/lib/notify";
 import type { SetupOutcome } from "@/lib/types";
 
 type Props = { outcome: SetupOutcome; onDone: () => void };
@@ -41,8 +41,7 @@ export function SetupResult({ outcome, onDone }: Props) {
       logUi("info", "recovery key saved to file");
       toast.success(`Saved to ${path}`);
     } catch (err) {
-      logUi("error", `recovery key save failed: ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
+      reportFailure("recovery key save", err);
     }
   };
 

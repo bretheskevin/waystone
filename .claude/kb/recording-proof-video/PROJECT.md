@@ -146,8 +146,7 @@ fake devices).
   Push all, Pull all); source chips; the grid of `[data-tile]` buttons (name span, status span); the
   detail panel on the right (`aria-label="Selected game"`, primary action "Push this save" / "Pull
   this save" / "Resolve conflict").
-- Statuses (`lib/status.ts`): In sync, Push needed, Pull needed, Conflict, Error, Not checked,
-  Checking, On server only.
+- Statuses (`lib/status.ts`): In sync, Push needed, Pull needed, Conflict, Error, On server only.
 - Sync strip (`features/sync/SyncStrip.tsx`, `role=status` inside `main`): "Checking saves against
   the server", then "Syncing i of n: <game>" + Uploading/Downloading. Result: a sonner toast
   (bottom right) with the engine's headline `Done — 5 uploaded` (`sync/src/engine.rs`, em dash).

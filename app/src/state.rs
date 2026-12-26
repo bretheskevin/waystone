@@ -40,13 +40,8 @@ pub fn drop_off_runtime(creds: SessionCreds) {
 }
 
 /// A command's clone of the session; dropped on a blocking thread.
+#[derive(Clone)]
 pub struct HeldSession(Option<SessionCreds>);
-
-impl Clone for HeldSession {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
 
 impl std::ops::Deref for HeldSession {
     type Target = SessionCreds;

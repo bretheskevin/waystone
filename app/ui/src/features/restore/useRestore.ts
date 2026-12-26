@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { reportFailure } from "@/lib/notify";
 import { refreshLibrary } from "@/lib/queries";
 import type { ScopedItem } from "./useSaveScope";
 
@@ -26,10 +26,7 @@ export function useRestore<T extends ScopedItem>({ restore, listKey, logLine, su
       refreshLibrary(qc);
       qc.invalidateQueries({ queryKey: listKey(item.targetId) });
     },
-    onError: (err) => {
-      logUi("error", `${what} restore failed: ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
-    },
+    onError: (err) => reportFailure(`${what} restore`, err),
   });
 
   const { mutate } = mutation;

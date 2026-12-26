@@ -25,12 +25,11 @@ const port = Number(env('PROOF_DRIVER_PORT'));
 const nativePort = Number(env('PROOF_NATIVE_PORT'));
 
 // The CLI of one fake device: 'main' is the GUI's own config (same HOME), any other name gets its
-// own HOME, so its own config.json and device id. Returns { code, stdout, stderr }.
+// own HOME, so its own config.json and device id. Returns its stdout; throws when it exits non-zero.
 function cli(device, args, { password = 'proof' } = {}) {
-  const r = execFileSync('bash', [path.join(here, '..', 'scripts', 'device.sh'), run, device, ...args], {
+  return execFileSync('bash', [path.join(here, '..', 'scripts', 'device.sh'), run, device, ...args], {
     env: { ...process.env, WAYSTONE_WEBDAV_PASSWORD: password }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return r;
 }
 
 async function waitDriver() {

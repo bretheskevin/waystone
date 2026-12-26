@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StatusKind } from "./types";
 import { statusLabel, statusSentence, statusTone } from "./status";
 
-const KINDS: StatusKind[] = ["inSync", "ahead", "behind", "conflict", "error", "unknown", "checking"];
+const KINDS: StatusKind[] = ["inSync", "ahead", "behind", "conflict", "error"];
 
 describe("statusLabel", () => {
   it.each(KINDS)("maps %s to sentence-case text that is not the raw key", (kind) => {

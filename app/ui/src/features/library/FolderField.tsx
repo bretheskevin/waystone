@@ -1,9 +1,8 @@
-import { toast } from "sonner";
 import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { api } from "@/lib/api";
+import { reportFailure } from "@/lib/notify";
 
 type Props = { id: string; label: string; value: string; onChange: (v: string) => void };
 
@@ -14,8 +13,7 @@ export function FolderField({ id, label, value, onChange }: Props) {
       const path = await api.pickFolder();
       if (path) onChange(path);
     } catch (err) {
-      logUi("error", `folder picker failed: ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
+      reportFailure("folder picker", err);
     }
   };
   return (

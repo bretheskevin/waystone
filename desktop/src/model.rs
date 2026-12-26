@@ -9,27 +9,11 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 pub enum TargetStatus {
-    Unknown,
-    Checking,
     InSync,
     Ahead,
     Behind,
     Conflict,
     Error(String),
-}
-
-/// The status that needs the user most: error > conflict > behind > ahead > anything else.
-pub fn worst_status(a: TargetStatus, b: TargetStatus) -> TargetStatus {
-    fn rank(s: &TargetStatus) -> u8 {
-        match s {
-            TargetStatus::Ahead => 1,
-            TargetStatus::Behind => 2,
-            TargetStatus::Conflict => 3,
-            TargetStatus::Error(_) => 4,
-            _ => 0,
-        }
-    }
-    if rank(&b) > rank(&a) { b } else { a }
 }
 
 /// One save of a target; `remote_*` come from the newest head on the server, and
@@ -200,22 +184,11 @@ mod tests {
         let v = |s: TargetStatus| serde_json::to_value(s).unwrap();
         assert_eq!(v(TargetStatus::Conflict), json!({"kind": "conflict"}));
         assert_eq!(v(TargetStatus::InSync), json!({"kind": "inSync"}));
-        assert_eq!(v(TargetStatus::Checking), json!({"kind": "checking"}));
+        assert_eq!(v(TargetStatus::Behind), json!({"kind": "behind"}));
         assert_eq!(
             v(TargetStatus::Error("x".into())),
             json!({"kind": "error", "message": "x"})
         );
-    }
-
-    #[test]
-    fn worst_status_ranks_error_over_conflict_over_behind_over_ahead() {
-        use TargetStatus::*;
-        assert_eq!(worst_status(InSync, Ahead), Ahead);
-        assert_eq!(worst_status(Behind, Ahead), Behind);
-        assert_eq!(worst_status(Behind, Conflict), Conflict);
-        assert_eq!(worst_status(Error("e".into()), Conflict), Error("e".into()));
-        assert_eq!(worst_status(InSync, Unknown), InSync);
-        assert_eq!(worst_status(Unknown, Checking), Unknown);
     }
 
     #[test]

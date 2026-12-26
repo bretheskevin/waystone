@@ -64,7 +64,7 @@ export type SourceCatalog = {
   presets: PresetInfo[];
 };
 
-export type StatusKind = "inSync" | "ahead" | "behind" | "conflict" | "error" | "unknown" | "checking";
+export type StatusKind = "inSync" | "ahead" | "behind" | "conflict" | "error";
 
 export type TargetStatus = { kind: StatusKind; message?: string };
 

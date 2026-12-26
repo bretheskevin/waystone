@@ -5,8 +5,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { TileArt } from "@/components/TileArt";
 import { Button } from "@/components/ui/button";
 import { api, logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
 import { deviceName, formatTime } from "@/lib/format";
+import { reportFailure } from "@/lib/notify";
 import { refreshLibrary, useSettings } from "@/lib/queries";
 import type { ConflictEntry } from "@/lib/types";
 
@@ -33,10 +33,7 @@ export function ConflictRow({ conflict: c, name, system, source }: Props) {
       logUi("info", `conflict resolved (target=${c.targetId}, keep=${keep})`);
       toast.success(keep === "local" ? `Kept this PC's save of ${name}.` : `Kept ${device}'s save of ${name}.`);
     },
-    onError: (err) => {
-      logUi("error", `conflict resolve failed (target=${c.targetId}): ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
-    },
+    onError: (err) => reportFailure(`conflict resolve (target=${c.targetId})`, err),
     onSettled: () => refreshLibrary(qc),
   });
   const busy = resolve.isPending;

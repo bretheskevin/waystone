@@ -8,8 +8,6 @@ const LABELS: Record<StatusKind, string> = {
   behind: "Pull needed",
   conflict: "Conflict",
   error: "Error",
-  unknown: "Not checked",
-  checking: "Checking",
 };
 
 const TONES: Record<StatusKind, StatusTone> = {
@@ -18,8 +16,6 @@ const TONES: Record<StatusKind, StatusTone> = {
   behind: "sync",
   conflict: "warning",
   error: "error",
-  unknown: "muted",
-  checking: "muted",
 };
 
 export const TONE_CLASS: Record<StatusTone, string> = {
@@ -31,12 +27,12 @@ export const TONE_CLASS: Record<StatusTone, string> = {
 
 export function statusLabel(status: TargetStatus, remoteOnly = false): string {
   if (remoteOnly) return "On server only";
-  return LABELS[status.kind] ?? LABELS.unknown;
+  return LABELS[status.kind];
 }
 
 export function statusTone(status: TargetStatus, remoteOnly = false): StatusTone {
   if (remoteOnly) return "sync";
-  return TONES[status.kind] ?? "muted";
+  return TONES[status.kind];
 }
 
 export function statusSentence(status: TargetStatus, remoteOnly: boolean): string {
@@ -52,9 +48,5 @@ export function statusSentence(status: TargetStatus, remoteOnly: boolean): strin
       return "This PC and another device both changed this save. Choose which one to keep.";
     case "error":
       return status.message || "This save could not be checked. Try a rescan.";
-    case "checking":
-      return "Checking this save against the server.";
-    default:
-      return "This save has not been compared with the server yet.";
   }
 }
