@@ -34,11 +34,6 @@
       "groupName": "android dependencies"
     },
     {
-      "description": "No CI runs on pull requests: a green Cargo or Gradle update is untested",
-      "matchManagers": ["cargo", "gradle", "gradle-wrapper"],
-      "automerge": false
-    },
-    {
       "description": "Group all non-major GitHub Actions updates into a single PR",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
