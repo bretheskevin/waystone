@@ -249,20 +249,25 @@ pub fn plan_run(
     }
 }
 
-/// Fetches the Switch title index into the `cache` file; a failed or empty fetch keeps it.
+/// Merges the Switch title index into the `cache` file (server names win); a failed or empty
+/// fetch keeps it. Cached names the server dropped stay: a game deleted from the console after
+/// its save moved to Lichii keeps its name.
 fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
     log::info!("[titles] refreshing title index -> {}", cache.display());
-    let titles = match fetch_title_index(vault, dav, SystemId::Switch) {
+    let fetched = match fetch_title_index(vault, dav, SystemId::Switch) {
         Ok(t) => t,
         Err(e) => {
             log::warn!("[titles] title index fetch failed: {e}; keeping the cached one");
             return;
         }
     };
-    if titles.is_empty() {
+    if fetched.is_empty() {
         log::info!("[titles] server has no title names; keeping the cached index");
         return;
     }
+    let from_server = fetched.len();
+    let mut titles = helpers::read_title_cache(cache);
+    titles.extend(fetched);
     let write = || -> Result<()> {
         if let Some(dir) = cache.parent() {
             std::fs::create_dir_all(dir)?;
@@ -274,7 +279,7 @@ fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
     };
     match write() {
         Ok(()) => log::info!(
-            "[titles] cached {} title(s) at {}",
+            "[titles] cached {} title(s) ({from_server} from the server) at {}",
             titles.len(),
             cache.display()
         ),
@@ -653,20 +658,17 @@ mod tests {
         }
     }
 
+    fn publish_titles(v: &Vault, dav: &MemoryDav, titles: &BTreeMap<String, String>) {
+        let body = waystone_core::title_index::encode(v, "switch-1", titles.clone()).unwrap();
+        let path = waystone_core::title_index::index_path(v, SystemId::Switch, "switch-1");
+        dav.put(&path, body).unwrap();
+    }
+
     #[test]
     fn refresh_title_index_writes_the_cache_and_keeps_it_when_offline() {
         let (v, dav) = (vault(), MemoryDav::new());
         let titles = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
-        let body = waystone_core::title_index::encode(&v, "switch-1", titles.clone()).unwrap();
-        dav.put(
-            &waystone_core::title_index::index_path(
-                &v,
-                waystone_core::model::SystemId::Switch,
-                "switch-1",
-            ),
-            body,
-        )
-        .unwrap();
+        publish_titles(&v, &dav, &titles);
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("titles").join("switch.json");
 
@@ -675,5 +677,37 @@ mod tests {
 
         refresh_title_index_at(&v, &DownDav, &cache);
         assert_eq!(helpers::read_title_cache(&cache), titles);
+    }
+
+    #[test]
+    fn refresh_title_index_keeps_names_the_server_dropped_and_takes_its_renames() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("titles").join("switch.json");
+        const DELETED: &str = "0100000000099000";
+        publish_titles(
+            &v,
+            &dav,
+            &BTreeMap::from([
+                (SMO.to_string(), "Old Name".to_string()),
+                (DELETED.to_string(), "Deleted Game".to_string()),
+            ]),
+        );
+        refresh_title_index_at(&v, &dav, &cache);
+
+        publish_titles(
+            &v,
+            &dav,
+            &BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]),
+        );
+        refresh_title_index_at(&v, &dav, &cache);
+
+        assert_eq!(
+            helpers::read_title_cache(&cache),
+            BTreeMap::from([
+                (SMO.to_string(), "Super Mario Odyssey".to_string()),
+                (DELETED.to_string(), "Deleted Game".to_string()),
+            ])
+        );
     }
 }

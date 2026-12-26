@@ -106,11 +106,18 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
     s32 offset = 0;
     int icons_found = 0;
     std::vector<std::pair<std::string, std::string> > index_titles;
+    bool records_complete = true;
 
     while (true) {
         s32 got = 0;
         Result rc = nsListApplicationRecord(records, 256, static_cast<s64>(offset), &got);
-        if (R_FAILED(rc) || got == 0) break;
+        if (R_FAILED(rc)) {
+            printf("[titles] nsListApplicationRecord failed at offset %d (rc=0x%X)\n",
+                   (int)offset, (unsigned)rc);
+            records_complete = false;
+            break;
+        }
+        if (got == 0) break;
 
         for (s32 i = 0; i < got; i++) {
             TitleInfo info;
@@ -167,12 +174,15 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
 
     nsExit();
 
-    if (vault) {
+    if (!vault) {
+        printf("[titles] no vault -- title index not published\n");
+    } else if (!records_complete) {
+        printf("[titles] application list incomplete (%zu title(s)) -- title index not published\n",
+               index_titles.size());
+    } else {
         int prc = publish_title_index(vault, dav, "switch", get_device_id(), index_titles);
         if (prc != 0)
             printf("[titles] title index not published (err=%d) -- title list unaffected\n", prc);
-    } else {
-        printf("[titles] no vault -- title index not published\n");
     }
 
     // -- Source 2: RetroArch/mGBA ROM saves (ROM-driven; one PROPFIND per system with ROMs) --
