@@ -1,0 +1,144 @@
+//! Process-wide GUI state managed by Tauri.
+//!
+//! reqwest's blocking client panics when its last handle is dropped inside the async runtime,
+//! so every `SessionCreds` leaving this state (replaced, cleared, or a command's clone going out
+//! of scope through `HeldSession`) is dropped on a blocking thread.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use waystone_desktop::SessionCreds;
+use waystone_desktop::config::WaystoneConfig;
+use waystone_desktop::keychain::{self, SecretStore};
+
+pub struct AppState {
+    pub config: tokio::sync::Mutex<WaystoneConfig>,
+    pub config_path: PathBuf,
+    pub session: tokio::sync::RwLock<Option<SessionCreds>>,
+    pub store: Arc<dyn SecretStore>,
+    pub sync_cancel: Arc<AtomicBool>,
+    pub sync_running: AtomicBool,
+    art_cache: Mutex<HashMap<(usize, String), Option<String>>>,
+}
+
+/// Drops session creds off the async runtime (see the module doc).
+pub fn drop_off_runtime(creds: SessionCreds) {
+    tauri::async_runtime::spawn_blocking(move || drop(creds));
+}
+
+/// A command's clone of the session; dropped on a blocking thread.
+pub struct HeldSession(Option<SessionCreds>);
+
+impl HeldSession {
+    /// Hands the creds to code that drops them on a blocking thread itself (`actions::run_sync`).
+    pub fn take(mut self) -> SessionCreds {
+        self.0.take().expect("HeldSession is filled until taken")
+    }
+}
+
+impl Clone for HeldSession {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl std::ops::Deref for HeldSession {
+    type Target = SessionCreds;
+    fn deref(&self) -> &SessionCreds {
+        self.0.as_ref().expect("HeldSession is filled until taken")
+    }
+}
+
+impl Drop for HeldSession {
+    fn drop(&mut self) {
+        if let Some(creds) = self.0.take() {
+            drop_off_runtime(creds);
+        }
+    }
+}
+
+impl AppState {
+    pub fn new(config: WaystoneConfig, config_path: PathBuf, store: Arc<dyn SecretStore>) -> Self {
+        Self {
+            config: tokio::sync::Mutex::new(config),
+            config_path,
+            session: tokio::sync::RwLock::new(None),
+            store,
+            sync_cancel: Arc::new(AtomicBool::new(false)),
+            sync_running: AtomicBool::new(false),
+            art_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn log_dir(&self) -> &Path {
+        self.config_path.parent().unwrap_or(Path::new("."))
+    }
+
+    pub async fn held_session(&self) -> Option<HeldSession> {
+        self.session
+            .read()
+            .await
+            .clone()
+            .map(|c| HeldSession(Some(c)))
+    }
+
+    /// Swaps the session; the previous one is dropped on a blocking thread.
+    pub async fn replace_session(&self, next: Option<SessionCreds>) {
+        let unlocked = next.is_some();
+        let old = std::mem::replace(&mut *self.session.write().await, next);
+        log::info!(
+            "[vault] session {} (had one: {})",
+            if unlocked { "set" } else { "cleared" },
+            old.is_some()
+        );
+        if let Some(old) = old {
+            drop_off_runtime(old);
+        }
+    }
+
+    /// Clears the keychain session and drops the in-memory one.
+    pub async fn forget_session(&self) {
+        if let Err(e) = keychain::clear_session(self.store.as_ref()) {
+            log::warn!("[vault] clearing the keychain session failed: {e:#}");
+        }
+        self.replace_session(None).await;
+    }
+
+    pub fn save_config(&self, config: &WaystoneConfig) -> anyhow::Result<()> {
+        match config.save_to(&self.config_path) {
+            Ok(()) => {
+                log::info!("[ui] config saved to {}", self.config_path.display());
+                Ok(())
+            }
+            Err(e) => {
+                log::warn!(
+                    "[ui] saving config to {} failed: {e:#}",
+                    self.config_path.display()
+                );
+                Err(e)
+            }
+        }
+    }
+
+    pub fn cached_art(&self, id: usize, group_key: &str) -> Option<Option<String>> {
+        self.art_cache
+            .lock()
+            .ok()?
+            .get(&(id, group_key.to_string()))
+            .cloned()
+    }
+
+    pub fn cache_art(&self, id: usize, group_key: &str, art: Option<String>) {
+        if let Ok(mut cache) = self.art_cache.lock() {
+            cache.insert((id, group_key.to_string()), art);
+        }
+    }
+
+    /// Target ids are indexes: any target change invalidates the cache.
+    pub fn clear_art_cache(&self) {
+        if let Ok(mut cache) = self.art_cache.lock() {
+            cache.clear();
+        }
+    }
+}

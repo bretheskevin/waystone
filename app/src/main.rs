@@ -1,0 +1,158 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod error;
+mod progress;
+mod state;
+
+use std::ffi::OsString;
+use std::sync::Arc;
+use waystone_desktop::config::WaystoneConfig;
+use waystone_desktop::keychain::OsKeychain;
+use waystone_desktop::{APP_TARGET, APP_VERSION, logging};
+
+fn main() {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if args.len() > 1 {
+        std::process::exit(run_cli(args));
+    }
+    run_gui();
+}
+
+/// With arguments the binary is the CLI (`waystone_desktop::cli`), which sets up its own logging.
+fn run_cli(args: Vec<OsString>) -> i32 {
+    #[cfg(windows)]
+    attach_parent_console();
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("Error: could not start the async runtime: {e}");
+            return 1;
+        }
+    };
+    rt.block_on(waystone_desktop::cli::run_from(args))
+}
+
+/// The release build is a GUI-subsystem binary on Windows: borrow the terminal it was started
+/// from so CLI output shows up. Only when stdout has no handle yet: output redirected to a pipe
+/// or a file (`waystone.exe --version | ...`) already has one and must keep going there.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: plain Win32 calls with constant arguments; a failed attach only means no console.
+    unsafe {
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if out.is_null() || out == INVALID_HANDLE_VALUE {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+fn load_config(config_path: &std::path::Path) -> WaystoneConfig {
+    match WaystoneConfig::load() {
+        Ok(config) => {
+            log::info!(
+                "[app] config loaded ({} target(s), configured={})",
+                config.targets.len(),
+                !config.server_url.is_empty()
+            );
+            if !config_path.exists() {
+                match config.save_to(config_path) {
+                    Ok(()) => log::info!("[app] new config written (device id fixed)"),
+                    Err(e) => log::warn!("[app] writing the new config failed: {e:#}"),
+                }
+            }
+            config
+        }
+        Err(e) => {
+            log::error!("[app] config unreadable ({e:#}); starting from defaults");
+            WaystoneConfig::default()
+        }
+    }
+}
+
+fn run_gui() {
+    let config_dir = match WaystoneConfig::config_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("Error: {e:#}");
+            std::process::exit(1);
+        }
+    };
+    match logging::init(&config_dir) {
+        Ok(p) => log::info!(
+            "[app] waystone v{APP_VERSION} ({APP_TARGET}) gui start; log={}",
+            p.display()
+        ),
+        Err(e) => eprintln!("warning: file logging disabled: {e:#}"),
+    }
+    let config_path = config_dir.join("config.json");
+    let config = load_config(&config_path);
+    let state = state::AppState::new(config, config_path, Arc::new(OsKeychain));
+
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::session_restore,
+            commands::unlock_info,
+            commands::unlock,
+            commands::setup,
+            commands::save_recovery_file,
+            commands::list_targets,
+            commands::upsert_target,
+            commands::remove_target,
+            commands::source_catalog,
+            commands::scan_target,
+            commands::scan_all,
+            commands::start_sync,
+            commands::cancel_sync,
+            commands::scan_conflicts,
+            commands::resolve_conflict,
+            commands::load_history,
+            commands::restore_history,
+            commands::load_snapshots,
+            commands::restore_snapshot,
+            commands::get_settings,
+            commands::save_settings,
+            commands::logout,
+            commands::game_art,
+            commands::open_path,
+            commands::pick_folder,
+            commands::log_ui,
+        ])
+        .run(tauri::generate_context!());
+    match result {
+        Ok(()) => log::info!("[app] gui exit"),
+        Err(e) => {
+            log::error!("[app] gui failed: {e}");
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tauri_conf_version_matches_repo_version() {
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let conf: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{dir}/tauri.conf.json")).unwrap(),
+        )
+        .unwrap();
+        let version = std::fs::read_to_string(format!("{dir}/../VERSION")).unwrap();
+        assert_eq!(conf["version"].as_str(), Some(version.trim()));
+        assert_eq!(waystone_desktop::APP_VERSION, version.trim());
+    }
+}
