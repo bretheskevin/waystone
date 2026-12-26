@@ -23,7 +23,7 @@ describe("first run", () => {
     await user.click(await screen.findByRole("button", { name: "Set up" }));
 
     expect(await screen.findByRole("heading", { name: "Unlock Waystone" })).toBeInTheDocument();
-    expect(screen.getByText("https://dav.example.test/waystone")).toBeInTheDocument();
+    expect(screen.getByText("dav.example.test/waystone")).toBeInTheDocument();
   });
 
   it("rejects a mismatched passphrase confirmation without calling setup", async () => {

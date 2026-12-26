@@ -22,4 +22,14 @@ describe("UnlockScreen", () => {
     await waitFor(() => expect(onUnlocked).toHaveBeenCalled());
     expect(mockApi.unlock).toHaveBeenCalledWith({ secret: null, webdavPassword: "", recovery: false });
   });
+
+  it("shows the server without the credentials its URL may carry", async () => {
+    mockApi.unlockInfo.mockResolvedValue({ encrypted: true, needsWebdavPassword: false, offline: null });
+    renderWithClient(
+      <UnlockScreen serverUrl="https://bob:hunter2@dav.example.test/waystone" offline={null} onUnlocked={vi.fn()} />,
+    );
+
+    expect(await screen.findByText("dav.example.test/waystone")).toBeInTheDocument();
+    expect(screen.queryByText(/hunter2/)).not.toBeInTheDocument();
+  });
 });
