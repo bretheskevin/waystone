@@ -4,8 +4,7 @@ Applies when: the PR changes the desktop GUI's first run, sources or sync (`app/
 {setup,library,sync,shell}/`, `app/src/commands.rs` setup/targets/scan/sync commands, `app/src/
 progress.rs`), or the library behind them (`desktop/src/actions.rs`, `sync/`) in a way the library
 grid shows. Also the starting point for any new desktop playbook.
-Last proven: rehearsal on branch `feature/tauri-desktop-app` · 8d62b34 · 26/12/2026 · 55 s, take 3
-(takes 1 and 2 fixed the kit: the tile status selector, the idle X cursor)
+Last proven: PR #7 · 131770d · 27/12/2026 · 61 s, take 1 after one calibration
 
 ## Fast path
 
@@ -23,17 +22,19 @@ Last proven: rehearsal on branch `feature/tauri-desktop-app` · 8d62b34 · 26/12
 
 ## Scenario (templates/library-sync/scenario.mjs)
 
-1. Setup step 1 "Connect your server": types `ctx.davUrl`, `proof`, password filled; Continue.
+1. Setup step 1 "Connect your server": types `ctx.davUrl` (a `/waystone` sub-path), leaves the
+   optional username and password empty (frames the hint); Continue.
 2. Step 2 "Encryption": left off; **Set up**; asserts "Server set up without encryption."
    ("You're connected" screen); Continue.
 3. Empty library ("Add a folder of saves to start syncing."); **Add source** (the header one, the
    first in DOM order); Name `Switch (JKSV)`, Folder typed (`<run>/saves/JKSV`), asserts the default
    Save layout "JKSV (Switch)"; submits the dialog's `button[type=submit]`.
-4. Before: waits until the five tiles are scanned, asserts names and "Push needed" on all.
+4. Before: waits until the five tiles are scanned, asserts names and "Push needed" on all; selects
+   Hollow Knight, detail panel Server line "Not on the server yet".
 5. **Sync all**: the strip (`main [role=status]`) "Syncing 1 of 5: Celeste · Uploading"; toast
    asserted `Done — 5 uploaded`.
-6. After: all five "In sync"; clicks the Hollow Knight tile, detail panel "This PC and the server
-   have the same save."
+6. After: all five "In sync"; Hollow Knight's detail panel "This PC and the server have the same
+   save.", Server line "<time> from this PC" (the scenario fails on "Not on the server yet").
 
 Seed (`templates/library-sync/seed.sh`): five JKSV games, 4 MiB each (`PROOF_SAVE_KIB`). With the
 debug build each save takes ~0.46 s to plan and ~0.49 s to upload, so the strip stays ~5 s on
@@ -45,8 +46,8 @@ screen: smaller saves make it flash by.
   label) then two direct `span`s, name and status. Read them with `:scope > span`
   (`ctx.kit.tiles`) and frame statuses with `[data-tile] > span:last-child`: without the `>`, take 1
   framed the "Switch" labels inside the art too.
-- The detail panel shows "Server: Not on the server yet" for a save this device just pushed (see
-  « Open defects »): don't frame or caption that line as proof of the upload.
+- A binary built without `--features tauri/custom-protocol` loads the dev server URL and shows
+  "Could not connect to localhost": build with `scripts/build.sh` (PROJECT.md section 3).
 - The source dialog's submit and the header button are both "Add source".
 - Calibration screenshots are taken 600 ms after the scene starts (caption fade, frames, pointer
   move); in a calibration the pointer doesn't wait for its move, so it can lag behind the click.
@@ -60,8 +61,4 @@ screen: smaller saves make it flash by.
 
 ## Open defects
 
-- After Sync all, every tile is "In sync" but the detail panel still says "Server: Not on the
-  server yet" (app bug: `desktop/src/actions.rs` `save_row` sets `remote_mtime` only from
-  other devices' heads, and `DetailPanel.tsx` reads a missing one as "Not on the server yet").
-  Evidence: rehearsal 26/12/2026, last frame of the take (Hollow Knight selected). When fixed,
-  frame that line in the After scene too.
+None known.

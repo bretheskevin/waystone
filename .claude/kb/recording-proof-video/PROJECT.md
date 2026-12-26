@@ -76,12 +76,14 @@ Refused, with the line to write:
 
 `scripts/build.sh <worktree>` (record.sh calls it unless `PROOF_SKIP_BUILD=1`):
 `pnpm --dir app/ui install --frozen-lockfile && pnpm --dir app/ui build`, then
-`CARGO_BUILD_JOBS=2 cargo build -p waystone-app`, from the MR's worktree; prints the binary
+`CARGO_BUILD_JOBS=2 cargo build -p waystone-app --features tauri/custom-protocol`, from the MR's worktree; prints the binary
 (`<target-dir>/debug/waystone`). About 20 s when only the app crate changed.
 - `tauri::generate_context!` embeds `app/ui/dist` at compile time: build the frontend first, or
   the app shows the previous UI.
-- A plain `cargo build` binary serves the embedded frontend: no `pnpm dev`, no `cargo tauri` needed
-  (checked: it shows the setup screen with no dev server on 1420).
+- `--features tauri/custom-protocol` is what makes the binary serve the embedded frontend. A plain
+  `cargo build` binary is a dev build that loads `http://localhost:1420` ("Could not connect to
+  localhost", PR #7); a binary copied from elsewhere must have been built the same way, or by
+  `cargo tauri build`.
 - Two cargo jobs only: 10 GB for the whole VM, and other sessions build too (cargo waits on the
   target dir's lock when one does). One build at a time.
 - When other agents are editing the same worktree, copy the binary out
@@ -94,10 +96,10 @@ Refused, with the line to write:
 
 ## 4. Accounts and login
 
-No accounts: dufs runs with `-A` (no auth, every method allowed). The setup wizard still requires a
-username and a password: type `proof` / `proof` (fill the password with `rec.fill`, never echoed).
-The server URL is the run's `ctx.davUrl`, the dufs root (`http://127.0.0.1:<port>`), never a
-sub-path: see « Open defects ».
+No accounts: dufs runs with `-A` (no auth, every method allowed). The wizard's WebDAV username and
+password are optional ("Leave it empty if your server needs no sign-in."): leave both empty. The
+server URL is the run's `ctx.davUrl`, a sub-path of dufs (`http://127.0.0.1:<port>/waystone`, made
+by record.sh with MKCOL), like a real server.
 
 Session: there is no secret service on this VM, so the keychain write only logs a warning and the
 session lives in memory. An app started on an already set-up config opens on **Unlock** ("Unlock

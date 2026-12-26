@@ -17,9 +17,10 @@ export default async function scenario(rec, ctx) {
   await rec.caption('1 · First run', 'A new PC: Waystone asks for the WebDAV server that keeps the saves');
   await rec.scene('setup-empty', { minMs: 3500 });
   await rec.type({ label: 'Server URL' }, ctx.davUrl, { delayMs: 35 });
-  await rec.type({ label: 'WebDAV username' }, 'proof');
-  await rec.fill({ label: 'WebDAV password' }, 'proof');
-  await rec.scene('setup-filled', { minMs: 2000 });
+  await rec.caption('1 · First run', 'The URL has a path. Username and password are optional: this server needs no sign-in');
+  await rec.highlight({ text: 'Leave it empty if your server needs no sign-in.' }, 'neutral');
+  await rec.scene('setup-filled', { minMs: 4500 });
+  await rec.clearHighlights();
   await rec.click({ button: 'Continue' });
 
   // Step 2: encryption, left off
@@ -61,7 +62,13 @@ export default async function scenario(rec, ctx) {
   if (!before.every(t => t.status === 'Push needed')) throw new FeatureMismatch(`statuses before sync: ${before.map(t => t.status).join(', ')}`);
   await rec.caption('3 · Before', 'Five Switch saves found, none on the server yet: Push needed');
   await rec.highlight({ css: '[data-tile] > span:last-child' }, 'before');
-  await rec.scene('library-before', { minMs: 5000 });
+  await rec.scene('library-before', { minMs: 4500 });
+  await rec.clearHighlights();
+  await rec.click({ tile: 'Hollow Knight' });
+  await rec.waitFor({ text: 'Not on the server yet' });
+  await rec.caption('3 · Before', 'Its detail panel: Server says "Not on the server yet"');
+  await rec.highlight({ text: 'Not on the server yet' }, 'before');
+  await rec.scene('detail-before', { minMs: 4500 });
   await rec.clearHighlights();
 
   // 4 · Sync all: the progress strip, then the result toast
@@ -86,10 +93,14 @@ export default async function scenario(rec, ctx) {
     const t = await tiles(rec);
     return t.length === GAMES.length && t.every(x => x.status === 'In sync') && t;
   }, 'every tile In sync', { timeout: 30000 }));
-  await rec.click({ tile: 'Hollow Knight' });
-  await rec.waitFor({ text: 'This PC and the server have the same save.' });
   await rec.caption('5 · After', 'Every save is now In sync with the server');
   await rec.highlight({ css: '[data-tile] > span:last-child' }, 'after');
-  await rec.highlight({ text: 'This PC and the server have the same save.' }, 'after');
-  await rec.scene('library-after', { minMs: 5000 });
+  await rec.scene('library-after', { minMs: 4000 });
+  await rec.clearHighlights();
+  await rec.waitFor({ text: 'This PC and the server have the same save.' });
+  const panel = await rec.text({ css: 'aside[aria-label="Selected game"]' });
+  if (/Not on the server yet/.test(panel) || !/from this PC/.test(panel)) throw new FeatureMismatch(`detail panel after sync: ${panel.replace(/\s+/g, ' ')}`);
+  await rec.caption('5 · After', 'Server now shows a time, from this PC');
+  await rec.highlight({ text: 'from this PC' }, 'after');
+  await rec.scene('detail-after', { minMs: 5000 });
 }

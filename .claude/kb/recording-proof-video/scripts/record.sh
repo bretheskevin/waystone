@@ -13,6 +13,7 @@
 # Exit codes: the scenario's (0 ok, 3 FEATURE_MISMATCH, 4 NO_RESULT, 1 other), 2 setup failure.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PROOF_FOLDER="$here"
 wt="$(cd "${1:?Usage: record.sh <worktree> <scenario.mjs> <out-dir> [badge]}" && pwd)"
 scenario="$(cd "$(dirname "${2:?scenario.mjs required}")" && pwd)/$(basename "$2")"
 mkdir -p "${3:?out-dir required}"; out="$(cd "$3" && pwd)"
