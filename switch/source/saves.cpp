@@ -4,6 +4,7 @@
 #include "remote_set.h"
 #include "rom_saves.h"
 #include "rom_parse.h"
+#include "title_index_publish.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -104,6 +105,7 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
     NsApplicationRecord records[256];
     s32 offset = 0;
     int icons_found = 0;
+    std::vector<std::pair<std::string, std::string> > index_titles;
 
     while (true) {
         s32 got = 0;
@@ -148,6 +150,12 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
                 info.name = hex;
             }
 
+            {
+                char tid[17];
+                snprintf(tid, sizeof(tid), "%016lX", info.title_id);
+                index_titles.push_back(std::make_pair(std::string(tid), info.name));
+            }
+
             if (filter_active) info.has_remote = is_in_remote_set(vault, info.name, remote_games);
             bool has_local = !local_ok || local_ids.count(info.title_id) > 0;
             if (filter_active && !info.has_remote && !has_local) {
@@ -165,6 +173,14 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
     }
 
     nsExit();
+
+    if (vault) {
+        int prc = publish_title_index(vault, dav, "switch", get_device_id(), index_titles);
+        if (prc != 0)
+            printf("[titles] title index not published (err=%d) -- title list unaffected\n", prc);
+    } else {
+        printf("[titles] no vault -- title index not published\n");
+    }
 
     // -- Source 2: RetroArch/mGBA ROM saves (ROM-driven; one PROPFIND per system with ROMs) --
     {
