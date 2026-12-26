@@ -23,3 +23,17 @@
 - Smoke test: `dufs` image is distroless and needs an existing dir:
   `docker run -d --rm -p 5055:5000 --tmpfs /data sigoden/dufs /data -A`. No secret service in
   `vscreen`, so the keychain write only warns.
+- **Target ids are config list positions** (`targets[i]`), in the CLI and the GUI. Removing a
+  source shifts every later id: the frontend shifts its cached scans, conflicts and selection
+  (`app/ui/src/lib/scans.ts` `shiftedTargetId`), cancels and reruns an in-flight library scan,
+  and drops a single-source rescan that answers after the source list changed (`SourceTabs.tsx`).
+  Any new per-target cache or late async result needs the same care. Game art is cached by
+  adapter + folder + save, not by id, for this reason.
+- One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
+  resolve and history/snapshot restore: they all write the same local save and server head. The
+  updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).
+- An unreadable `config.json` is renamed `config.json.unreadable-<unix secs>` before the GUI starts
+  from defaults (`app/src/main.rs` `set_aside`), else the first save would overwrite the sources.
+- PROPFIND hrefs are absolute paths (`/<base path>/…`): build child URLs from the collection path
+  plus the href's last segment (`waystone_sync::orchestration::json_children`), never by joining
+  the href to the server URL, which breaks on a server URL with a path.
