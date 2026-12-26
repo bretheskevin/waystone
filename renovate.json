@@ -1,6 +1,74 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    ":semanticCommits",
+    ":timezone(Europe/Paris)",
+    "schedule:weekly"
+  ],
+  "ignorePaths": [
+    "switch/lib/**"
+  ],
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Rust crates: one PR for all minor/patch updates",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "rust crates (non-major)",
+      "matchPackageNames": [
+        "!argon2",
+        "!chacha20poly1305",
+        "!hkdf",
+        "!hmac",
+        "!sha2",
+        "!getrandom",
+        "!zeroize"
+      ]
+    },
+    {
+      "description": "Android (Gradle, Kotlin, AndroidX, AGP): one PR for all minor/patch updates",
+      "matchManagers": [
+        "gradle",
+        "gradle-wrapper"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "android (non-major)"
+    },
+    {
+      "description": "GitHub Actions: one PR for all updates, majors included",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Vault crypto crates can change the on-disk/wire format: kept out of the group, reviewed one by one",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "argon2",
+        "chacha20poly1305",
+        "hkdf",
+        "hmac",
+        "sha2",
+        "getrandom",
+        "zeroize"
+      ],
+      "labels": [
+        "crypto"
+      ]
+    }
   ]
 }
