@@ -1,0 +1,149 @@
+name: CI
+
+# Builds and tests every pull request (Renovate's included, which automerge on green):
+# the same gate as .githooks/pre-push, the Android unit tests + debug APK, and the 3DS and
+# Switch cross-builds. Packaging, signing and publishing stay in release.yml.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Secret Service build deps (keyring)
+        run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 27.1.12297006
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # v3's default "tools platform-tools" fails: Google no longer serves the legacy `tools` package.
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install SDK platform, build-tools, NDK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      # The JVM unit tests load the host waystone_mobile library from target/debug.
+      - name: Build host waystone-mobile
+        run: cargo build --locked -p waystone-mobile
+
+      - name: Unit tests + debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :data:testDebugUnitTest :engine:cargoNdkBuild :app:assembleDebug
+
+  build-3ds:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust nightly + rust-src
+        shell: bash
+        run: |
+          set -euxo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup.sh
+            sh /tmp/rustup.sh -y --default-toolchain nightly --profile minimal
+            rm /tmp/rustup.sh
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup component add rust-src
+          rustup --version && rustc --version
+
+      - name: Build 3DS shell
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo +nightly build -Zbuild-std=core,alloc --target armv6k-nintendo-3ds --features 3ds -p waystone-ffi --release
+          make -C 3ds
+          test -f 3ds/waystone-3ds-spike.3dsx
+
+  build-switch:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+    steps:
+      # git must exist BEFORE checkout so the workspace is a real repo: the Makefile's
+      # borealis-patch target runs `git -C lib/borealis apply`.
+      - name: Install git
+        shell: bash
+        run: |
+          set -euxo pipefail
+          if ! command -v git >/dev/null 2>&1; then
+            apt-get update -y
+            apt-get install -y --no-install-recommends git ca-certificates
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Mark workspace safe for git
+        shell: bash
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install Rust nightly + rust-src
+        shell: bash
+        run: |
+          set -euxo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup.sh
+            sh /tmp/rustup.sh -y --default-toolchain nightly --profile minimal
+            rm /tmp/rustup.sh
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup component add rust-src
+          rustup --version && rustc --version
+
+      - name: Build Switch shell
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo +nightly build -Zbuild-std=core,alloc --target aarch64-nintendo-switch-freestanding --features switch -p waystone-ffi --release
+          make -C switch
+          test -f switch/waystone.nro

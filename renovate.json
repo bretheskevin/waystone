@@ -1,0 +1,53 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    ":automergeMinor",
+    ":automergeDigest",
+    ":semanticCommits"
+  ],
+  "timezone": "Europe/Paris",
+  "schedule": ["* * * * 1"],
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "3 days",
+  "rebaseWhen": "conflicted",
+  "ignorePaths": ["switch/lib/**"],
+  "packageRules": [
+    {
+      "description": "Group the non-breaking Rust crate updates into a single PR",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "rust crates"
+    },
+    {
+      "description": "Same group for minor updates, except of 0.x crates: those are breaking and keep their own PR",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "!/^0\\./",
+      "groupName": "rust crates"
+    },
+    {
+      "description": "Group all non-major Android (Gradle, AGP, Kotlin, AndroidX) updates into a single PR",
+      "matchManagers": ["gradle", "gradle-wrapper"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "android dependencies"
+    },
+    {
+      "description": "Group all non-major GitHub Actions updates into a single PR",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Group all non-major Docker image updates into a single PR",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "docker images"
+    }
+  ],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["security"]
+  }
+}
