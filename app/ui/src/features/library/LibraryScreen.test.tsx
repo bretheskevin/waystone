@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { catalog, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
+import type { TargetScan } from "@/lib/types";
 import { LibraryScreen } from "./LibraryScreen";
 
 vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule);
@@ -121,6 +122,38 @@ describe("LibraryScreen", () => {
     await user.click(screen.getByRole("button", { name: /Metroid Fusion/ }));
     await user.click(screen.getByRole("button", { name: "Push this save" }));
 
+    expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "save", id: 0, groupKey: "gba/MF" }, "push");
+  });
+
+  it("rescans when a source is removed while the library scan still runs", async () => {
+    const user = userEvent.setup();
+    mockApi.listTargets.mockResolvedValue([
+      target({ id: 0, name: "JKSV", adapter: "jksv", system: "switch" }),
+      target({ id: 1, name: "RetroArch" }),
+    ]);
+    let answerFirstScan: (scans: TargetScan[]) => void = () => {};
+    mockApi.scanAll
+      .mockReturnValueOnce(new Promise<TargetScan[]>((resolve) => (answerFirstScan = resolve)))
+      .mockResolvedValue([
+        scan([row({ targetId: 0, groupKey: "gba/MF", name: "Metroid Fusion", status: { kind: "ahead" } })]),
+      ]);
+    mockApi.removeTarget.mockResolvedValue([target({ id: 0, name: "RetroArch" })]);
+    renderLibrary();
+
+    await user.click(await screen.findByRole("button", { name: "Options for JKSV" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Remove source" }));
+    await waitFor(() => expect(mockApi.scanAll).toHaveBeenCalledTimes(2));
+    // The first scan answers late, with the ids from before the removal.
+    answerFirstScan([
+      scan([row({ targetId: 0, groupKey: "0100", name: "Splatoon 3", system: "switch" })]),
+      scan([row({ targetId: 1, groupKey: "gba/MF", name: "Metroid Fusion", status: { kind: "ahead" } })]),
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: /Metroid Fusion/ }));
+    await user.click(screen.getByRole("button", { name: "Push this save" }));
+
+    expect(screen.queryByRole("button", { name: /Splatoon 3/ })).not.toBeInTheDocument();
     expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "save", id: 0, groupKey: "gba/MF" }, "push");
   });
 

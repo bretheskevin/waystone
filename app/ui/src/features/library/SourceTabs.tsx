@@ -42,11 +42,15 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
   const remove = useMutation({
     mutationFn: (t: Target) => api.removeTarget(t.id),
     // Target ids are indexes: every cached id after the removed one moves down by one.
-    onSuccess: (list, t) => {
+    onSuccess: async (list, t) => {
       logUi("info", `source removed (id=${t.id})`);
+      // A scan still running would answer with the old ids: it is cancelled now and run again.
+      const running = [keys.scans, keys.conflicts].filter((queryKey) => qc.isFetching({ queryKey }) > 0);
+      await Promise.all(running.map((queryKey) => qc.cancelQueries({ queryKey })));
       qc.setQueryData(keys.targets, list);
       qc.setQueryData<TargetScan[]>(keys.scans, (old) => old && scansWithoutTarget(old, t.id));
       qc.setQueryData<ConflictScan>(keys.conflicts, (old) => old && { ...old, conflicts: conflictsWithoutTarget(old.conflicts, t.id) });
+      running.forEach((queryKey) => qc.invalidateQueries({ queryKey }));
       resetPerTargetCaches(qc);
       useSelection.getState().targetRemoved(t.id);
       if (active !== "all") onChange(shiftedTargetId(active, t.id) ?? "all");

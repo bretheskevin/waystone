@@ -1,4 +1,4 @@
-import { useIsMutating } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -6,12 +6,14 @@ import { useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import type { UpdateInfo, UpdateProgress } from "@/lib/types";
+import { isWriting, whenIdle } from "./writing";
 
 type State =
   | { step: "idle" }
   | { step: "checking" }
   | { step: "checked"; info: UpdateInfo }
   | { step: "installing"; version: string; progress: UpdateProgress | null }
+  | { step: "installed"; version: string }
   | { step: "failed"; message: string };
 
 function percent(p: UpdateProgress | null): number | null {
@@ -20,11 +22,12 @@ function percent(p: UpdateProgress | null): number | null {
 }
 
 export function UpdateSection({ version }: { version: string }) {
+  const qc = useQueryClient();
   const [state, setState] = useState<State>({ step: "idle" });
-  // The restart would cut a running sync, conflict resolution or restore off mid-write.
-  const syncing = useSyncing();
-  const mutating = useIsMutating() > 0;
-  const writing = syncing || mutating;
+  // Subscriptions only: they re-render this section when `isWriting` may have changed.
+  useSyncing();
+  useIsMutating();
+  const writing = isWriting(qc);
 
   const check = async () => {
     setState({ step: "checking" });
@@ -44,6 +47,11 @@ export function UpdateSection({ version }: { version: string }) {
     logUi("info", `update install started (version=${target})`);
     try {
       await api.installUpdate((progress) => setState({ step: "installing", version: target, progress }));
+      logUi("info", `update installed (version=${target})`);
+      setState({ step: "installed", version: target });
+      // A sync can start while the update downloads: the restart waits for it to finish.
+      if (isWriting(qc)) logUi("info", "update restart waits for the running sync or restore");
+      await whenIdle(qc);
       logUi("info", "update installed, relaunching");
       await api.relaunch();
     } catch (err) {
@@ -72,6 +80,11 @@ export function UpdateSection({ version }: { version: string }) {
           <Progress value={pct ?? 0} aria-label="Update download" className="h-1.5" />
         </div>
       )}
+      {state.step === "installed" && writing && (
+        <p className="text-muted-foreground">
+          Version {state.version} is installed. Waystone restarts when the running sync or restore finishes.
+        </p>
+      )}
       <div className="flex gap-2">
         {state.step === "checked" && state.info.available ? (
           <Button variant="outline" disabled={writing} onClick={() => state.info.available && install(state.info.version)}>
@@ -80,7 +93,7 @@ export function UpdateSection({ version }: { version: string }) {
         ) : (
           <Button
             variant="outline"
-            disabled={state.step === "checking" || state.step === "installing"}
+            disabled={state.step === "checking" || state.step === "installing" || state.step === "installed"}
             onClick={check}
           >
             Check for updates
