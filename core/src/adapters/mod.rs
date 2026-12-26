@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 pub mod checkpoint;
 pub(crate) mod folder_layout;
 pub mod jksv;
+pub mod lichii;
 pub mod mgba;
 pub mod rom_keyed;
 
