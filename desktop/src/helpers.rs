@@ -57,6 +57,7 @@ pub fn make_adapter(name: &str, system: SystemId) -> Result<Box<dyn Adapter>> {
 #[derive(Debug, Clone)]
 pub struct LocalRom {
     pub system: SystemId,
+    pub rom_path: PathBuf,
     pub rom_file_name: String,
     pub rom_id: String,
     pub display_name: String,
@@ -129,7 +130,8 @@ pub fn scan_target_roms(target: &SyncTarget) -> Result<Vec<LocalRom>> {
     scan_target_roms_where(target, |_| true)
 }
 
-fn scan_target_roms_where(
+/// `scan_target_roms` limited to the systems `keep` accepts (others are neither read nor hashed).
+pub fn scan_target_roms_where(
     target: &SyncTarget,
     keep: impl Fn(SystemId) -> bool,
 ) -> Result<Vec<LocalRom>> {
@@ -148,9 +150,11 @@ fn scan_target_roms_where(
         .filter(|p| keep(p.system))
     {
         let rom_file_name = base_name(&pairing.rom_path).to_string();
-        let (rom_id, header) = rom_identity_of_file(pairing.system, &root.join(&pairing.rom_path))?;
+        let rom_path = root.join(&pairing.rom_path);
+        let (rom_id, header) = rom_identity_of_file(pairing.system, &rom_path)?;
         roms.push(LocalRom {
             system: pairing.system,
+            rom_path,
             display_name: display_name(pairing.system, &header, &rom_file_name),
             rom_file_name,
             rom_id,

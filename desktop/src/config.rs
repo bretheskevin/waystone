@@ -46,7 +46,7 @@ impl SyncTarget {
     }
 }
 
-const KNOWN_ADAPTERS: &[&str] = &[
+pub const KNOWN_ADAPTERS: &[&str] = &[
     "jksv",
     "mgba",
     "rom_keyed",
@@ -54,7 +54,7 @@ const KNOWN_ADAPTERS: &[&str] = &[
     "checkpoint",
     LICHII_ADAPTER,
 ];
-const KNOWN_SYSTEMS: &[&str] = &[
+pub const KNOWN_SYSTEMS: &[&str] = &[
     "switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp",
 ];
 

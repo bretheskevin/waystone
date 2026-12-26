@@ -61,7 +61,7 @@ pub fn keychain_vault(store: &dyn SecretStore, server_url: &str) -> Option<(Vaul
     }
 }
 
-/// (username, stored WebDAV password) for a keychain session, shared by CLI and TUI: the
+/// (username, stored WebDAV password) for a keychain session, shared by CLI and GUI: the
 /// configured username wins, and the stored password is used only when it belongs to it.
 pub fn session_identity(
     session: &StoredSession,
@@ -169,7 +169,7 @@ pub async fn open_with(
 }
 
 /// Fetches `/keys.json` once and opens it; `secret` (passphrase or recovery key) is asked
-/// only for an encrypted server. CLI + TUI.
+/// only for an encrypted server. CLI + GUI.
 pub async fn unlock_from_server(
     server_url: &str,
     username: &Option<String>,

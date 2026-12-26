@@ -1,21 +1,13 @@
-mod cli_session;
-mod config;
-mod helpers;
-mod keychain;
-mod logging;
-mod net_status;
-mod pipeline;
-mod presets;
-mod save_io;
-mod sync_run;
-mod tui;
-mod updater;
-mod vault_ops;
-mod webdav;
+//! The `waystone` command line (every subcommand but the GUI, which the app binary starts).
 
+use crate::config::SyncTarget;
+use crate::{
+    APP_TARGET, APP_VERSION, cli_session, config, helpers, keychain, logging, save_io, sync_run,
+    vault_ops, webdav,
+};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use config::SyncTarget;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use waystone_core::model::NormalizedSave;
 use waystone_sync::engine::{
@@ -23,7 +15,17 @@ use waystone_sync::engine::{
 };
 use zeroize::Zeroize;
 
-pub const APP_VERSION: &str = env!("WAYSTONE_VERSION");
+/// A command already reported its failure to the user; exit with this code.
+#[derive(Debug)]
+struct Exit(i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit code {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
 
 #[derive(Parser)]
 #[command(name = "waystone", version = APP_VERSION, about = "Game-save sync tool")]
@@ -85,16 +87,8 @@ enum Commands {
         #[arg(long)]
         target: Option<String>,
     },
-    /// Check for a newer release and install it
-    Update {
-        /// Only report whether an update is available
-        #[arg(long)]
-        check: bool,
-    },
     /// Forget the keychain session (the next command asks for the passphrase again)
     Logout,
-    /// Launch the interactive TUI dashboard
-    Tui,
     /// Show sync status
     Status {
         /// Path to the save source directory
@@ -354,7 +348,7 @@ async fn run_adhoc(
 async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
     let mut cfg = config::WaystoneConfig::load()?;
     if cfg.targets.is_empty() {
-        anyhow::bail!("no targets configured -- add one in `waystone tui` first");
+        anyhow::bail!("no targets configured -- add one in the Waystone app first");
     }
     let sel = match target_name {
         None => sync_run::Selection::All,
@@ -370,7 +364,7 @@ async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
 }
 
 /// Plan + (unless `dry_run`) execute through the shared engine; exits 1 when any item failed.
-/// Remote-only ROM slots are discovered for sync and pull (`sync_run::collect_saves_online`), as in the TUI.
+/// Remote-only ROM slots are discovered for sync and pull (`sync_run::collect_saves_online`), as in the GUI.
 async fn run_planned(
     cfg: config::WaystoneConfig,
     targets: Vec<SyncTarget>,
@@ -419,70 +413,52 @@ async fn run_planned(
         log::info!("[sync] cli run done: {}", summary.headline());
         print_summary(&summary);
         if summary.errors > 0 {
-            std::process::exit(1);
+            return Err(Exit(1).into());
         }
     }
     Ok(())
 }
 
-async fn run_update(check_only: bool) -> Result<()> {
-    let latest = tokio::task::spawn_blocking(|| updater::check(APP_VERSION)).await?;
-    let rel = match latest {
+/// Parses `args` (program name first), runs the command and returns the process exit code:
+/// 0 ok (and `--help`/`--version`), 1 failure, 2 offline or a usage error.
+pub async fn run_from(args: Vec<OsString>) -> i32 {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
         Err(e) => {
-            eprintln!("{}", e.check_message());
-            std::process::exit(1);
+            let _ = e.print();
+            return e.exit_code();
         }
-        Ok(updater::CheckResult::UpToDate(v)) => {
-            println!("Up to date (v{v})");
-            return Ok(());
-        }
-        Ok(updater::CheckResult::Available(rel)) => rel,
     };
-    println!("Update available: v{}", rel.version);
-    if check_only {
-        return Ok(());
-    }
-    let version = rel.version.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        updater::install(&rel, |done, total| {
-            if let Some(total) = total.filter(|t| *t > 0) {
-                print!("\rDownloading... {}%", done * 100 / total);
-                let _ = std::io::Write::flush(&mut std::io::stdout());
-            }
-        })
-    })
-    .await?;
-    println!();
-    match result {
-        Ok(()) => println!("Updated to v{version} \u{2014} restart waystone to use it."),
+    match run(cli).await {
+        Ok(()) => 0,
         Err(e) => {
-            eprintln!("{}", e.install_message());
-            std::process::exit(1);
+            let code = exit_code_for(&e);
+            if let Some(off) = e.downcast_ref::<cli_session::Offline>() {
+                log::warn!("[net] offline: {off}");
+                eprintln!("{off}");
+            } else if e.downcast_ref::<Exit>().is_none() {
+                log::warn!("[app] command failed: {e:#}");
+                eprintln!("Error: {e:#}");
+            }
+            code
         }
-    }
-    Ok(())
-}
-
-#[tokio::main]
-async fn main() {
-    if let Err(e) = run().await {
-        if let Some(off) = e.downcast_ref::<cli_session::Offline>() {
-            log::warn!("[net] offline: {off}");
-            eprintln!("{off}");
-            std::process::exit(2);
-        }
-        log::warn!("[app] command failed: {e:#}");
-        eprintln!("Error: {e:#}");
-        std::process::exit(1);
     }
 }
 
-async fn run() -> Result<()> {
-    let cli = Cli::parse();
+fn exit_code_for(e: &anyhow::Error) -> i32 {
+    if e.downcast_ref::<cli_session::Offline>().is_some() {
+        2
+    } else if let Some(Exit(code)) = e.downcast_ref::<Exit>() {
+        *code
+    } else {
+        1
+    }
+}
+
+async fn run(cli: Cli) -> Result<()> {
     match config::WaystoneConfig::config_dir().and_then(|d| logging::init(&d)) {
         Ok(p) => log::info!(
-            "[app] waystone-desktop v{APP_VERSION} ({}) start; log={}",
-            env!("WAYSTONE_TARGET"),
+            "[app] waystone v{APP_VERSION} ({APP_TARGET}) cli start; log={}",
             p.display()
         ),
         Err(e) => eprintln!("warning: file logging disabled: {e:#}"),
@@ -530,7 +506,7 @@ async fn run() -> Result<()> {
                     cfg.save()?;
                     eprintln!("{}", vault_ops::VAULT_EXISTS);
                     eprintln!("Run any command (e.g. `waystone sync --dry-run`) to unlock it.");
-                    std::process::exit(1);
+                    return Err(Exit(1).into());
                 }
                 Err(e) => {
                     log::warn!("[vault] cli init failed: {e:#}");
@@ -576,18 +552,10 @@ async fn run() -> Result<()> {
 
         Commands::Sync { dry_run, target } => run_sync(dry_run, target).await,
 
-        Commands::Update { check } => run_update(check).await,
-
         Commands::Logout => {
             keychain::clear_session(&keychain::OsKeychain)?;
             println!("Logged out (keychain session cleared).");
             Ok(())
-        }
-
-        Commands::Tui => {
-            let cfg = config::WaystoneConfig::load()?;
-            let config_path = config::WaystoneConfig::config_dir()?.join("config.json");
-            tui::run(cfg, config_path).await
         }
 
         Commands::Status {
@@ -819,6 +787,96 @@ mod tests {
         assert!(init_encrypt_flag(&["--encrypt"]));
     }
 
+    fn parse(args: &[&str]) -> Result<Commands, clap::Error> {
+        Cli::try_parse_from(std::iter::once("waystone").chain(args.iter().copied()))
+            .map(|c| c.command)
+    }
+
+    #[test]
+    fn every_remaining_subcommand_parses() {
+        let src = ["--adapter", "mgba", "--system", "gba"];
+        fn with<'a>(head: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
+            head.iter().chain(tail).copied().collect()
+        }
+        assert!(matches!(
+            parse(&["init", "--server", "http://x"]),
+            Ok(Commands::Init { .. })
+        ));
+        assert!(matches!(
+            parse(&with(&["push", "--source", "/s"], &src)),
+            Ok(Commands::Push { .. })
+        ));
+        assert!(matches!(
+            parse(&with(&["pull", "--dest", "/d"], &src)),
+            Ok(Commands::Pull { .. })
+        ));
+        assert!(matches!(
+            parse(&["sync", "--dry-run", "--target", "GBA"]),
+            Ok(Commands::Sync { dry_run: true, .. })
+        ));
+        assert!(matches!(parse(&["logout"]), Ok(Commands::Logout)));
+        assert!(matches!(
+            parse(&with(&["status", "--source", "/s"], &src)),
+            Ok(Commands::Status { .. })
+        ));
+        assert!(matches!(
+            parse(&with(&["history", "list", "--source", "/s"], &src)),
+            Ok(Commands::History {
+                action: HistoryCommands::List { .. }
+            })
+        ));
+        assert!(matches!(
+            parse(&with(&["history", "restore", "--dest", "/d", "2026"], &src)),
+            Ok(Commands::History {
+                action: HistoryCommands::Restore { .. }
+            })
+        ));
+        assert!(matches!(
+            parse(&with(&["snapshots", "list", "--source", "/s"], &src)),
+            Ok(Commands::Snapshots {
+                action: SnapshotCommands::List { .. }
+            })
+        ));
+        assert!(matches!(
+            parse(&with(
+                &["snapshots", "restore", "--dest", "/d", "2026"],
+                &src
+            )),
+            Ok(Commands::Snapshots {
+                action: SnapshotCommands::Restore { .. }
+            })
+        ));
+    }
+
+    #[test]
+    fn tui_and_update_subcommands_are_gone() {
+        assert!(parse(&["tui"]).is_err());
+        assert!(parse(&["update"]).is_err());
+        assert!(parse(&["update", "--check"]).is_err());
+    }
+
+    fn args(a: &[&str]) -> Vec<std::ffi::OsString> {
+        a.iter().map(std::ffi::OsString::from).collect()
+    }
+
+    #[tokio::test]
+    async fn help_and_version_exit_zero_and_usage_errors_exit_two() {
+        assert_eq!(run_from(args(&["waystone", "--version"])).await, 0);
+        assert_eq!(run_from(args(&["waystone", "--help"])).await, 0);
+        assert_eq!(run_from(args(&["waystone", "sync", "--help"])).await, 0);
+        assert_eq!(run_from(args(&["waystone", "bogus"])).await, 2);
+        assert_eq!(run_from(args(&["waystone"])).await, 2);
+    }
+
+    #[test]
+    fn exit_code_is_two_when_offline_and_one_otherwise() {
+        let off: anyhow::Error =
+            cli_session::Offline(crate::net_status::NoInternetReason::NoNetwork).into();
+        assert_eq!(exit_code_for(&off), 2);
+        assert_eq!(exit_code_for(&anyhow::anyhow!("boom")), 1);
+        assert_eq!(exit_code_for(&Exit(1).into()), 1);
+    }
+
     fn make_entries() -> Vec<HistoryEntry> {
         vec![
             HistoryEntry {
@@ -998,7 +1056,7 @@ mod tests {
 
     #[test]
     fn app_version_matches_root_version_file() {
-        assert_eq!(APP_VERSION, include_str!("../../VERSION").trim());
+        assert_eq!(crate::APP_VERSION, include_str!("../../VERSION").trim());
     }
 
     fn plan_entry(action: PlanAction, error: Option<&str>) -> PlanEntry {

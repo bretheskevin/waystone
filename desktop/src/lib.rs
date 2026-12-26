@@ -1,0 +1,24 @@
+//! Waystone desktop: UI-agnostic sync actions, DTOs and the CLI, shared by the desktop shells.
+
+pub mod actions;
+pub mod cli;
+pub mod cli_session;
+pub mod config;
+pub mod helpers;
+pub mod keychain;
+pub mod logging;
+pub mod model;
+pub mod net_status;
+mod pipeline;
+pub mod presets;
+pub mod save_io;
+pub mod settings;
+pub mod sync_run;
+pub mod vault_ops;
+pub mod webdav;
+
+pub use actions::SessionCreds;
+pub use model::source_catalog;
+
+pub const APP_VERSION: &str = env!("WAYSTONE_VERSION");
+pub const APP_TARGET: &str = env!("WAYSTONE_TARGET");

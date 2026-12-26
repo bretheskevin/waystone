@@ -1,0 +1,359 @@
+//! Serializable views the GUI renders (camelCase JSON); built by `crate::actions`.
+
+use crate::config::{KNOWN_ADAPTERS, KNOWN_SYSTEMS};
+use crate::helpers;
+use crate::presets::PRESETS;
+use serde::Serialize;
+
+/// Sync state of one save or target, as `{"kind": ..., "message"?: ...}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+pub enum TargetStatus {
+    Unknown,
+    Checking,
+    InSync,
+    Ahead,
+    Behind,
+    Conflict,
+    Error(String),
+}
+
+/// The status that needs the user most: error > conflict > behind > ahead > anything else.
+pub fn worst_status(a: TargetStatus, b: TargetStatus) -> TargetStatus {
+    fn rank(s: &TargetStatus) -> u8 {
+        match s {
+            TargetStatus::Ahead => 1,
+            TargetStatus::Behind => 2,
+            TargetStatus::Conflict => 3,
+            TargetStatus::Error(_) => 4,
+            _ => 0,
+        }
+    }
+    if rank(&b) > rank(&a) { b } else { a }
+}
+
+/// One save of a target; `remote_*` come from the newest head of another device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveRow {
+    pub target_id: usize,
+    pub group_key: String,
+    pub name: String,
+    pub slot: String,
+    pub system: String,
+    pub status: TargetStatus,
+    pub remote_only: bool,
+    pub local_mtime: Option<String>,
+    pub remote_mtime: Option<String>,
+    pub remote_device: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadInfo {
+    pub hash: String,
+    pub mtime: String,
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictEntry {
+    pub target_id: usize,
+    pub label: String,
+    pub save_key: String,
+    pub local: HeadInfo,
+    pub remote: HeadInfo,
+    pub remote_hash: String,
+    /// Newest head mtime; becomes this device's base mtime after keep-remote.
+    pub head_mtime: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryView {
+    pub target_id: usize,
+    pub save_key: String,
+    pub label: String,
+    pub timestamp: String,
+    pub device_id: String,
+    pub hash: String,
+    pub mtime: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotView {
+    pub target_id: usize,
+    pub save_key: String,
+    pub label: String,
+    pub timestamp: String,
+    pub file_count: usize,
+    pub total_bytes: u64,
+}
+
+/// Rows + conflicts of one target scan; `error` is set (and rows empty) when the scan failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetScan {
+    pub target_id: usize,
+    pub rows: Vec<SaveRow>,
+    pub conflicts: Vec<ConflictEntry>,
+    pub error: Option<String>,
+}
+
+/// Setup result; `recovery_key` is shown once (encrypted creation only).
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupOutcome {
+    pub recovery_key: Option<String>,
+    pub joined: bool,
+    pub encrypted: bool,
+}
+
+impl std::fmt::Debug for SetupOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupOutcome")
+            .field(
+                "recovery_key",
+                &self.recovery_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("joined", &self.joined)
+            .field("encrypted", &self.encrypted)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdapterInfo {
+    pub id: String,
+    pub label: String,
+    pub needs_system: bool,
+    pub fixed_system: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetInfo {
+    pub id: String,
+    pub label: String,
+    pub needs_save_dir: bool,
+}
+
+/// What the "add source" form offers: adapters, systems and emulator presets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceCatalog {
+    pub adapters: Vec<AdapterInfo>,
+    pub systems: Vec<String>,
+    pub presets: Vec<PresetInfo>,
+}
+
+/// Human label of an adapter id; an adapter without one shows its id.
+pub fn adapter_label(id: &str) -> &str {
+    match id {
+        "jksv" => "JKSV (Switch)",
+        "mgba" => "mGBA",
+        "rom_keyed" => "ROM folder",
+        "twilight" => "TWiLight Menu++",
+        "checkpoint" => "Checkpoint (3DS)",
+        "lichii" => "Lichii (Switch emulator)",
+        other => other,
+    }
+}
+
+pub fn source_catalog() -> SourceCatalog {
+    SourceCatalog {
+        adapters: KNOWN_ADAPTERS
+            .iter()
+            .map(|&id| AdapterInfo {
+                id: id.to_string(),
+                label: adapter_label(id).to_string(),
+                needs_system: !helpers::is_rom_keyed(id),
+                fixed_system: helpers::is_lichii(id).then(|| "switch".to_string()),
+            })
+            .collect(),
+        systems: KNOWN_SYSTEMS.iter().map(|s| s.to_string()).collect(),
+        presets: PRESETS
+            .iter()
+            .map(|p| PresetInfo {
+                id: p.id.to_string(),
+                label: p.label.to_string(),
+                needs_save_dir: p.needs_save_dir,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn target_status_serializes_as_kind_and_optional_message() {
+        let v = |s: TargetStatus| serde_json::to_value(s).unwrap();
+        assert_eq!(v(TargetStatus::Conflict), json!({"kind": "conflict"}));
+        assert_eq!(v(TargetStatus::InSync), json!({"kind": "inSync"}));
+        assert_eq!(v(TargetStatus::Checking), json!({"kind": "checking"}));
+        assert_eq!(
+            v(TargetStatus::Error("x".into())),
+            json!({"kind": "error", "message": "x"})
+        );
+    }
+
+    #[test]
+    fn worst_status_ranks_error_over_conflict_over_behind_over_ahead() {
+        use TargetStatus::*;
+        assert_eq!(worst_status(InSync, Ahead), Ahead);
+        assert_eq!(worst_status(Behind, Ahead), Behind);
+        assert_eq!(worst_status(Behind, Conflict), Conflict);
+        assert_eq!(worst_status(Error("e".into()), Conflict), Error("e".into()));
+        assert_eq!(worst_status(InSync, Unknown), InSync);
+        assert_eq!(worst_status(Unknown, Checking), Unknown);
+    }
+
+    #[test]
+    fn save_row_serializes_camel_case_with_null_options() {
+        let row = SaveRow {
+            target_id: 2,
+            group_key: "gba/ZELDA/battery".into(),
+            name: "Zelda".into(),
+            slot: "battery".into(),
+            system: "gba".into(),
+            status: TargetStatus::Behind,
+            remote_only: true,
+            local_mtime: None,
+            remote_mtime: Some("2026-01-01T00:00:00Z".into()),
+            remote_device: Some("dev-b".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(row).unwrap(),
+            json!({
+                "targetId": 2,
+                "groupKey": "gba/ZELDA/battery",
+                "name": "Zelda",
+                "slot": "battery",
+                "system": "gba",
+                "status": {"kind": "behind"},
+                "remoteOnly": true,
+                "localMtime": null,
+                "remoteMtime": "2026-01-01T00:00:00Z",
+                "remoteDevice": "dev-b"
+            })
+        );
+    }
+
+    #[test]
+    fn conflict_entry_and_outcomes_serialize_camel_case() {
+        let c = ConflictEntry {
+            target_id: 0,
+            label: "T \u{b7} G/main".into(),
+            save_key: "switch/g/main".into(),
+            local: HeadInfo {
+                hash: "l".into(),
+                mtime: "m1".into(),
+                device_id: None,
+            },
+            remote: HeadInfo {
+                hash: "r".into(),
+                mtime: "m2".into(),
+                device_id: Some("d".into()),
+            },
+            remote_hash: "r".into(),
+            head_mtime: "m2".into(),
+        };
+        let v = serde_json::to_value(c).unwrap();
+        assert_eq!(v["saveKey"], "switch/g/main");
+        assert_eq!(v["local"]["deviceId"], serde_json::Value::Null);
+        assert_eq!(v["remote"]["deviceId"], "d");
+        assert_eq!(v["remoteHash"], "r");
+        assert_eq!(v["headMtime"], "m2");
+        assert!(v.get("queued").is_none());
+
+        let o = SetupOutcome {
+            recovery_key: None,
+            joined: true,
+            encrypted: false,
+        };
+        assert_eq!(
+            serde_json::to_value(o).unwrap(),
+            json!({"recoveryKey": null, "joined": true, "encrypted": false})
+        );
+        let s = TargetScan {
+            target_id: 1,
+            rows: vec![],
+            conflicts: vec![],
+            error: Some("boom".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(s).unwrap(),
+            json!({"targetId": 1, "rows": [], "conflicts": [], "error": "boom"})
+        );
+    }
+
+    #[test]
+    fn history_and_snapshot_views_serialize_camel_case() {
+        let h = HistoryView {
+            target_id: 0,
+            save_key: "k".into(),
+            label: "l".into(),
+            timestamp: "t".into(),
+            device_id: "d".into(),
+            hash: "h".into(),
+            mtime: "m".into(),
+        };
+        let v = serde_json::to_value(h).unwrap();
+        assert_eq!(v["deviceId"], "d");
+        assert_eq!(v["saveKey"], "k");
+        let s = SnapshotView {
+            target_id: 0,
+            save_key: "k".into(),
+            label: "l".into(),
+            timestamp: "t".into(),
+            file_count: 3,
+            total_bytes: 10,
+        };
+        let v = serde_json::to_value(s).unwrap();
+        assert_eq!(v["fileCount"], 3);
+        assert_eq!(v["totalBytes"], 10);
+    }
+
+    #[test]
+    fn source_catalog_lists_every_known_adapter_system_and_preset() {
+        let cat = source_catalog();
+        let ids: Vec<&str> = cat.adapters.iter().map(|a| a.id.as_str()).collect();
+        for known in crate::config::KNOWN_ADAPTERS {
+            assert!(ids.contains(known), "missing adapter {known}");
+        }
+        let systems: Vec<&str> = cat.systems.iter().map(String::as_str).collect();
+        assert_eq!(systems, crate::config::KNOWN_SYSTEMS);
+        let presets: Vec<&str> = cat.presets.iter().map(|p| p.id.as_str()).collect();
+        for p in crate::presets::PRESETS {
+            assert!(presets.contains(&p.id), "missing preset {}", p.id);
+        }
+    }
+
+    #[test]
+    fn source_catalog_flags_rom_keyed_and_lichii_adapters() {
+        let cat = source_catalog();
+        let get = |id: &str| cat.adapters.iter().find(|a| a.id == id).unwrap().clone();
+        assert!(!get("rom_keyed").needs_system && !get("twilight").needs_system);
+        assert!(get("jksv").needs_system);
+        assert_eq!(get("lichii").fixed_system.as_deref(), Some("switch"));
+        assert_eq!(get("lichii").label, "Lichii (Switch emulator)");
+        assert_eq!(get("jksv").fixed_system, None);
+        assert_eq!(get("mgba").label, "mGBA");
+        let v = serde_json::to_value(&cat).unwrap();
+        assert_eq!(v["adapters"][0]["needsSystem"], true);
+        assert!(v["adapters"][0].get("fixedSystem").is_some());
+        assert!(v["presets"][0].get("needsSaveDir").is_some());
+    }
+
+    #[test]
+    fn unknown_adapter_label_falls_back_to_its_id() {
+        assert_eq!(adapter_label("brand_new"), "brand_new");
+        assert_eq!(adapter_label("checkpoint"), "Checkpoint (3DS)");
+    }
+}

@@ -37,7 +37,7 @@ impl InitOutcome {
     }
 }
 
-/// The success line shown by CLI `init` and the TUI setup.
+/// The success line shown by CLI `init` and the GUI setup.
 pub fn setup_done_message(created_encrypted: bool, joined: bool) -> &'static str {
     match (created_encrypted, joined) {
         (true, _) => "Vault initialized.",
