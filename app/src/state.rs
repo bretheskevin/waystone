@@ -90,7 +90,10 @@ impl AppState {
         self.busy
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
-            .map(|_| BusyGuard(Arc::clone(&self.busy)))
+            .map(|_| {
+                log::info!("[sync] busy slot claimed");
+                BusyGuard(Arc::clone(&self.busy))
+            })
     }
 
     pub fn is_busy(&self) -> bool {

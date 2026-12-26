@@ -1,6 +1,6 @@
-use crate::orchestration::href_last_segment;
+use crate::orchestration::json_children;
 use crate::{Result, WebDav};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use waystone_core::crypto::Vault;
 use waystone_core::model::SystemId;
 use waystone_core::title_index::{TitleIndex, decode, index_dir, merge};
@@ -17,19 +17,14 @@ pub fn fetch_title_index(
     let hrefs = dav.propfind(&dir).inspect_err(|e| {
         log::warn!("[titles] PROPFIND {sys} index dir failed: {e}");
     })?;
-    let names: BTreeSet<String> = hrefs
-        .iter()
-        .map(|h| href_last_segment(h).to_string())
-        .filter(|n| n.ends_with(".json"))
-        .collect();
+    let names: BTreeMap<&str, String> = json_children(&dir, &hrefs).collect();
     if names.is_empty() {
         log::info!("[titles] no {sys} title index on the server yet");
         return Ok(BTreeMap::new());
     }
     let mut indexes: Vec<TitleIndex> = Vec::new();
-    for name in &names {
-        let path = format!("{dir}/{name}");
-        let bytes = match dav.get(&path) {
+    for (name, path) in &names {
+        let bytes = match dav.get(path) {
             Ok(Some(b)) => b,
             Ok(None) => {
                 log::warn!("[titles] index {name} listed but missing; skipped");

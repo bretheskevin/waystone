@@ -1,6 +1,8 @@
+import { useIsMutating } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import type { UpdateInfo, UpdateProgress } from "@/lib/types";
@@ -19,6 +21,10 @@ function percent(p: UpdateProgress | null): number | null {
 
 export function UpdateSection({ version }: { version: string }) {
   const [state, setState] = useState<State>({ step: "idle" });
+  // The restart would cut a running sync, conflict resolution or restore off mid-write.
+  const syncing = useSyncing();
+  const mutating = useIsMutating() > 0;
+  const writing = syncing || mutating;
 
   const check = async () => {
     setState({ step: "checking" });
@@ -68,7 +74,7 @@ export function UpdateSection({ version }: { version: string }) {
       )}
       <div className="flex gap-2">
         {state.step === "checked" && state.info.available ? (
-          <Button variant="outline" onClick={() => state.info.available && install(state.info.version)}>
+          <Button variant="outline" disabled={writing} onClick={() => state.info.available && install(state.info.version)}>
             Install and restart
           </Button>
         ) : (
