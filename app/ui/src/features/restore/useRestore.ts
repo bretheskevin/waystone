@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
+import { useSyncing } from "@/features/sync/syncStore";
 import { logUi } from "@/lib/api";
 import { reportFailure } from "@/lib/notify";
 import { refreshLibrary } from "@/lib/queries";
@@ -17,6 +18,8 @@ type Options<T> = {
 // Restore with a confirmation first: `ask` opens it, `confirm` runs the restore.
 export function useRestore<T extends ScopedItem>({ restore, listKey, logLine, successText, what }: Options<T>) {
   const qc = useQueryClient();
+  // A restore and a sync write the same saves: the backend runs one at a time.
+  const syncing = useSyncing();
   const [pending, setPending] = useState<T | null>(null);
   const mutation = useMutation({
     mutationFn: restore,
@@ -37,7 +40,7 @@ export function useRestore<T extends ScopedItem>({ restore, listKey, logLine, su
 
   return {
     pending,
-    busy: mutation.isPending,
+    busy: mutation.isPending || syncing,
     ask: setPending,
     dialog: { open: pending !== null, confirmLabel: "Restore", onConfirm: confirm, onCancel: cancel },
   };

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { TileArt } from "@/components/TileArt";
 import { Button } from "@/components/ui/button";
+import { useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { deviceName, formatTime } from "@/lib/format";
 import { reportFailure } from "@/lib/notify";
@@ -36,10 +37,12 @@ export function ConflictRow({ conflict: c, name, system, source }: Props) {
     onError: (err) => reportFailure(`conflict resolve (target=${c.targetId})`, err),
     onSettled: () => refreshLibrary(qc),
   });
-  const busy = resolve.isPending;
+  // Resolving writes the save a running sync may be writing: the backend runs one at a time.
+  const syncing = useSyncing();
+  const busy = resolve.isPending || syncing;
 
   return (
-    <li aria-busy={busy} className="flex items-center gap-4 border-b border-border py-4 first:pt-0">
+    <li aria-busy={resolve.isPending} className="flex items-center gap-4 border-b border-border py-4 first:pt-0">
       <TileArt targetId={c.targetId} groupKey={c.saveKey} name={name} system={system} size="small" className="size-12 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate font-medium">{name}</span>

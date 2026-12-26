@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use waystone_desktop::SessionCreds;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig};
@@ -18,7 +18,7 @@ pub struct AppState {
     pub session: tokio::sync::RwLock<Option<SessionCreds>>,
     pub store: Arc<dyn SecretStore>,
     pub sync_cancel: Arc<AtomicBool>,
-    pub sync_running: AtomicBool,
+    busy: Arc<AtomicBool>,
     art_cache: Mutex<HashMap<ArtKey, Option<String>>>,
 }
 
@@ -61,6 +61,16 @@ impl Drop for HeldSession {
     }
 }
 
+/// The claimed one-at-a-time slot (`AppState::claim_busy`); dropping it frees the slot.
+pub struct BusyGuard(Arc<AtomicBool>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+        log::info!("[sync] busy slot released");
+    }
+}
+
 impl AppState {
     pub fn new(config: WaystoneConfig, config_path: PathBuf, store: Arc<dyn SecretStore>) -> Self {
         Self {
@@ -69,9 +79,22 @@ impl AppState {
             session: tokio::sync::RwLock::new(None),
             store,
             sync_cancel: Arc::new(AtomicBool::new(false)),
-            sync_running: AtomicBool::new(false),
+            busy: Arc::new(AtomicBool::new(false)),
             art_cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Syncs, conflict resolutions and restores write the same local saves and server heads, so
+    /// one runs at a time (the TUI blocked every action while one ran). None while one runs.
+    pub fn claim_busy(&self) -> Option<BusyGuard> {
+        self.busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| BusyGuard(Arc::clone(&self.busy)))
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
     }
 
     pub fn log_dir(&self) -> &Path {
@@ -159,5 +182,23 @@ mod tests {
             Some(Some("data:a".into()))
         );
         assert_eq!(state.cached_art(&other, "nds/A/battery"), None);
+    }
+
+    #[test]
+    fn one_busy_claim_at_a_time_until_it_is_dropped() {
+        let state = AppState::new(
+            WaystoneConfig::default(),
+            PathBuf::from("/c/config.json"),
+            Arc::new(OsKeychain),
+        );
+        let first = state.claim_busy().expect("the slot starts free");
+        assert!(state.is_busy());
+        assert!(state.claim_busy().is_none(), "a second claim must wait");
+        drop(first);
+        assert!(!state.is_busy());
+        assert!(
+            state.claim_busy().is_some(),
+            "a dropped claim frees the slot"
+        );
     }
 }

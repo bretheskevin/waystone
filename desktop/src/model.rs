@@ -4,6 +4,7 @@ use crate::config::{KNOWN_ADAPTERS, KNOWN_SYSTEMS};
 use crate::helpers;
 use crate::presets::PRESETS;
 use serde::Serialize;
+use zeroize::Zeroize;
 
 /// Sync state of one save or target, as `{"kind": ..., "message"?: ...}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -94,6 +95,13 @@ pub struct SetupOutcome {
     pub recovery_key: Option<String>,
     pub joined: bool,
     pub encrypted: bool,
+}
+
+/// The recovery key unlocks the vault like the passphrase: wiped from memory once serialized.
+impl Drop for SetupOutcome {
+    fn drop(&mut self) {
+        self.recovery_key.zeroize();
+    }
 }
 
 impl std::fmt::Debug for SetupOutcome {

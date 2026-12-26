@@ -1,6 +1,7 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useSyncStore } from "@/features/sync/syncStore";
 import type { ConflictEntry } from "@/lib/types";
 import { mockApi, resetApi, settings } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
@@ -76,5 +77,13 @@ describe("ConflictsScreen", () => {
     await waitFor(() =>
       expect(mockApi.resolveConflict).toHaveBeenCalledWith(expect.objectContaining({ keep: "local" })),
     );
+  });
+
+  it("offers neither choice while a sync runs, since both write the save", async () => {
+    renderWithClient(<ConflictsScreen />);
+    act(() => useSyncStore.setState({ run: { total: 3, item: null, cancelling: false } }));
+
+    expect(await screen.findByRole("button", { name: "Keep this PC's" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Keep switch-oled's" })).toBeDisabled();
   });
 });

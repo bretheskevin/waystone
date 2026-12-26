@@ -3,13 +3,13 @@
 
 use crate::error::CmdError;
 use crate::progress::TauriSink;
-use crate::state::{AppState, HeldSession, drop_off_runtime};
+use crate::state::{AppState, BusyGuard, HeldSession, drop_off_runtime};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig, validate_sync_target};
@@ -375,6 +375,13 @@ fn ok_unit(_: &()) -> String {
 
 async fn require_session(state: &AppState) -> CmdResult<HeldSession> {
     state.held_session().await.ok_or_else(CmdError::locked)
+}
+
+/// The one-at-a-time slot syncs, conflict resolutions and restores share (`AppState::claim_busy`).
+fn claim_busy(state: &AppState) -> CmdResult<BusyGuard> {
+    state.claim_busy().ok_or_else(|| {
+        CmdError::invalid("A sync or restore is already running. Try again when it finishes.")
+    })
 }
 
 // ---------- commands ----------
@@ -759,16 +766,10 @@ pub async fn start_sync(
         let config = state.config.lock().await.clone();
         let selection = selection_of(selection);
         check_selection(&selection, config.targets.len())?;
-        if state
-            .sync_running
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err(CmdError::invalid("A sync is already running"));
-        }
+        let busy = claim_busy(&state)?;
         state.sync_cancel.store(false, Ordering::SeqCst);
         let sink = Arc::new(TauriSink {
-            app: app.clone(),
+            app,
             cancel: Arc::clone(&state.sync_cancel),
         });
         let mode = run_mode_of(mode);
@@ -781,9 +782,8 @@ pub async fn start_sync(
             let summary =
                 actions::run_sync(selection, mode, targets, config, creds, dyn_sink).await;
             log::info!("[sync] gui run finished: {}", summary.headline());
-            app.state::<AppState>()
-                .sync_running
-                .store(false, Ordering::SeqCst);
+            // Freed before `finished`: the window may start the next sync as soon as it hears it.
+            drop(busy);
             sink.finished(&summary);
         });
         Ok(())
@@ -794,8 +794,7 @@ pub async fn start_sync(
 
 #[tauri::command]
 pub async fn cancel_sync(state: State<'_, AppState>) -> CmdResult<()> {
-    let running = state.sync_running.load(Ordering::SeqCst);
-    log::info!("[ui] cmd cancel_sync (running={running})");
+    log::info!("[ui] cmd cancel_sync (busy={})", state.is_busy());
     state.sync_cancel.store(true, Ordering::SeqCst);
     done("cancel_sync", Ok(()), ok_unit)
 }
@@ -834,6 +833,7 @@ pub async fn resolve_conflict(
         let creds = require_session(&state).await?;
         let config = state.config.lock().await.clone();
         let target = target_at(&config, target_id)?;
+        let _busy = claim_busy(&state)?;
         match keep {
             KeepSide::Local => {
                 actions::resolve_keep_local(&target, &group_key, &creds, &config).await?
@@ -880,6 +880,7 @@ pub async fn restore_history(
         let creds = require_session(&state).await?;
         let config = state.config.lock().await.clone();
         let target = target_at(&config, id)?;
+        let _busy = claim_busy(&state)?;
         actions::restore_history(&target, save_key, hash, &creds, config.safety_backup).await?;
         Ok(())
     }
@@ -911,6 +912,7 @@ pub async fn restore_snapshot(
     let result = async {
         let config = state.config.lock().await.clone();
         let target = target_at(&config, id)?;
+        let _busy = claim_busy(&state)?;
         actions::restore_snapshot(&target, save_key, timestamp, config.safety_backup).await?;
         Ok(())
     }
