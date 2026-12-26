@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use crate::adapters::Adapter;
 use crate::adapters::folder_layout::{folder_layout_to_native, normalize_folder_layout};
 use crate::model::*;
+use crate::title_index::is_title_id;
 
 pub struct JksvAdapter {
     system: SystemId,
@@ -15,7 +16,7 @@ impl JksvAdapter {
     }
 
     fn parse_title_dir(dir_name: &str) -> (String, Option<String>) {
-        if dir_name.len() == 16 && dir_name.chars().all(|c| c.is_ascii_hexdigit()) {
+        if is_title_id(dir_name) {
             (dir_name.to_string(), Some(dir_name.to_ascii_uppercase()))
         } else {
             (dir_name.to_string(), None)

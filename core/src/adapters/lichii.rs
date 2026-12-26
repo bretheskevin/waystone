@@ -76,11 +76,10 @@ struct Located<'a> {
     rel: &'a str,
 }
 
-fn account_dir_title_id(title_id: &str) -> String {
-    match u64::from_str_radix(title_id, 16) {
-        Ok(id) => format!("{:016X}", id & !0xFF),
-        Err(_) => title_id.to_string(),
-    }
+/// `TID & ~0xFF`: the title dir of an account save in the future layout.
+fn account_dir_title_id(title_id: &str) -> Option<String> {
+    let id = u64::from_str_radix(title_id, 16).ok()?;
+    Some(format!("{:016X}", id & !0xFF))
 }
 
 fn future_keys<'l, 'a: 'l>(
@@ -131,10 +130,11 @@ pub struct LichiiAdapter {
 }
 
 impl LichiiAdapter {
-    pub fn new(
+    /// `existing`: the paths already under `SAVE_ROOT`; they pick the layout `save_dir_rel` uses.
+    pub fn new<'p>(
         profile: LichiiProfile,
         titles: BTreeMap<String, String>,
-        existing: &RawTree,
+        existing: impl IntoIterator<Item = &'p str>,
     ) -> Self {
         let mut adapter = Self {
             profile_legacy: profile.legacy_dir(),
@@ -146,9 +146,8 @@ impl LichiiAdapter {
             future: BTreeSet::new(),
         };
         let located: Vec<Located> = existing
-            .files
-            .iter()
-            .filter_map(|f| adapter.locate(&f.path))
+            .into_iter()
+            .filter_map(|path| adapter.locate(path))
             .collect();
         adapter.future = future_keys(&located);
         adapter
@@ -171,7 +170,7 @@ impl LichiiAdapter {
             }
             "account" => {
                 let (user, rest) = rest.split_once('/')?;
-                if user.to_ascii_lowercase() != self.profile_raw {
+                if !user.eq_ignore_ascii_case(&self.profile_raw) {
                     return None;
                 }
                 let (tid, rest) = rest.split_once('/')?;
@@ -194,25 +193,30 @@ impl LichiiAdapter {
         })
     }
 
-    /// `title_id` must already be uppercase.
-    fn future_key(title_id: &str, slot: &str) -> (String, &'static str) {
-        if slot == SLOT_DEVICE {
-            (title_id.to_string(), SLOT_DEVICE)
-        } else {
-            (account_dir_title_id(title_id), SLOT_MAIN)
+    /// `title_id` must already be uppercase; `None` for a slot other than `main` / `device`.
+    fn future_key(title_id: &str, slot: &str) -> Option<(String, &'static str)> {
+        match slot {
+            SLOT_DEVICE => Some((title_id.to_string(), SLOT_DEVICE)),
+            SLOT_MAIN => Some((account_dir_title_id(title_id)?, SLOT_MAIN)),
+            _ => None,
         }
     }
 
-    pub fn save_dir_rel(&self, title_id: &str, slot: &str) -> String {
+    /// The save dir of `title_id`'s `slot` under `SAVE_ROOT`; `None` when `title_id` is not a
+    /// 16-hex title id or `slot` is unknown, so neither ever becomes a path.
+    pub fn save_dir_rel(&self, title_id: &str, slot: &str) -> Option<String> {
+        if !is_title_id(title_id) {
+            return None;
+        }
         let tid = title_id.to_ascii_uppercase();
-        let key = Self::future_key(&tid, slot);
+        let key = Self::future_key(&tid, slot)?;
         let future = self.future.contains(&key);
-        match (key.1, future) {
+        Some(match (key.1, future) {
             (SLOT_DEVICE, true) => format!("device/{}/0", key.0),
             (SLOT_DEVICE, false) => format!("{LEGACY_ROOT}/{DEVICE_USER}/{tid}"),
             (_, true) => format!("account/{}/{}/0", self.profile_raw, key.0),
             (_, false) => format!("{LEGACY_ROOT}/{}/{tid}", self.profile_legacy),
-        }
+        })
     }
 
     pub fn unmapped_title_ids(&self, raw: &RawTree) -> Vec<String> {
@@ -250,7 +254,8 @@ impl Adapter for LichiiAdapter {
             if l.rel == SIZE_FILE {
                 continue;
             }
-            if l.layout == Layout::Legacy && future.contains(&Self::future_key(&l.title_id, l.slot))
+            if l.layout == Layout::Legacy
+                && Self::future_key(&l.title_id, l.slot).is_some_and(|k| future.contains(&k))
             {
                 continue;
             }
@@ -273,11 +278,14 @@ impl Adapter for LichiiAdapter {
     }
 
     fn to_native(&self, save: &NormalizedSave) -> RawTree {
-        let dir = match save.id.game.title_id.as_deref() {
-            Some(tid) if save.id.slot == SLOT_MAIN || save.id.slot == SLOT_DEVICE => {
-                self.save_dir_rel(tid, &save.id.slot)
-            }
-            _ => return RawTree { files: Vec::new() },
+        let Some(dir) = save
+            .id
+            .game
+            .title_id
+            .as_deref()
+            .and_then(|tid| self.save_dir_rel(tid, &save.id.slot))
+        else {
+            return RawTree { files: Vec::new() };
         };
         RawTree {
             files: save
@@ -296,7 +304,6 @@ impl Adapter for LichiiAdapter {
 mod tests {
     use super::*;
     use crate::adapters::jksv::JksvAdapter;
-    use alloc::string::ToString;
 
     const UUID: [u8; 16] = [
         0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
@@ -372,7 +379,11 @@ mod tests {
     }
 
     fn adapter_for(tree: &RawTree) -> LichiiAdapter {
-        LichiiAdapter::new(profile(), titles(), tree)
+        LichiiAdapter::new(
+            profile(),
+            titles(),
+            tree.files.iter().map(|f| f.path.as_str()),
+        )
     }
 
     #[test]
@@ -607,19 +618,40 @@ mod tests {
         let adapter = adapter_for(&tree);
         assert_eq!(
             adapter.save_dir_rel(UNKNOWN, "main"),
-            format!("0000000000000000/{LEGACY}/{UNKNOWN}")
+            Some(format!("0000000000000000/{LEGACY}/{UNKNOWN}"))
         );
         assert_eq!(
             adapter.save_dir_rel(UNKNOWN, "device"),
-            format!("0000000000000000/{ZERO_USER}/{UNKNOWN}")
+            Some(format!("0000000000000000/{ZERO_USER}/{UNKNOWN}"))
         );
         assert_eq!(
             adapter.save_dir_rel(&ZELDA.to_ascii_lowercase(), "main"),
-            format!("account/{RAW}/{ZELDA}/0")
+            Some(format!("account/{RAW}/{ZELDA}/0"))
         );
         assert_eq!(
             adapter.save_dir_rel(ZELDA, "device"),
-            format!("0000000000000000/{ZERO_USER}/{ZELDA}")
+            Some(format!("0000000000000000/{ZERO_USER}/{ZELDA}"))
         );
+    }
+
+    #[test]
+    fn save_dir_rel_rejects_a_malformed_title_id_or_slot() {
+        let adapter = adapter_for(&mixed_tree());
+        assert_eq!(adapter.save_dir_rel("../../../../etc", "main"), None);
+        assert_eq!(adapter.save_dir_rel("+100000000010000", "main"), None);
+        assert_eq!(adapter.save_dir_rel(SMO, "slot1"), None);
+    }
+
+    #[test]
+    fn account_profile_dir_matches_case_insensitively() {
+        let tree = RawTree {
+            files: vec![file(
+                &format!("account/{}/{ZELDA}/0/game.sav", RAW.to_ascii_uppercase()),
+                &[3],
+            )],
+        };
+        let saves = adapter_for(&tree).normalize(&tree);
+        assert_eq!(saves.len(), 1);
+        assert_eq!(saves[0].group_key, "switch/zeldabotw/main");
     }
 }

@@ -47,7 +47,7 @@ pub enum RunMode {
 }
 
 /// Remote-only ROM slots can only be pulled, so a forced push never probes for them.
-pub fn wants_remote_only(mode: RunMode) -> bool {
+fn wants_remote_only(mode: RunMode) -> bool {
     mode != RunMode::Push
 }
 
@@ -100,15 +100,15 @@ fn remote_only_for(
 fn remote_only_lichii(
     target: &SyncTarget,
     local: &[NormalizedSave],
-    title_cache: &BTreeMap<String, String>,
+    titles: &BTreeMap<String, String>,
     vault: &Vault,
     dav: &dyn WebDav,
 ) -> Vec<NormalizedSave> {
-    let refs: Vec<TitleRef> = helpers::lichii_titles(target, title_cache)
-        .into_iter()
+    let refs: Vec<TitleRef> = titles
+        .iter()
         .map(|(title_id, display_name)| TitleRef {
-            title_id,
-            display_name,
+            title_id: title_id.clone(),
+            display_name: display_name.clone(),
         })
         .collect();
     let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
@@ -120,18 +120,39 @@ fn remote_only_lichii(
     remote_only_titles(vault, &refs, &keys, dav)
 }
 
+fn lichii_selected(targets: &[SyncTarget], sel: &Selection) -> bool {
+    selected_targets(sel, targets.len()).into_iter().any(|i| {
+        targets
+            .get(i)
+            .is_some_and(|t| helpers::is_lichii(&t.adapter))
+    })
+}
+
+/// `collect_saves` for a run with a session: refreshes the Switch title cache first when a
+/// selected target is `lichii`, and probes remote-only slots unless `mode` is a forced push.
+pub fn collect_saves_online(
+    targets: &[SyncTarget],
+    sel: &Selection,
+    mode: RunMode,
+    vault: &Vault,
+    dav: &dyn WebDav,
+) -> Result<Collected> {
+    if lichii_selected(targets, sel)
+        && let Some(cache) = helpers::title_cache_path()
+    {
+        refresh_title_index_at(vault, dav, &cache);
+    }
+    let remote = wants_remote_only(mode).then_some((vault, dav));
+    collect_saves(targets, sel, remote)
+}
+
 /// Local saves (+ remote-only ROM / lichii title slots when `remote` is given) per selected target.
 pub fn collect_saves(
     targets: &[SyncTarget],
     sel: &Selection,
     remote: Option<(&Vault, &dyn WebDav)>,
 ) -> Result<Collected> {
-    let lichii_selected = selected_targets(sel, targets.len()).into_iter().any(|i| {
-        targets
-            .get(i)
-            .is_some_and(|t| helpers::is_lichii(&t.adapter))
-    });
-    let title_cache = if lichii_selected {
+    let title_cache = if lichii_selected(targets, sel) {
         helpers::cached_titles()
     } else {
         BTreeMap::new()
@@ -151,10 +172,11 @@ pub fn collect_saves_with(
         let target = targets
             .get(idx)
             .ok_or_else(|| anyhow::anyhow!("no target at index {idx}"))?;
-        let loaded = if helpers::is_lichii(&target.adapter) {
-            helpers::load_lichii_saves(target, title_cache)
-        } else {
-            helpers::load_target_saves(target)
+        let lichii_titles = helpers::is_lichii(&target.adapter)
+            .then(|| helpers::lichii_titles(target, title_cache));
+        let loaded = match &lichii_titles {
+            Some(titles) => helpers::load_lichii_saves(target, titles),
+            None => helpers::load_target_saves(target),
         };
         let mut saves = match loaded {
             Ok(s) => s,
@@ -166,12 +188,12 @@ pub fn collect_saves_with(
             }
         };
         if let Some((vault, dav)) = remote {
-            let extra = if helpers::is_rom_keyed(&target.adapter) {
-                remote_only_for(target, &saves, vault, dav)
-            } else if helpers::is_lichii(&target.adapter) {
-                remote_only_lichii(target, &saves, title_cache, vault, dav)
-            } else {
-                Vec::new()
+            let extra = match &lichii_titles {
+                Some(titles) => remote_only_lichii(target, &saves, titles, vault, dav),
+                None if helpers::is_rom_keyed(&target.adapter) => {
+                    remote_only_for(target, &saves, vault, dav)
+                }
+                None => Vec::new(),
             };
             saves.extend(extra);
         }
@@ -227,19 +249,8 @@ pub fn plan_run(
     }
 }
 
-/// Fetches the Switch title index into the local cache when a `lichii` target needs it.
-pub fn refresh_titles_for(targets: &[SyncTarget], vault: &Vault, dav: &dyn WebDav) {
-    if !targets.iter().any(|t| helpers::is_lichii(&t.adapter)) {
-        return;
-    }
-    match helpers::title_cache_path() {
-        Ok(cache) => refresh_title_index_at(vault, dav, &cache),
-        Err(e) => log::warn!("[titles] no title cache path: {e:#}"),
-    }
-}
-
-/// A failed or empty fetch keeps the previous cache.
-pub fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
+/// Fetches the Switch title index into the `cache` file; a failed or empty fetch keeps it.
+fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
     log::info!("[titles] refreshing title index -> {}", cache.display());
     let titles = match fetch_title_index(vault, dav, SystemId::Switch) {
         Ok(t) => t,

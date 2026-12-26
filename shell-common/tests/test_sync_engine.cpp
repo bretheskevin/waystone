@@ -19,10 +19,7 @@
 #include <string>
 #include <vector>
 
-struct Vault;
-extern "C" {
-#include "waystone.h"
-}
+#include "fake_ffi_alloc.h"
 
 static std::map<std::string, std::vector<uint8_t> > g_files;
 static std::set<std::string> g_dirs;
@@ -30,7 +27,6 @@ static std::vector<std::string> g_events;
 static std::vector<std::string> g_decisions;   // scripted ws_decide_pull results (FIFO)
 static std::vector<int> g_policy_args;
 static std::set<std::string> g_propfind_fail;
-static int g_live = 0;                          // outstanding fake FFI allocations
 static int g_net_calls = 0;                     // every fake webdav_*_s call
 static const char* g_blob_ext = "bin";          // fake ws_vault_blob_ext result
 
@@ -38,20 +34,6 @@ static void reset() {
     g_files.clear(); g_dirs.clear(); g_events.clear(); g_decisions.clear();
     g_policy_args.clear(); g_propfind_fail.clear(); g_net_calls = 0;
     g_blob_ext = "bin";
-}
-static char* dup_c(const std::string& s) {
-    char* p = (char*)malloc(s.size() + 1);
-    memcpy(p, s.c_str(), s.size() + 1);
-    g_live++;
-    return p;
-}
-static WsBuf dup_buf(const uint8_t* d, size_t n) {
-    WsBuf b;
-    b.ptr = (uint8_t*)malloc(n ? n : 1);
-    if (n) memcpy(b.ptr, d, n);
-    b.len = n;
-    g_live++;
-    return b;
 }
 static std::string parent_of(const std::string& p) {
     size_t s = p.rfind('/');
@@ -64,9 +46,6 @@ static std::string file_str(const std::string& p) {
 }
 
 extern "C" {
-void ws_buf_free(WsBuf b) { if (b.ptr) { free(b.ptr); g_live--; } }
-void ws_string_free(char* s) { if (s) { free(s); g_live--; } }
-const char* ws_last_error(void) { return "fake"; }
 char* ws_vault_path_segment(const WsVault*, const char* name) { return dup_c(name); }
 char* ws_vault_blob_name(const WsVault*, const char* hash) { return dup_c(std::string("blob-") + hash); }
 const char* ws_vault_blob_ext(const WsVault*) { return g_blob_ext; }

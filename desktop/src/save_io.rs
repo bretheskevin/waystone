@@ -54,18 +54,14 @@ pub fn restore_one(
     safety_backup: bool,
     restore: impl FnOnce(&NormalizedSave, &DesktopSaveIo) -> Result<bool, RestoreError>,
 ) -> anyhow::Result<()> {
-    let saves = helpers::load_target_saves(target)?;
-    let save = saves
-        .iter()
-        .find(|s| s.group_key == save_key)
-        .ok_or_else(|| anyhow::anyhow!("save '{save_key}' not found in target"))?;
+    let save = helpers::find_target_save(target, save_key)?;
     let io = DesktopSaveIo {
         targets: std::slice::from_ref(target),
         owners: &[0],
         safety_backup,
         backups_root: helpers::default_backups_root()?,
     };
-    if restore(save, &io)? {
+    if restore(&save, &io)? {
         Ok(())
     } else {
         anyhow::bail!("restore of {save_key} aborted")

@@ -370,7 +370,7 @@ async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
 }
 
 /// Plan + (unless `dry_run`) execute through the shared engine; exits 1 when any item failed.
-/// Remote-only ROM slots are discovered for sync and pull (`sync_run::wants_remote_only`), as in the TUI.
+/// Remote-only ROM slots are discovered for sync and pull (`sync_run::collect_saves_online`), as in the TUI.
 async fn run_planned(
     cfg: config::WaystoneConfig,
     targets: Vec<SyncTarget>,
@@ -384,9 +384,7 @@ async fn run_planned(
     log::info!("[sync] cli run start: {sel:?} {mode:?} dry_run={dry_run}");
     let summary = tokio::task::spawn_blocking(move || -> Result<Option<SyncSummary>> {
         let dav: &dyn waystone_sync::WebDav = session.blocking.as_ref();
-        sync_run::refresh_titles_for(&targets, &session.vault, dav);
-        let remote = sync_run::wants_remote_only(mode).then_some((session.vault.as_ref(), dav));
-        let collected = sync_run::collect_saves(&targets, &sel, remote)?;
+        let collected = sync_run::collect_saves_online(&targets, &sel, mode, &session.vault, dav)?;
         let planned = sync_run::plan_run(
             &session.vault,
             collected,
