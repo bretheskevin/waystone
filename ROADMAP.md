@@ -212,14 +212,23 @@ and `CONSOLE=1` modes.
 - **nds-bootstrap**: https://github.com/DS-Homebrew/nds-bootstrap
 - **Checkpoint**: https://github.com/FlagBrew/Checkpoint
 
-### Desktop TUI (`waystone tui`)
+### Desktop app (Tauri)
+- The `ratatui` TUI and the raw-binary self-updater (`waystone tui`, `waystone update`) are replaced
+  by a Tauri v2 app (`app/`, crate `waystone-app`): one `waystone` binary, GUI without arguments and
+  the CLI with them, over `desktop/` turned into a UI-agnostic library. React + shadcn/ui frontend in
+  `app/ui/` with a game-library look (generated cover tiles), at parity with the TUI described below.
+  Releases ship installers (`.dmg`, `-setup.exe`, `.AppImage`, `.deb`), unsigned for macOS and
+  Windows; the app updates itself through the Tauri updater (signed bundles + `latest.json`).
+
+### Desktop TUI (`waystone tui`, replaced by the desktop app above)
 - Interactive `ratatui` v1 + `crossterm` dashboard over the existing async pipeline, launched by a
   new `waystone tui` subcommand (CLI subcommands unchanged). **Elm-style architecture**: pure `App`
   state + `Msg` + `update()` reducer (19 headless unit tests) + `ui()` render + a `tokio::select!`
   loop merging `crossterm::EventStream` and an `mpsc` fed by background push/pull tasks (live
   progress). Full-CRUD **sync targets** persisted in `WaystoneConfig` (`targets`, `#[serde(default)]`
   back-compat); per-target sync status; **session unlock modal** (vault passphrase + WebDAV password,
-  masked, in-memory, zeroized). Colors from `design/tokens.json` (`tui/theme.rs`) for design parity.
+  masked, in-memory, zeroized). Colors from `design/tokens.json` (`tui/theme.rs`, now
+  `app/ui/src/index.css`) for design parity.
   Shared `desktop/src/helpers.rs` gives the CLI and TUI one adapter/pipeline code path.
 - **Conflict-resolution inbox (TUI v2)**: status refresh detects divergences with
   `ConflictPolicy::Prompt` (regardless of config); a `Screen::Conflicts` inbox lists every diverged

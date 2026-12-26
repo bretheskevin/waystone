@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Hardcoded port of design/tokens.json — mirrors desktop/src/tui/theme.rs (parity test guards it).
+// Hardcoded port of design/tokens.json (parity test guards it).
 val Primary50 = Color(0xFFEEF2FF)
 val Primary100 = Color(0xFFE0E7FF)
 val Primary200 = Color(0xFFC7D2FE)

@@ -12,7 +12,7 @@ open source.
 | Nintendo Switch | ✓ (jksv) | — | — |
 | 3DS | ✓ (jksv) | — | Planned (M4) |
 | Android | Planned (M3) | ✓ (M3) | — |
-| Desktop CLI | ✓ via jksv layout | ✓ | — |
+| Desktop (app + CLI) | ✓ via jksv layout | ✓ | — |
 
 v1 adapters: **jksv** (Switch/3DS native) and **mgba** (GBA/GBC/GB battery saves).
 
@@ -29,26 +29,54 @@ M1 is buildable and testable on any desktop (no console hardware needed).
 
 ## Desktop
 
-Download the binary for your platform from the latest GitHub Release:
+Download the installer for your platform from the latest GitHub Release:
 
 | Platform | Asset |
 |---|---|
-| macOS (Apple silicon) | `waystone-desktop-aarch64-apple-darwin` |
-| macOS (Intel) | `waystone-desktop-x86_64-apple-darwin` |
-| Linux (x86_64) | `waystone-desktop-x86_64-unknown-linux-gnu` |
-| Windows (x86_64) | `waystone-desktop-x86_64-pc-windows-msvc.exe` |
+| macOS (Apple silicon) | `Waystone_<version>_aarch64.dmg` |
+| macOS (Intel) | `Waystone_<version>_x64.dmg` |
+| Windows (x86_64) | `Waystone_<version>_x64-setup.exe` |
+| Linux (x86_64) | `Waystone_<version>_amd64.AppImage` or `Waystone_<version>_amd64.deb` |
 
-```sh
-mv ./waystone-desktop-aarch64-apple-darwin ./waystone && chmod +x ./waystone
-# macOS binaries are unsigned: clear the quarantine flag once
-xattr -d com.apple.quarantine ./waystone
-./waystone tui
-```
+The installers are not signed with an Apple or Microsoft certificate:
 
+- macOS: the first time, right-click Waystone in Applications and choose Open (or run
+  `xattr -dr com.apple.quarantine /Applications/Waystone.app`).
+- Windows: when SmartScreen stops the installer, choose More info, then Run anyway.
+
+Other notes:
+
+- The app updates itself: Settings > Check for updates. Updates are signed, and the app
+  refuses one whose signature does not match.
 - The vault session is kept in the OS keychain. On Linux this needs a Secret Service provider
   (GNOME Keyring or KWallet); without one the app prompts on every run.
-- Update in place with `waystone update`, or TUI Settings -> Check for updates.
 - Logs: `waystone.log` (rotated at 256 KiB) in the Waystone config directory.
+
+### Command line
+
+The app and the CLI are the same binary, `waystone`: started without arguments it opens the
+window, with arguments it runs the command in the terminal (`waystone push …`,
+`waystone --help`). Where to find it:
+
+- macOS: `/Applications/Waystone.app/Contents/MacOS/waystone`
+- Linux: the `.AppImage` file itself, or `/usr/bin/waystone` from the `.deb`
+- Windows: `%LOCALAPPDATA%\Waystone\waystone.exe` (the default install folder)
+
+On a headless Linux server the `.deb` still installs the webview libraries, even though the
+CLI never opens a window.
+
+### Development
+
+```sh
+pnpm --dir app/ui install
+cd app && cargo tauri dev        # the app, with the UI hot-reloaded
+```
+
+`cargo tauri` comes from `cargo install tauri-cli --version "^2" --locked`.
+`pnpm --dir app/ui dev` previews the UI alone in a browser, on mock data; add `?mock=setup`
+or `?mock=locked` to the URL to start on the setup wizard or the unlock screen.
+`cargo clippy` and `cargo test` on the workspace need `app/ui/dist`: build it once with
+`pnpm --dir app/ui build`.
 
 ## Quick start
 
@@ -70,13 +98,13 @@ WebDAV over plain HTTP; Dokploy/Traefik supplies TLS + Let's Encrypt.
 cargo build --workspace
 
 # Initialize vault (one-time per server)
-cargo run -p waystone-desktop -- init --server http://localhost:5000
+cargo run -p waystone-app -- init --server http://localhost:5000
 
 # Push saves
-cargo run -p waystone-desktop -- push --source ~/JKSV --adapter jksv --system switch
+cargo run -p waystone-app -- push --source ~/JKSV --adapter jksv --system switch
 
 # Pull saves on another device
-cargo run -p waystone-desktop -- pull --dest ~/JKSV-restore --adapter jksv --system switch
+cargo run -p waystone-app -- pull --dest ~/JKSV-restore --adapter jksv --system switch
 ```
 
 ### Lichii (Switch emulator)
@@ -97,12 +125,12 @@ console never published:
 ```
 
 ```sh
-cargo run -p waystone-desktop -- pull --dest /srv/appdata/lichii/data --adapter lichii --system switch
+cargo run -p waystone-app -- pull --dest /srv/appdata/lichii/data --adapter lichii --system switch
 ```
 
 ## Crates
 
-Cargo workspace members: `core`, `desktop`, `ffi`, `sync`, `mobile`.
+Cargo workspace members: `core`, `desktop`, `app`, `ffi`, `sync`, `mobile`.
 
 | Crate | Purpose |
 |---|---|
@@ -110,7 +138,27 @@ Cargo workspace members: `core`, `desktop`, `ffi`, `sync`, `mobile`.
 | `ffi` | C ABI wrapper (cbindgen) for Switch/3DS shells |
 | `sync` | Shared sync orchestration (WebDav trait + push/pull) — used by desktop and mobile |
 | `mobile` | UniFFI 0.32 Kotlin binding layer (Android) |
-| `desktop` | CLI/TUI shell (reqwest + ratatui) |
+| `desktop` | Desktop library: config, sync runs, CLI commands |
+| `app` | Tauri desktop app: GUI + CLI binary `waystone` |
+
+## Release setup
+
+Releases are built by `.github/workflows/release.yml` from a `vX.Y.Z` tag. The desktop updater
+checks signed bundles against a public key built into the app, so a release needs a key pair
+once:
+
+```sh
+cargo tauri signer generate -w ~/.tauri/waystone.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/waystone.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # the password chosen above
+```
+
+Then paste the public key (the content of `~/.tauri/waystone.key.pub`) into
+`app/tauri.conf.json`, `plugins.updater.pubkey`. The release workflow stops while the secret is
+missing or the pubkey is still the placeholder.
+
+Back up the private key and its password outside this machine. If they are lost, installed
+apps can no longer update: their users have to download a new installer by hand.
 
 ## Architecture
 

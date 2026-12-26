@@ -3,9 +3,10 @@
 #
 # Checks (in order, fail-fast):
 #   1. cargo fmt --all --check
-#   2. cargo clippy --workspace --all-targets -- -D warnings
-#   3. cargo test --workspace
-#   4. Switch cross-compile/link (skipped when Docker or waystone-switch image is absent)
+#   2. build the desktop UI (app/ui/dist) when it is missing: Tauri embeds it at compile time
+#   3. cargo clippy --workspace --all-targets -- -D warnings
+#   4. cargo test --workspace
+#   5. Switch cross-compile/link (skipped when Docker or waystone-switch image is absent)
 #
 # Enable once per clone:
 #   git config core.hooksPath .githooks
@@ -16,6 +17,15 @@ if ! cargo fmt --all --check; then
 	echo >&2
 	echo "✗ rustfmt check failed — run 'cargo fmt --all' and push again." >&2
 	exit 1
+fi
+
+if [ ! -d app/ui/dist ]; then
+	echo "app/ui/dist missing — building the desktop UI" >&2
+	if ! { pnpm --dir app/ui install --frozen-lockfile && pnpm --dir app/ui build; }; then
+		echo >&2
+		echo "✗ desktop UI build failed — run 'pnpm --dir app/ui install && pnpm --dir app/ui build'." >&2
+		exit 1
+	fi
 fi
 
 if ! cargo clippy --workspace --all-targets -- -D warnings; then
