@@ -14,7 +14,7 @@ import { useSelection } from "@/features/shell/selection";
 import { SYNC_MODES, useSyncStore, useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { reportFailure } from "@/lib/notify";
-import { keys, resetPerTargetCaches } from "@/lib/queries";
+import { keys, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { conflictsWithoutTarget, scansWithoutTarget, shiftedTargetId } from "@/lib/scans";
 import type { ConflictScan, SaveRow, Target, TargetScan } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -61,7 +61,14 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
 
   const rescan = useMutation({
     mutationFn: (t: Target) => api.scanTarget(t.id),
-    onSuccess: (scan, t) => {
+    // The source list it ran against: a removal or an edit meanwhile can give its id to another source.
+    onMutate: () => qc.getQueryData<Target[]>(keys.targets),
+    onSuccess: (scan, t, targetsAtStart) => {
+      if (qc.getQueryData<Target[]>(keys.targets) !== targetsAtStart) {
+        logUi("info", `source rescan dropped, the sources changed while it ran (id=${t.id})`);
+        refreshLibrary(qc);
+        return;
+      }
       logUi("info", `source rescanned (id=${t.id}, rows=${scan.rows.length}, error=${scan.error !== null})`);
       qc.setQueryData<TargetScan[]>(keys.scans, (old) =>
         old ? old.map((s) => (s.targetId === scan.targetId ? scan : s)) : [scan],

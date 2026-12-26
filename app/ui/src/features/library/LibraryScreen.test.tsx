@@ -157,6 +157,43 @@ describe("LibraryScreen", () => {
     expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "save", id: 0, groupKey: "gba/MF" }, "push");
   });
 
+  it("drops a source rescan that answers after another source was removed", async () => {
+    const user = userEvent.setup();
+    mockApi.listTargets.mockResolvedValue([
+      target({ id: 0, name: "JKSV", adapter: "jksv", system: "switch" }),
+      target({ id: 1, name: "RetroArch" }),
+      target({ id: 2, name: "mGBA" }),
+    ]);
+    mockApi.scanAll
+      .mockResolvedValueOnce([
+        scan([], { targetId: 0 }),
+        scan([row({ targetId: 1, groupKey: "gba/GS", name: "Golden Sun" })]),
+        scan([row({ targetId: 2, groupKey: "gba/MF", name: "Metroid Fusion" })]),
+      ])
+      .mockResolvedValue([
+        scan([row({ targetId: 0, groupKey: "gba/GS", name: "Golden Sun" })]),
+        scan([row({ targetId: 1, groupKey: "gba/MF", name: "Metroid Fusion" })]),
+      ]);
+    let answerRescan: (scan: TargetScan) => void = () => {};
+    mockApi.scanTarget.mockReturnValue(new Promise<TargetScan>((resolve) => (answerRescan = resolve)));
+    mockApi.removeTarget.mockResolvedValue([target({ id: 0, name: "RetroArch" }), target({ id: 1, name: "mGBA" })]);
+    renderLibrary();
+
+    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rescan" }));
+    await user.click(await screen.findByRole("button", { name: "Options for JKSV" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Remove source" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Options for JKSV" })).not.toBeInTheDocument());
+    // RetroArch's rescan answers late, under the id mGBA holds since the removal.
+    answerRescan(scan([row({ targetId: 1, groupKey: "gba/GS", name: "Golden Sun" })]));
+
+    await waitFor(() => expect(mockApi.scanAll).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole("tab", { name: /mGBA/ }));
+    expect(await screen.findByRole("button", { name: /Metroid Fusion/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Golden Sun/ })).not.toBeInTheDocument();
+  });
+
   it("pushes one source from its menu", async () => {
     const user = userEvent.setup();
     renderLibrary();
