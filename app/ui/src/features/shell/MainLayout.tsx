@@ -7,6 +7,7 @@ import { SettingsScreen } from "@/features/settings/SettingsScreen";
 import { SnapshotsScreen } from "@/features/snapshots/SnapshotsScreen";
 import { SyncStrip } from "@/features/sync/SyncStrip";
 import { logUi } from "@/lib/api";
+import { displayHost } from "@/lib/format";
 import { useConflicts } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import type { Screen } from "./screens";
@@ -21,19 +22,11 @@ const NAV: { id: Screen; label: string }[] = [
 
 type Props = { serverUrl: string; onSessionCleared: () => void };
 
-function displayHost(url: string): string {
-  try {
-    const u = new URL(url);
-    return u.host + (u.pathname === "/" ? "" : u.pathname);
-  } catch {
-    return url;
-  }
-}
-
 export function MainLayout({ serverUrl, onSessionCleared }: Props) {
   const [screen, setScreen] = useState<Screen>("library");
   const conflicts = useConflicts();
   const conflictCount = conflicts.data?.conflicts.length ?? 0;
+  const host = displayHost(serverUrl);
 
   const navigate = (next: Screen) => {
     logUi("info", `screen ${screen} -> ${next}`);
@@ -68,8 +61,8 @@ export function MainLayout({ serverUrl, onSessionCleared }: Props) {
         <div className="flex-1" />
         <div className="flex flex-col gap-1 border-t border-border px-2 pt-3 pb-1">
           <span className="text-xs text-muted-foreground">Server</span>
-          <span className="truncate font-mono text-xs text-soft-foreground" title={serverUrl}>
-            {displayHost(serverUrl)}
+          <span className="truncate font-mono text-xs text-soft-foreground" title={host}>
+            {host}
           </span>
         </div>
       </nav>

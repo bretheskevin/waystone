@@ -18,7 +18,6 @@ function Busy() {
 export default function App() {
   const qc = useQueryClient();
   const info = useAppInfo();
-  const setSelected = useSelection((s) => s.setSelected);
   const [override, setOverride] = useState<Override>(null);
 
   const needsRestore = !!info.data?.configured && !info.data.unlocked && !override;
@@ -46,7 +45,7 @@ export default function App() {
   );
 
   const lock = () => {
-    setSelected(null);
+    useSelection.getState().setSelected(null);
     setOverride({ screen: "unlock" });
     qc.removeQueries({ queryKey: keys.unlockInfo });
   };

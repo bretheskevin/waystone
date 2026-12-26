@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use waystone_desktop::SessionCreds;
-use waystone_desktop::config::WaystoneConfig;
+use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::keychain::{self, SecretStore};
 
 pub struct AppState {
@@ -19,7 +19,19 @@ pub struct AppState {
     pub store: Arc<dyn SecretStore>,
     pub sync_cancel: Arc<AtomicBool>,
     pub sync_running: AtomicBool,
-    art_cache: Mutex<HashMap<(usize, String), Option<String>>>,
+    art_cache: Mutex<HashMap<ArtKey, Option<String>>>,
+}
+
+/// What a game's art depends on: the target's adapter and folder, and the save. Not the target
+/// id, an index that another target takes over when one is removed.
+type ArtKey = (String, PathBuf, String);
+
+fn art_key(target: &SyncTarget, group_key: &str) -> ArtKey {
+    (
+        target.adapter.clone(),
+        target.path.clone(),
+        group_key.to_string(),
+    )
 }
 
 /// Drops session creds off the async runtime (see the module doc).
@@ -30,13 +42,6 @@ pub fn drop_off_runtime(creds: SessionCreds) {
 /// A command's clone of the session; dropped on a blocking thread.
 pub struct HeldSession(Option<SessionCreds>);
 
-impl HeldSession {
-    /// Hands the creds to code that drops them on a blocking thread itself (`actions::run_sync`).
-    pub fn take(mut self) -> SessionCreds {
-        self.0.take().expect("HeldSession is filled until taken")
-    }
-}
-
 impl Clone for HeldSession {
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -46,7 +51,10 @@ impl Clone for HeldSession {
 impl std::ops::Deref for HeldSession {
     type Target = SessionCreds;
     fn deref(&self) -> &SessionCreds {
-        self.0.as_ref().expect("HeldSession is filled until taken")
+        // Only `drop` empties the option.
+        self.0
+            .as_ref()
+            .expect("HeldSession is filled until dropped")
     }
 }
 
@@ -121,24 +129,40 @@ impl AppState {
         }
     }
 
-    pub fn cached_art(&self, id: usize, group_key: &str) -> Option<Option<String>> {
+    pub fn cached_art(&self, target: &SyncTarget, group_key: &str) -> Option<Option<String>> {
         self.art_cache
             .lock()
             .ok()?
-            .get(&(id, group_key.to_string()))
+            .get(&art_key(target, group_key))
             .cloned()
     }
 
-    pub fn cache_art(&self, id: usize, group_key: &str, art: Option<String>) {
+    pub fn cache_art(&self, target: &SyncTarget, group_key: &str, art: Option<String>) {
         if let Ok(mut cache) = self.art_cache.lock() {
-            cache.insert((id, group_key.to_string()), art);
+            cache.insert(art_key(target, group_key), art);
         }
     }
+}
 
-    /// Target ids are indexes: any target change invalidates the cache.
-    pub fn clear_art_cache(&self) {
-        if let Ok(mut cache) = self.art_cache.lock() {
-            cache.clear();
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use waystone_desktop::keychain::OsKeychain;
+
+    #[test]
+    fn art_is_cached_per_target_folder_not_per_target_id() {
+        let state = AppState::new(
+            WaystoneConfig::default(),
+            PathBuf::from("/c/config.json"),
+            Arc::new(OsKeychain),
+        );
+        let ds = SyncTarget::plain("DS", Path::new("/roms/ds"), "rom_keyed", "");
+        let other = SyncTarget::plain("DS", Path::new("/roms/other"), "rom_keyed", "");
+        state.cache_art(&ds, "nds/A/battery", Some("data:a".into()));
+        assert_eq!(
+            state.cached_art(&ds, "nds/A/battery"),
+            Some(Some("data:a".into()))
+        );
+        assert_eq!(state.cached_art(&other, "nds/A/battery"), None);
     }
 }

@@ -79,6 +79,30 @@ pub fn session_identity(
     (username, password)
 }
 
+/// The WebDAV password known without asking: WAYSTONE_WEBDAV_PASSWORD > `stored`.
+fn known_password(stored: Option<String>) -> Option<String> {
+    env_webdav_password().or(stored)
+}
+
+/// (username, known WebDAV password) the GUI uses without prompting: the keychain session's
+/// identity (`session_identity`, or the configured username without a session) and
+/// WAYSTONE_WEBDAV_PASSWORD or the session's stored password.
+pub fn known_webdav_identity(
+    session: Option<&StoredSession>,
+    configured: Option<String>,
+) -> (Option<String>, Option<String>) {
+    let (username, stored) = match session {
+        Some(s) => session_identity(s, configured),
+        None => (configured, None),
+    };
+    (username, known_password(stored))
+}
+
+/// A WebDAV user whose password is not known must type it.
+pub fn needs_webdav_password(username: Option<&str>, password: Option<&str>) -> bool {
+    username.is_some() && password.is_none()
+}
+
 /// WAYSTONE_WEBDAV_PASSWORD > `stored` > prompt (only when a username is set).
 pub fn resolve_webdav_password(
     username: Option<&str>,
@@ -88,11 +112,8 @@ pub fn resolve_webdav_password(
     let Some(user) = username else {
         return Ok(None);
     };
-    if let Some(p) = env_webdav_password() {
+    if let Some(p) = known_password(stored) {
         return Ok(Some(p));
-    }
-    if stored.is_some() {
-        return Ok(stored);
     }
     Ok(Some(prompt(&format!("WebDAV password for {user}: "))?))
 }
@@ -230,6 +251,43 @@ mod tests {
     fn seed(store: &MemoryStore, url: &str) {
         let vault = Vault::init("pw").unwrap().0;
         remember(store, url, None, &vault, None);
+    }
+
+    fn stored(username: Option<&str>, password: Option<&str>) -> StoredSession {
+        StoredSession {
+            server_url: "http://a".into(),
+            username: username.map(String::from),
+            mdk_hex: None,
+            webdav_password: password.map(String::from),
+        }
+    }
+
+    #[test]
+    fn known_webdav_identity_uses_the_session_password_of_the_same_user_only() {
+        if env_webdav_password().is_some() {
+            return; // the environment password would win over every case below
+        }
+        let s = stored(Some("bob"), Some("dav"));
+        assert_eq!(
+            known_webdav_identity(Some(&s), None),
+            (Some("bob".into()), Some("dav".into()))
+        );
+        assert_eq!(
+            known_webdav_identity(Some(&s), Some("eve".into())),
+            (Some("eve".into()), None)
+        );
+        assert_eq!(
+            known_webdav_identity(None, Some("eve".into())),
+            (Some("eve".into()), None)
+        );
+        assert_eq!(known_webdav_identity(None, None), (None, None));
+    }
+
+    #[test]
+    fn only_a_user_without_a_known_password_must_type_it() {
+        assert!(needs_webdav_password(Some("bob"), None));
+        assert!(!needs_webdav_password(Some("bob"), Some("dav")));
+        assert!(!needs_webdav_password(None, None));
     }
 
     #[tokio::test(flavor = "multi_thread")]

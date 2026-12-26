@@ -263,17 +263,26 @@ fn heads_and_history_are_read_on_a_server_url_with_a_path() {
 }
 
 #[test]
-fn propfind_child_keeps_the_collection_and_the_href_name_only() {
-    use waystone_sync::orchestration::propfind_child;
+fn json_children_keep_the_collection_and_the_href_name_only() {
+    use waystone_sync::orchestration::json_children;
+    let hrefs: Vec<String> = [
+        "/waystone/a/heads/",
+        "/waystone/a/heads/dev1.json",
+        "/a/heads/dev2.json",
+        "dev3.json",
+        "/waystone/a/heads/notes.txt",
+    ]
+    .map(String::from)
+    .to_vec();
+    let children: Vec<(&str, String)> = json_children("a/heads", &hrefs).collect();
     assert_eq!(
-        propfind_child("a/heads", "/waystone/a/heads/dev1.json"),
-        "a/heads/dev1.json"
+        children,
+        [
+            ("dev1.json", "a/heads/dev1.json".to_string()),
+            ("dev2.json", "a/heads/dev2.json".to_string()),
+            ("dev3.json", "a/heads/dev3.json".to_string()),
+        ]
     );
-    assert_eq!(
-        propfind_child("a/heads", "/a/heads/dev1.json"),
-        "a/heads/dev1.json"
-    );
-    assert_eq!(propfind_child("a/heads", "dev1.json"), "a/heads/dev1.json");
 }
 
 #[test]

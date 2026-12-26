@@ -104,6 +104,10 @@
   .tabular {
     font-variant-numeric: tabular-nums;
   }
+  .font-mono,
+  code {
+    font-variant-ligatures: none;
+  }
 }
 
 /* Reduced motion must beat every component's own animation and transition utilities. */
@@ -114,12 +118,5 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-}
-
-@layer base {
-  .font-mono,
-  code {
-    font-variant-ligatures: none;
   }
 }

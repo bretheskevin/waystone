@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceName, formatBytes, formatTime, shortHash } from "./format";
+import { deviceName, displayHost, formatBytes, formatTime, shortHash } from "./format";
 
 describe("formatTime", () => {
   it("formats an RFC 3339 time as month, day and 24h local time", () => {
@@ -42,5 +42,16 @@ describe("deviceName", () => {
   it("calls this device's own head, or a head without a device, this PC", () => {
     expect(deviceName(null)).toBe("this PC");
     expect(deviceName("desk-pc", "desk-pc")).toBe("this PC");
+  });
+});
+
+describe("displayHost", () => {
+  it("shows the host and path of a server URL, never its credentials", () => {
+    expect(displayHost("https://user:secret@dav.example.test/waystone")).toBe("dav.example.test/waystone");
+    expect(displayHost("http://127.0.0.1:5055/")).toBe("127.0.0.1:5055");
+  });
+
+  it("returns a value that is not a URL as given", () => {
+    expect(displayHost("not a url")).toBe("not a url");
   });
 });

@@ -123,4 +123,38 @@ describe("LibraryScreen", () => {
 
     expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "save", id: 0, groupKey: "gba/MF" }, "push");
   });
+
+  it("pushes one source from its menu", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+
+    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Push" }));
+
+    expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "target", id: 1 }, "push");
+  });
+
+  it("keeps a ROM folder without an emulator preset presetless when it is edited", async () => {
+    const user = userEvent.setup();
+    mockApi.listTargets.mockResolvedValue([target({ preset: null, saveDir: null })]);
+    renderLibrary();
+
+    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Save source" }));
+
+    await waitFor(() =>
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(1, expect.objectContaining({ preset: null, saveDir: null })),
+    );
+  });
+
+  it("opens the save folder of the selected game", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+
+    const panel = await screen.findByRole("complementary", { name: "Selected game" });
+    await user.click(await within(panel).findByRole("button", { name: "Open save folder" }));
+
+    expect(mockApi.openPath).toHaveBeenCalledWith("/saves");
+  });
 });

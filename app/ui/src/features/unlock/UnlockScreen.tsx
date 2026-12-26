@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
+import { NO_SIGN_IN_HINT } from "@/lib/hints";
 import { keys } from "@/lib/queries";
 import type { OfflineInfo } from "@/lib/types";
 
@@ -98,7 +99,7 @@ export function UnlockScreen({ serverUrl, offline, onUnlocked }: Props) {
           </Field>
         )}
         {askWebdav && (
-          <Field id="unlock-webdav" label="WebDAV password" hint="Leave it empty if your server has none.">
+          <Field id="unlock-webdav" label="WebDAV password" hint={NO_SIGN_IN_HINT}>
             <Input id="unlock-webdav" type="password" value={webdav} onChange={(e) => setWebdav(e.target.value)} />
           </Field>
         )}

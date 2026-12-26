@@ -1,17 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/PageHeader";
-import { useSelection, sameSave } from "@/features/shell/selection";
+import { useSelectedSave, useSelection, sameSave } from "@/features/shell/selection";
 import type { Screen } from "@/features/shell/screens";
 import { useSyncStore } from "@/features/sync/syncStore";
 import { logUi } from "@/lib/api";
@@ -25,6 +18,7 @@ import { GameTile } from "./GameTile";
 import { primaryAction } from "./primaryAction";
 import { SourceFormDialog } from "./SourceFormDialog";
 import { SourceTabs } from "./SourceTabs";
+import { SyncAllButton } from "./SyncAllButton";
 
 type Props = { onNavigate: (screen: Screen) => void };
 
@@ -40,10 +34,7 @@ export function LibraryScreen({ onNavigate }: Props) {
   const qc = useQueryClient();
   const targets = useTargets();
   const scans = useScans();
-  const selected = useSelection((s) => s.selected);
-  const setSelected = useSelection((s) => s.setSelected);
-  const syncing = useSyncStore((s) => s.run !== null);
-  const start = useSyncStore((s) => s.start);
+  const selected = useSelectedSave();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<number | "all">("all");
   const [form, setForm] = useState<{ open: boolean; target: Target | null }>({ open: false, target: null });
@@ -51,7 +42,7 @@ export function LibraryScreen({ onNavigate }: Props) {
   const gridRef = useRef<HTMLDivElement>(null);
 
   const allRows = useMemo(() => scanRows(scans.data), [scans.data]);
-  const targetList = useMemo(() => targets.data ?? [], [targets.data]);
+  const targetList = targets.data ?? [];
   const activeFilter = filter !== "all" && targetList.some((t) => t.id === filter) ? filter : "all";
 
   const rows = useMemo(() => {
@@ -85,7 +76,7 @@ export function LibraryScreen({ onNavigate }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [rescan]);
 
-  const select = (r: SaveRow) => setSelected({ targetId: r.targetId, groupKey: r.groupKey });
+  const select = (r: SaveRow) => useSelection.getState().setSelected({ targetId: r.targetId, groupKey: r.groupKey });
 
   // Leaving for another screen pins the implicit selection, so that screen opens on this save.
   const navigateFrom = (r: SaveRow, screen: Screen) => {
@@ -97,7 +88,7 @@ export function LibraryScreen({ onNavigate }: Props) {
     const action = primaryAction(r);
     if (!action) return;
     if (action.kind === "resolve") navigateFrom(r, "conflicts");
-    else start({ kind: "save", id: r.targetId, groupKey: r.groupKey }, action.kind);
+    else useSyncStore.getState().start({ kind: "save", id: r.targetId, groupKey: r.groupKey }, action.kind);
   };
 
   const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -120,7 +111,6 @@ export function LibraryScreen({ onNavigate }: Props) {
   const sourcesKnown = targets.isSuccess;
   const noSources = sourcesKnown && targetList.length === 0;
   const loading = sourcesKnown && !noSources && scans.isPending;
-  const syncDisabled = syncing || noSources;
   const addSourceButton = (
     <Button variant="outline" onClick={() => setForm({ open: true, target: null })}>
       Add source
@@ -181,32 +171,7 @@ export function LibraryScreen({ onNavigate }: Props) {
         </label>
         <div className="flex-1" />
         {addSourceButton}
-        <div className="flex">
-          <Button
-            className="rounded-r-none px-5"
-            disabled={syncDisabled}
-            onClick={() => start({ kind: "all" }, "sync")}
-          >
-            Sync all
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="icon"
-                aria-label="More sync options"
-                disabled={syncDisabled}
-                className="rounded-l-none border-l border-black/20"
-              >
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => start({ kind: "all" }, "sync")}>Sync all</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => start({ kind: "all" }, "push")}>Push all</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => start({ kind: "all" }, "pull")}>Pull all</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        <SyncAllButton disabled={noSources} />
       </PageHeader>
 
       {sourcesKnown && !noSources && (
@@ -244,10 +209,8 @@ export function LibraryScreen({ onNavigate }: Props) {
         <DetailPanel
           row={selectedRow}
           target={findTarget(targetList, selectedRow?.targetId) ?? null}
-          busy={syncing}
           onPrimary={runPrimary}
           onNavigate={navigateFrom}
-          onError={(err) => toast.error(errorMessage(err))}
         />
       </div>
 

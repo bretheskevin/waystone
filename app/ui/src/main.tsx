@@ -11,9 +11,18 @@ import "./index.css";
 window.addEventListener("error", (e) => {
   logUi("error", `uncaught: ${e.message} at ${e.filename}:${e.lineno}:${e.colno}`);
 });
+// Never throws itself: a reason JSON cannot encode (a cycle, a BigInt) falls back to String().
+function describeReason(reason: unknown): string {
+  if (reason instanceof Error) return reason.stack ?? reason.message;
+  try {
+    return JSON.stringify(reason);
+  } catch {
+    return String(reason);
+  }
+}
+
 window.addEventListener("unhandledrejection", (e) => {
-  const reason = e.reason instanceof Error ? (e.reason.stack ?? e.reason.message) : JSON.stringify(e.reason);
-  logUi("error", `unhandled rejection: ${reason}`);
+  logUi("error", `unhandled rejection: ${describeReason(e.reason)}`);
 });
 
 const client = new QueryClient({

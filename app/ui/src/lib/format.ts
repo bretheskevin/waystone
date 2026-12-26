@@ -38,3 +38,13 @@ export function deviceName(deviceId: string | null, thisDevice?: string): string
   if (!deviceId || deviceId === thisDevice) return "this PC";
   return UUID.test(deviceId) ? shortHash(deviceId) : deviceId;
 }
+
+// A server URL as the sidebar shows it: host and path, without the scheme or any user:password.
+export function displayHost(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.host + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    return url;
+  }
+}

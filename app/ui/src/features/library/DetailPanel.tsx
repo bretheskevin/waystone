@@ -1,8 +1,9 @@
 import { TileArt } from "@/components/TileArt";
 import { Button } from "@/components/ui/button";
 import type { Screen } from "@/features/shell/screens";
-import { api } from "@/lib/api";
+import { useSyncing } from "@/features/sync/syncStore";
 import { deviceName, formatTime } from "@/lib/format";
+import { openFolder } from "@/lib/openFolder";
 import { statusSentence } from "@/lib/status";
 import { sourceLine } from "@/lib/systems";
 import type { SaveRow, Target } from "@/lib/types";
@@ -11,13 +12,12 @@ import { primaryAction } from "./primaryAction";
 type Props = {
   row: SaveRow | null;
   target: Target | null;
-  busy: boolean;
   onPrimary: (row: SaveRow) => void;
   onNavigate: (row: SaveRow, screen: Screen) => void;
-  onError: (err: unknown) => void;
 };
 
-export function DetailPanel({ row, target, busy, onPrimary, onNavigate, onError }: Props) {
+export function DetailPanel({ row, target, onPrimary, onNavigate }: Props) {
+  const busy = useSyncing();
   if (!row) {
     return (
       <aside
@@ -76,7 +76,7 @@ export function DetailPanel({ row, target, busy, onPrimary, onNavigate, onError 
           <Button
             variant="ghost"
             className="justify-start px-2 text-muted-foreground"
-            onClick={() => api.openPath(folder).catch(onError)}
+            onClick={() => openFolder(folder)}
           >
             Open save folder
           </Button>

@@ -20,6 +20,8 @@ export const useSelection = create<SelectionState>()((set) => ({
     }),
 }));
 
+export const useSelectedSave = () => useSelection((s) => s.selected);
+
 export function sameSave(a: SaveRef | null, b: SaveRef | null): boolean {
   return !!a && !!b && a.targetId === b.targetId && a.groupKey === b.groupKey;
 }

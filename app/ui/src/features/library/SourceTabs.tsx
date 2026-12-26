@@ -7,9 +7,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSelection } from "@/features/shell/selection";
+import { SYNC_MODES, useSyncStore, useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { keys, resetPerTargetCaches } from "@/lib/queries";
@@ -33,7 +35,7 @@ const chip = (on: boolean) =>
 
 export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
   const qc = useQueryClient();
-  const targetRemoved = useSelection((s) => s.targetRemoved);
+  const syncing = useSyncing();
   const [removing, setRemoving] = useState<Target | null>(null);
   const count = (id: number | "all") => (id === "all" ? rows.length : rows.filter((r) => r.targetId === id).length);
 
@@ -46,7 +48,7 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
       qc.setQueryData<TargetScan[]>(keys.scans, (old) => old && scansWithoutTarget(old, t.id));
       qc.setQueryData<ConflictScan>(keys.conflicts, (old) => old && { ...old, conflicts: conflictsWithoutTarget(old.conflicts, t.id) });
       resetPerTargetCaches(qc);
-      targetRemoved(t.id);
+      useSelection.getState().targetRemoved(t.id);
       if (active !== "all") onChange(shiftedTargetId(active, t.id) ?? "all");
       toast.success(`Removed ${t.name}.`);
     },
@@ -106,6 +108,16 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
                   <Ellipsis className="size-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
+                  {SYNC_MODES.map(({ mode, verb }) => (
+                    <DropdownMenuItem
+                      key={mode}
+                      disabled={syncing}
+                      onSelect={() => useSyncStore.getState().start({ kind: "target", id: t.id }, mode)}
+                    >
+                      {verb}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => onEdit(t)}>Edit</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => rescan.mutate(t)}>Rescan</DropdownMenuItem>
                   <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(t)}>

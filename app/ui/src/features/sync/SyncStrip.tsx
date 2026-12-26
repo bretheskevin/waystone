@@ -11,7 +11,6 @@ const PHASE: Record<SyncPhase, string> = {
 
 export function SyncStrip() {
   const run = useSyncStore((s) => s.run);
-  const cancel = useSyncStore((s) => s.cancel);
   if (!run) return null;
   const done = run.item ? run.item.index : 0;
   const pct = run.total > 0 ? Math.round((done / run.total) * 100) : 0;
@@ -33,7 +32,7 @@ export function SyncStrip() {
         </div>
         <Progress value={pct} aria-label="Sync progress" className="h-1.5" />
       </div>
-      <Button variant="outline" size="sm" onClick={cancel} disabled={run.cancelling}>
+      <Button variant="outline" size="sm" onClick={() => useSyncStore.getState().cancel()} disabled={run.cancelling}>
         Cancel
       </Button>
     </div>

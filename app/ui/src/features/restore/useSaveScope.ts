@@ -1,6 +1,6 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
-import { useSelection } from "@/features/shell/selection";
+import { useSelectedSave } from "@/features/shell/selection";
 import { useScans, useTargets } from "@/lib/queries";
 import { scanRows } from "@/lib/scans";
 
@@ -14,7 +14,7 @@ export function useSaveScope<T extends ScopedItem>(
 ) {
   const targets = useTargets();
   const scans = useScans();
-  const selected = useSelection((s) => s.selected);
+  const selected = useSelectedSave();
   const [pickedTarget, setPickedTarget] = useState<number | null>(null);
   const [pickedSave, setPickedSave] = useState<string | null>(null);
 

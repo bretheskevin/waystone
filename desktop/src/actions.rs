@@ -19,7 +19,7 @@ use waystone_core::crypto::Vault;
 use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_core::url::redact_userinfo;
 use waystone_sync::engine::{self, PlanAction, PlanEntry, SyncProgressSink, SyncSummary};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// An unlocked session. Drop the last `blocking_dav` on a blocking thread: reqwest's blocking
 /// client panics when dropped inside the async runtime.
@@ -129,12 +129,7 @@ fn newest_foreign_head<'a>(
         .max_by(|a, b| a.mtime.cmp(&b.mtime))
 }
 
-pub fn conflict_of(
-    e: &PlanEntry,
-    device_id: &str,
-    target_id: usize,
-    target_name: &str,
-) -> Option<ConflictEntry> {
+pub fn conflict_of(e: &PlanEntry, device_id: &str, target_id: usize) -> Option<ConflictEntry> {
     build_conflict_entry(
         &e.save,
         e.decision.as_ref()?,
@@ -143,7 +138,6 @@ pub fn conflict_of(
         &e.heads,
         device_id,
         target_id,
-        target_name,
     )
 }
 
@@ -176,7 +170,6 @@ pub fn rows_from_plan(
     entries: &[PlanEntry],
     device_id: &str,
     target_id: usize,
-    target_name: &str,
 ) -> (Vec<SaveRow>, Vec<ConflictEntry>) {
     let rows = entries
         .iter()
@@ -184,7 +177,7 @@ pub fn rows_from_plan(
         .collect();
     let conflicts = entries
         .iter()
-        .filter_map(|e| conflict_of(e, device_id, target_id, target_name))
+        .filter_map(|e| conflict_of(e, device_id, target_id))
         .collect();
     (rows, conflicts)
 }
@@ -215,7 +208,7 @@ pub async fn scan_target(
         let scan_errors = collected.scan_errors.clone();
         let saves: Vec<NormalizedSave> = collected.saves.into_iter().map(|(_, s)| s).collect();
         let entries = engine::plan(&vault, &saves, &device_id, ConflictPolicy::Prompt, dav_ref);
-        let (rows, conflicts) = rows_from_plan(&entries, &device_id, target_id, &targets[0].name);
+        let (rows, conflicts) = rows_from_plan(&entries, &device_id, target_id);
         Ok((rows, conflicts, scan_errors))
     })
     .await
@@ -254,18 +247,12 @@ pub async fn scan_target(
     Ok(scan)
 }
 
-/// "<target> · <game>/<slot>" row label shared by conflicts, history and snapshots.
-fn save_label(target_name: &str, save: &NormalizedSave) -> String {
-    format!(
-        "{target_name} \u{00b7} {}/{}",
-        save.id.game.display_name, save.id.slot
-    )
+/// "<game> (<slot>)" label of a save in conflicts, history and snapshots; the GUI shows the
+/// source beside it.
+fn save_label(save: &NormalizedSave) -> String {
+    format!("{} ({})", save.id.game.display_name, save.id.slot)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one conflict row needs the save, its decision, both heads and the target identity"
-)]
 pub fn build_conflict_entry(
     save: &NormalizedSave,
     decision: &SyncDecision,
@@ -274,14 +261,13 @@ pub fn build_conflict_entry(
     all_heads: &[conflict::DeviceHead],
     device_id: &str,
     target_id: usize,
-    target_name: &str,
 ) -> Option<ConflictEntry> {
     match decision {
         SyncDecision::ConflictNeedsInput { remote_hash, .. } => {
             let winning_head = newest_foreign_head(all_heads, device_id)?;
             Some(ConflictEntry {
                 target_id,
-                label: save_label(target_name, save),
+                label: save_label(save),
                 save_key: save.group_key.clone(),
                 local: HeadInfo {
                     hash: local_hash.to_owned(),
@@ -319,7 +305,7 @@ pub async fn scan_conflicts(
             for (idx, save) in &collected.saves {
                 let entry =
                     engine::plan_one(&vault, save, &device_id, ConflictPolicy::Prompt, dav_ref);
-                if let Some(c) = conflict_of(&entry, &device_id, *idx, &targets[*idx].name) {
+                if let Some(c) = conflict_of(&entry, &device_id, *idx) {
                     log::info!("[sync] conflict found: {}", c.save_key);
                     found.push(c);
                 }
@@ -458,7 +444,7 @@ pub async fn load_history(
                 result.push(HistoryView {
                     target_id,
                     save_key: save.group_key.clone(),
-                    label: save_label(&target.name, save),
+                    label: save_label(save),
                     timestamp: entry.timestamp,
                     device_id: entry.device_id,
                     hash: entry.hash,
@@ -519,7 +505,7 @@ pub async fn load_snapshots(target: &SyncTarget, target_id: usize) -> Result<Vec
                 result.push(SnapshotView {
                     target_id,
                     save_key: save.group_key.clone(),
-                    label: save_label(&target.name, save),
+                    label: save_label(save),
                     timestamp: snap.timestamp,
                     file_count: snap.file_count,
                     total_bytes: snap.total_bytes,
@@ -570,9 +556,9 @@ pub async fn restore_session(
         redact_userinfo(server_url)
     );
     let (vault, session) = crate::cli_session::keychain_vault(store, server_url)?;
-    let (username, stored) = crate::cli_session::session_identity(&session, config_username);
-    let password = crate::cli_session::env_webdav_password().or(stored);
-    if username.is_some() && password.is_none() {
+    let (username, password) =
+        crate::cli_session::known_webdav_identity(Some(&session), config_username);
+    if crate::cli_session::needs_webdav_password(username.as_deref(), password.as_deref()) {
         log::info!("[vault] keychain session has no WebDAV password for {username:?}; prompting");
         return None;
     }
@@ -595,22 +581,16 @@ pub async fn restore_session(
 pub async fn rebuild_creds(
     server_url: &str,
     username: Option<String>,
-    mut password: String,
+    password: Zeroizing<String>,
     vault: Arc<Vault>,
     store: &dyn SecretStore,
 ) -> Result<SessionCreds> {
-    let result = make_blocking_dav(server_url, username.clone(), Some(password.clone())).await;
-    let creds = match result {
+    let typed = || Some(password.to_string());
+    match make_blocking_dav(server_url, username.clone(), typed()).await {
         Ok(blocking) => {
             log::info!("[vault] WebDAV clients rebuilt with the new password");
-            let dav = WebDavClient::new(server_url, username.clone(), Some(password.clone()));
-            crate::cli_session::remember(
-                store,
-                server_url,
-                username,
-                &vault,
-                Some(password.clone()),
-            );
+            let dav = WebDavClient::new(server_url, username.clone(), typed());
+            crate::cli_session::remember(store, server_url, username, &vault, typed());
             Ok(SessionCreds {
                 vault,
                 dav: Arc::new(dav),
@@ -621,9 +601,7 @@ pub async fn rebuild_creds(
             log::warn!("[vault] rebuilding WebDAV client failed: {e:#}");
             Err(e)
         }
-    };
-    password.zeroize();
-    creds
+    }
 }
 
 /// Unlocks with a passphrase or recovery key (`secret`, unused on an unencrypted server) and
@@ -919,7 +897,6 @@ mod tests {
             &heads,
             "this-dev",
             0,
-            "Switch JKSV",
         );
 
         assert!(entry.is_some());
@@ -932,6 +909,7 @@ mod tests {
         assert_eq!(entry.local.device_id, None);
         assert_eq!(entry.local.hash, "local_computed_hash");
         assert_eq!(entry.local.mtime, "2026-01-02T00:00:00Z");
+        assert_eq!(entry.label, "Test Game (main)");
     }
 
     #[test]
@@ -952,7 +930,6 @@ mod tests {
             &heads,
             "this-dev",
             0,
-            "Target",
         );
 
         assert!(entry.is_none());
@@ -985,7 +962,6 @@ mod tests {
             &heads,
             "this-dev",
             0,
-            "Target",
         );
 
         // local == base, remote is newer: this is a clean Pull, not a conflict
@@ -1015,7 +991,7 @@ mod tests {
             entry(PlanAction::Conflict, false),
             entry(PlanAction::Error, false),
         ];
-        let (rows, conflicts) = rows_from_plan(&entries, "dev", 3, "T");
+        let (rows, conflicts) = rows_from_plan(&entries, "dev", 3);
         let statuses: Vec<_> = rows.iter().map(|r| r.status.clone()).collect();
         assert_eq!(
             statuses,
@@ -1083,7 +1059,7 @@ mod tests {
             head("old-dev", "a", "2026-01-02T00:00:00Z"),
             head("new-dev", "b", "2026-01-03T00:00:00Z"),
         ];
-        let (rows, _) = rows_from_plan(&[e], "dev", 0, "T");
+        let (rows, _) = rows_from_plan(&[e], "dev", 0);
         let r = &rows[0];
         assert_eq!(r.system, "switch");
         assert_eq!(r.local_mtime.as_deref(), Some("2026-01-01T00:00:00Z"));
@@ -1098,7 +1074,7 @@ mod tests {
             head("other", "a", "2026-01-02T00:00:00Z"),
             head("dev", "own", "2026-01-05T00:00:00Z"),
         ];
-        let (rows, _) = rows_from_plan(&[e], "dev", 0, "T");
+        let (rows, _) = rows_from_plan(&[e], "dev", 0);
         assert_eq!(
             rows[0].remote_mtime.as_deref(),
             Some("2026-01-05T00:00:00Z")
@@ -1115,7 +1091,7 @@ mod tests {
         remote_only.heads = vec![head("other", "h", "2026-02-01T00:00:00Z")];
         let mut unsynced = entry(PlanAction::Push, false);
         unsynced.save.mtime = String::new();
-        let (rows, _) = rows_from_plan(&[remote_only, unsynced], "dev", 0, "T");
+        let (rows, _) = rows_from_plan(&[remote_only, unsynced], "dev", 0);
         assert_eq!(rows[0].local_mtime, None);
         assert_eq!(rows[0].remote_device.as_deref(), Some("other"));
         assert_eq!(rows[1].local_mtime, None, "an unknown mtime is null");

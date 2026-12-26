@@ -86,7 +86,8 @@ of truth — DRY). It defines a synchronous `WebDav` trait
 orchestration functions (`push_one`, `pull_one`, `read_remote_heads`,
 `fetch_blob`) on top of `core`'s crypto/packaging/conflict logic. `desktop`
 implements this trait via `BlockingWebDav` (reqwest blocking); async callers
-wrap it in `tokio::task::spawn_blocking`.
+wrap it in `tokio::task::spawn_blocking`. Tested with an in-memory mock
+(5 round-trip and conflict tests).
 
 **Desktop library + app (`desktop/`, `app/`):** `waystone-desktop` is a
 UI-agnostic library (config, sync runs, adapters, CLI commands, keychain
@@ -94,8 +95,7 @@ session). `waystone-app` is the Tauri v2 shell on top of it: one `waystone`
 binary that opens the window when started without arguments and runs the CLI
 when given some. Its React frontend lives in `app/ui/`. Releases ship it as
 installers (`.dmg`, `-setup.exe`, `.AppImage`, `.deb`); the app updates itself
-through the Tauri updater (signed bundles listed in the release's `latest.json`). Tested with an in-memory mock
-(5 round-trip and conflict tests).
+through the Tauri updater (signed bundles listed in the release's `latest.json`).
 
 **Mobile crate (`mobile/`):** `waystone-mobile` is the Android UniFFI 0.32
 (proc-macro) binding foundation. It exposes a vertical slice to Kotlin: a

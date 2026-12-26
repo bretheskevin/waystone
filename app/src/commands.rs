@@ -19,7 +19,7 @@ use waystone_desktop::model::{
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
 use waystone_desktop::sync_run::{RunMode, Selection};
-use waystone_desktop::{actions, helpers, keychain, vault_ops};
+use waystone_desktop::{SessionCreds, actions, cli_session, helpers, keychain, vault_ops};
 use zeroize::Zeroize;
 
 type CmdResult<T> = Result<T, CmdError>;
@@ -53,6 +53,20 @@ pub struct AppInfo {
 pub struct SessionState {
     pub unlocked: bool,
     pub offline: Option<OfflineInfo>,
+}
+
+impl SessionState {
+    fn locked(offline: Option<OfflineInfo>) -> Self {
+        Self {
+            unlocked: false,
+            offline,
+        }
+    }
+
+    const UNLOCKED: Self = Self {
+        unlocked: true,
+        offline: None,
+    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -247,12 +261,12 @@ pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> S
     }
 }
 
+fn no_source(id: usize) -> CmdError {
+    CmdError::not_found(format!("No source #{id}."))
+}
+
 pub fn target_at(config: &WaystoneConfig, id: usize) -> Result<SyncTarget, CmdError> {
-    config
-        .targets
-        .get(id)
-        .cloned()
-        .ok_or_else(|| CmdError::not_found(format!("No source #{id}.")))
+    config.targets.get(id).cloned().ok_or_else(|| no_source(id))
 }
 
 /// The config with target `id` replaced by `input`, or `input` added when `id` is None.
@@ -280,8 +294,7 @@ pub fn without_target(config: &WaystoneConfig, id: usize) -> CmdResult<WaystoneC
     Ok(next)
 }
 
-/// Saves `next` as the config and lists its targets; target ids are indexes, so the art cache
-/// goes too.
+/// Saves `next` as the config and lists its targets.
 fn commit_targets(
     state: &AppState,
     config: &mut WaystoneConfig,
@@ -289,7 +302,6 @@ fn commit_targets(
 ) -> CmdResult<Vec<TargetView>> {
     state.save_config(&next)?;
     *config = next;
-    state.clear_art_cache();
     Ok(target_views(&config.targets))
 }
 
@@ -303,7 +315,7 @@ pub fn check_selection(selection: &Selection, targets: usize) -> Result<(), CmdE
     if id < targets {
         Ok(())
     } else {
-        Err(CmdError::not_found(format!("No source #{id}.")))
+        Err(no_source(id))
     }
 }
 
@@ -391,17 +403,11 @@ pub async fn session_restore(state: State<'_, AppState>) -> CmdResult<SessionSta
     log::info!("[ui] cmd session_restore");
     let result = async {
         if state.session.read().await.is_some() {
-            return Ok(SessionState {
-                unlocked: true,
-                offline: None,
-            });
+            return Ok(SessionState::UNLOCKED);
         }
         let config = state.config.lock().await.clone();
         if config.server_url.is_empty() {
-            return Ok(SessionState {
-                unlocked: false,
-                offline: None,
-            });
+            return Ok(SessionState::locked(None));
         }
         let restored = actions::restore_session(
             state.store.as_ref(),
@@ -411,18 +417,12 @@ pub async fn session_restore(state: State<'_, AppState>) -> CmdResult<SessionSta
         .await;
         if let Some(creds) = restored {
             state.replace_session(Some(creds)).await;
-            return Ok(SessionState {
-                unlocked: true,
-                offline: None,
-            });
+            return Ok(SessionState::UNLOCKED);
         }
         let offline = actions::offline_reason(config.server_url.clone())
             .await
             .map(offline_info);
-        Ok(SessionState {
-            unlocked: false,
-            offline,
-        })
+        Ok(SessionState::locked(offline))
     }
     .await;
     done("session_restore", result, |s| {
@@ -430,17 +430,20 @@ pub async fn session_restore(state: State<'_, AppState>) -> CmdResult<SessionSta
     })
 }
 
+/// The WebDAV username and the password known without asking (`known_webdav_identity`), for the
+/// configured server.
+fn webdav_identity(state: &AppState, config: &WaystoneConfig) -> (Option<String>, Option<String>) {
+    let stored = keychain::load_session(state.store.as_ref(), &config.server_url);
+    cli_session::known_webdav_identity(stored.as_ref(), config.username.clone())
+}
+
 #[tauri::command]
 pub async fn unlock_info(state: State<'_, AppState>) -> CmdResult<UnlockInfo> {
     log::info!("[ui] cmd unlock_info");
     let config = state.config.lock().await.clone();
-    let stored = keychain::load_session(state.store.as_ref(), &config.server_url);
-    let (username, password) = match &stored {
-        Some(s) => waystone_desktop::cli_session::session_identity(s, config.username.clone()),
-        None => (config.username.clone(), None),
-    };
-    let password = waystone_desktop::cli_session::env_webdav_password().or(password);
-    let needs_webdav_password = username.is_some() && password.is_none();
+    let (username, password) = webdav_identity(&state, &config);
+    let needs_webdav_password =
+        cli_session::needs_webdav_password(username.as_deref(), password.as_deref());
     let offline = if config.server_url.is_empty() {
         None
     } else {
@@ -510,11 +513,13 @@ pub async fn unlock(
     );
     let config = state.config.lock().await.clone();
     let result = async {
+        // The unlock form asks for the WebDAV password only when none is known (`unlock_info`).
+        let (username, known_password) = webdav_identity(&state, &config);
         let creds = actions::unlock(
             &config.server_url,
-            config.username.clone(),
+            username,
             non_empty(secret),
-            non_empty(webdav_password),
+            non_empty(webdav_password).or(known_password),
             recovery,
             state.store.as_ref(),
         )
@@ -542,8 +547,8 @@ pub async fn setup(
     state: State<'_, AppState>,
     server_url: String,
     username: String,
-    password: String,
-    passphrase: Option<String>,
+    mut password: String,
+    mut passphrase: Option<String>,
 ) -> CmdResult<SetupOutcome> {
     log::info!(
         "[ui] cmd setup server={} user={:?} encrypt={}",
@@ -552,7 +557,11 @@ pub async fn setup(
         passphrase.is_some()
     );
     let result = async {
-        server_url_rule(&server_url)?;
+        if let Err(e) = server_url_rule(&server_url) {
+            password.zeroize();
+            passphrase.zeroize();
+            return Err(e);
+        }
         let server_url = server_url.trim().to_string();
         let result = actions::setup(
             &server_url,
@@ -757,7 +766,8 @@ pub async fn start_sync(
             cancel: Arc::clone(&state.sync_cancel),
         });
         let mode = run_mode_of(mode);
-        let creds = creds.take();
+        // run_sync drops its clone on a blocking thread; `creds` drops through HeldSession.
+        let creds = SessionCreds::clone(&creds);
         tauri::async_runtime::spawn(async move {
             let targets = config.targets.clone();
             let dyn_sink: Arc<dyn waystone_sync::engine::SyncProgressSink + Send + Sync> =
@@ -919,7 +929,7 @@ pub async fn save_settings(
     state: State<'_, AppState>,
     server_url: String,
     username: Option<String>,
-    webdav_password: Option<String>,
+    mut webdav_password: Option<String>,
     conflict_policy: String,
     safety_backup: bool,
 ) -> CmdResult<SettingsResult> {
@@ -929,11 +939,18 @@ pub async fn save_settings(
         webdav_password.is_some()
     );
     let result = async {
+        let conflict_policy = match policy_from_id(&conflict_policy) {
+            Ok(policy) => policy,
+            Err(e) => {
+                webdav_password.zeroize();
+                return Err(e);
+            }
+        };
         let change = SettingsChange {
             server_url: server_url.trim().to_string(),
             username,
             webdav_password,
-            conflict_policy: policy_from_id(&conflict_policy)?,
+            conflict_policy,
             safety_backup,
         };
         let unlocked = state.session.read().await.is_some();
@@ -949,9 +966,8 @@ pub async fn save_settings(
         let id = effect_id(&effect);
         match effect {
             SettingsEffect::ClearSession => state.forget_session().await,
-            SettingsEffect::RebuildCreds(mut password) => {
+            SettingsEffect::RebuildCreds(password) => {
                 let Some(session) = state.held_session().await else {
-                    password.zeroize();
                     return Err(CmdError::locked());
                 };
                 let vault = session.vault.clone();
@@ -987,19 +1003,19 @@ pub async fn game_art(
     group_key: String,
 ) -> CmdResult<Option<String>> {
     log::info!("[ui] cmd game_art id={id} key={group_key}");
-    if let Some(hit) = state.cached_art(id, &group_key) {
-        return done("game_art", Ok(hit), |a| {
-            format!("cached, found={}", a.is_some())
-        });
-    }
     let result = async {
         let target = target_at(&*state.config.lock().await, id)?;
-        let key = group_key.clone();
-        let png = tokio::task::spawn_blocking(move || actions::nds_icon_png(&target, &key))
-            .await
-            .map_err(|e| CmdError::from(anyhow::anyhow!("icon task: {e}")))??;
+        if let Some(hit) = state.cached_art(&target, &group_key) {
+            log::info!("[ui] game_art id={id}: cached");
+            return Ok(hit);
+        }
+        let (blocking_target, key) = (target.clone(), group_key.clone());
+        let png =
+            tokio::task::spawn_blocking(move || actions::nds_icon_png(&blocking_target, &key))
+                .await
+                .map_err(|e| CmdError::from(anyhow::anyhow!("icon task: {e}")))??;
         let url = png.as_deref().map(png_data_url);
-        state.cache_art(id, &group_key, url.clone());
+        state.cache_art(&target, &group_key, url.clone());
         Ok(url)
     }
     .await;
@@ -1035,7 +1051,11 @@ pub async fn pick_folder(app: AppHandle) -> CmdResult<Option<String>> {
         app.dialog()
             .file()
             .blocking_pick_folder()
-            .and_then(|p| p.into_path().ok())
+            .and_then(|p| {
+                p.into_path()
+                    .inspect_err(|e| log::warn!("[ui] picked folder is not a local path: {e}"))
+                    .ok()
+            })
             .map(|p: PathBuf| p.display().to_string())
     })
     .await
@@ -1150,7 +1170,9 @@ mod tests {
         assert_eq!(effect_id(&SettingsEffect::None), "none");
         assert_eq!(effect_id(&SettingsEffect::ClearSession), "clearSession");
         assert_eq!(
-            effect_id(&SettingsEffect::RebuildCreds("x".into())),
+            effect_id(&SettingsEffect::RebuildCreds(zeroize::Zeroizing::new(
+                "x".into()
+            ))),
             "rebuildCreds"
         );
         assert_eq!(

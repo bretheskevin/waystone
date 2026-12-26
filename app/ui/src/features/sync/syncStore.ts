@@ -6,6 +6,13 @@ import type { SyncItem, SyncMode, SyncSelection } from "@/lib/types";
 
 export type SyncRun = { total: number; item: SyncItem | null; cancelling: boolean };
 
+// The run modes every sync menu offers, in this order.
+export const SYNC_MODES: { mode: SyncMode; verb: string }[] = [
+  { mode: "sync", verb: "Sync" },
+  { mode: "push", verb: "Push" },
+  { mode: "pull", verb: "Pull" },
+];
+
 type SyncState = {
   run: SyncRun | null;
   start: (selection: SyncSelection, mode: SyncMode) => void;
@@ -41,3 +48,5 @@ export const useSyncStore = create<SyncState>()((set) => ({
   progressed: (item) => set(({ run }) => ({ run: { total: item.total, item, cancelling: run?.cancelling ?? false } })),
   finished: () => set({ run: null }),
 }));
+
+export const useSyncing = () => useSyncStore((s) => s.run !== null);

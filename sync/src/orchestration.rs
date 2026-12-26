@@ -36,12 +36,19 @@ pub fn href_last_segment(href: &str) -> &str {
     href.trim_end_matches('/').rsplit('/').next().unwrap_or("")
 }
 
-/// The path of the entry `href` names inside the PROPFIND'd collection `dir`, relative to the
-/// server URL like every other WebDav path. A real server answers with absolute hrefs that repeat
-/// the server URL's own path (`/waystone/<dir>/x.json` for `http://host/waystone`), so the href
-/// itself cannot be fetched relative to that URL; only its last segment is used.
-pub fn propfind_child(dir: &str, href: &str) -> String {
-    format!("{dir}/{}", href_last_segment(href))
+/// The `.json` entries a PROPFIND of the collection `dir` listed, as (file name, path relative to
+/// the server URL like every other WebDav path). A real server answers with absolute hrefs that
+/// repeat the server URL's own path (`/waystone/<dir>/x.json` for `http://host/waystone`), so an
+/// href itself cannot be fetched relative to that URL; only its last segment is used.
+pub fn json_children<'a>(
+    dir: &'a str,
+    hrefs: &'a [String],
+) -> impl Iterator<Item = (&'a str, String)> + 'a {
+    hrefs
+        .iter()
+        .map(|href| href_last_segment(href))
+        .filter(|name| name.ends_with(".json"))
+        .map(move |name| (name, format!("{dir}/{name}")))
 }
 
 /// Save/head mtime form (`2026-01-01T00:00:00Z`), as console `rom_saves_mtime` writes it.
@@ -115,12 +122,7 @@ pub fn read_remote_heads(
     let hrefs = dav.propfind(&heads_path)?;
 
     let mut heads = Vec::new();
-    for href in hrefs {
-        let filename = href_last_segment(&href);
-        if filename.is_empty() || !filename.ends_with(".json") {
-            continue;
-        }
-        let path = propfind_child(&heads_path, &href);
+    for (_, path) in json_children(&heads_path, &hrefs) {
         let Some(encrypted) = dav.get(&path)? else {
             continue;
         };
@@ -153,18 +155,13 @@ pub fn list_history(
     let hrefs = dav.propfind(&history_path)?;
 
     let mut entries = Vec::new();
-    for href in hrefs {
-        let filename = href_last_segment(&href);
-        if filename.is_empty() || !filename.ends_with(".json") {
-            continue;
-        }
+    for (filename, path) in json_children(&history_path, &hrefs) {
         let stem = filename.trim_end_matches(".json");
         // ts format "%Y%m%dT%H%M%SZ" has NO '-'; device_id (uuid) may -> split_once('-')
         let Some((ts, _dev)) = stem.split_once('-') else {
             continue;
         };
 
-        let path = propfind_child(&history_path, &href);
         let Some(encrypted) = dav.get(&path)? else {
             continue;
         };

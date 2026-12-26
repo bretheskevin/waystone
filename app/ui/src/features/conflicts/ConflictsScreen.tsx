@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { sameSave } from "@/features/shell/selection";
 import { errorMessage } from "@/lib/errors";
 import { useConflicts, useScans, useTargets } from "@/lib/queries";
 import { findTarget, scanRows } from "@/lib/scans";
@@ -30,7 +31,7 @@ export function ConflictsScreen() {
     return (
       <ul className="flex flex-col">
         {list.map((c) => {
-          const row = rows.find((r) => r.targetId === c.targetId && r.groupKey === c.saveKey);
+          const row = rows.find((r) => sameSave(r, { targetId: c.targetId, groupKey: c.saveKey }));
           return (
             <ConflictRow
               key={`${c.targetId}/${c.saveKey}`}

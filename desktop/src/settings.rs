@@ -2,10 +2,9 @@
 //! config and what it does to the unlocked session.
 
 use crate::config::WaystoneConfig;
-use serde::Deserialize;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Setup + Settings server URL rule.
 pub fn validate_server_url(url: &str) -> Result<(), &'static str> {
@@ -19,8 +18,6 @@ pub fn validate_server_url(url: &str) -> Result<(), &'static str> {
 }
 
 /// A submitted settings form; an empty username means none, an empty password means unchanged.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SettingsChange {
     pub server_url: String,
     pub username: Option<String>,
@@ -56,8 +53,8 @@ pub enum SettingsEffect {
     None,
     /// Forget the in-memory creds and the keychain session (`keychain::clear_session`).
     ClearSession,
-    /// Rebuild the WebDAV clients with this password (`actions::rebuild_creds`, which zeroizes it).
-    RebuildCreds(String),
+    /// Rebuild the WebDAV clients with this password (`actions::rebuild_creds`).
+    RebuildCreds(Zeroizing<String>),
     /// A password was typed while locked: tell the user to unlock first.
     PasswordNotApplied,
 }
@@ -85,7 +82,7 @@ pub fn apply_settings(
         anyhow::bail!(e);
     }
     let username = change.username.take().filter(|u| !u.is_empty());
-    let mut password = change.webdav_password.take().unwrap_or_default();
+    let password = Zeroizing::new(change.webdav_password.take().unwrap_or_default());
     let server_changed = change.server_url != config.server_url;
     let username_changed = username != config.username;
     config.server_url = std::mem::take(&mut change.server_url);
@@ -100,7 +97,7 @@ pub fn apply_settings(
         SettingsEffect::ClearSession
     } else if !password.is_empty() && unlocked {
         log::info!("[ui] settings: new WebDAV password; rebuilding clients");
-        SettingsEffect::RebuildCreds(std::mem::take(&mut password))
+        SettingsEffect::RebuildCreds(password)
     } else if username_changed {
         log::info!("[ui] settings: username changed; session invalidated");
         SettingsEffect::ClearSession
@@ -110,7 +107,6 @@ pub fn apply_settings(
     } else {
         SettingsEffect::None
     };
-    password.zeroize();
     log::info!(
         "[ui] settings applied (policy={:?}, safety_backup={}, effect={effect:?})",
         config.conflict_policy,
@@ -187,7 +183,10 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(effect, SettingsEffect::RebuildCreds("pw".into()));
+        assert_eq!(
+            effect,
+            SettingsEffect::RebuildCreds(Zeroizing::new("pw".into()))
+        );
         assert_eq!(cfg.username.as_deref(), Some("eve"));
     }
 
@@ -235,17 +234,7 @@ mod tests {
     fn debug_output_never_contains_the_password() {
         let c = change("https://srv", Some("bob"), Some("hunter2"));
         assert!(!format!("{c:?}").contains("hunter2"));
-        let e = SettingsEffect::RebuildCreds("hunter2".into());
+        let e = SettingsEffect::RebuildCreds(Zeroizing::new("hunter2".into()));
         assert!(!format!("{e:?}").contains("hunter2"));
-    }
-
-    #[test]
-    fn settings_change_deserializes_from_camel_case() {
-        let c: SettingsChange = serde_json::from_str(
-            r#"{"serverUrl":"https://s","username":null,"webdavPassword":"p","conflictPolicy":"prompt","safetyBackup":false}"#,
-        )
-        .unwrap();
-        assert_eq!(c.server_url, "https://s");
-        assert_eq!(c.conflict_policy, ConflictPolicy::Prompt);
     }
 }

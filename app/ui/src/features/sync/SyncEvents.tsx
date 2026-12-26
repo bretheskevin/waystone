@@ -14,8 +14,9 @@ function SummaryErrors({ messages }: { messages: string[] }) {
         {messages.length === 1 ? "Show the error" : `Show ${messages.length} errors`}
       </summary>
       <ul className="mt-2 flex flex-col gap-1">
-        {messages.map((m) => (
-          <li key={m} className="text-destructive">
+        {messages.map((m, i) => (
+          // The same error can repeat for several saves: the position keys this static list.
+          <li key={i} className="text-destructive">
             {m}
           </li>
         ))}

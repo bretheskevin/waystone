@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
+import { NO_SIGN_IN_HINT } from "@/lib/hints";
 import type { SetupOutcome } from "@/lib/types";
 import { SetupResult } from "./SetupResult";
 
@@ -18,9 +19,6 @@ type Props = {
 };
 
 type Step = "server" | "encryption" | "result";
-
-// Anonymous WebDAV servers (dufs, a LAN share) take no credentials, so both stay optional.
-const CREDENTIALS_HINT = "Leave it empty if your server needs no sign-in.";
 
 export function SetupWizard({ onDone, onVaultExists }: Props) {
   const [step, setStep] = useState<Step>("server");
@@ -52,6 +50,7 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
       await api.checkServerUrl(serverUrl);
       go("encryption");
     } catch (err) {
+      logUi("warn", `setup server rejected: ${errorMessage(err)}`);
       setError(errorMessage(err));
     }
   };
@@ -110,10 +109,10 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
                 autoFocus
               />
             </Field>
-            <Field id="setup-user" label="WebDAV username" hint={CREDENTIALS_HINT}>
+            <Field id="setup-user" label="WebDAV username" hint={NO_SIGN_IN_HINT}>
               <Input id="setup-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
             </Field>
-            <Field id="setup-pass" label="WebDAV password" hint={CREDENTIALS_HINT}>
+            <Field id="setup-pass" label="WebDAV password" hint={NO_SIGN_IN_HINT}>
               <Input
                 id="setup-pass"
                 type="password"

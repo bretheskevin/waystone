@@ -253,7 +253,7 @@ mod tests {
     fn conflict_entry_and_outcomes_serialize_camel_case() {
         let c = ConflictEntry {
             target_id: 0,
-            label: "T \u{b7} G/main".into(),
+            label: "G (main)".into(),
             save_key: "switch/g/main".into(),
             local: HeadInfo {
                 hash: "l".into(),
