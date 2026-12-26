@@ -2,26 +2,19 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useSelection } from "@/features/shell/selection";
 import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { keys } from "@/lib/queries";
-import type { SaveRow, Target, TargetScan } from "@/lib/types";
+import { keys, resetPerTargetCaches } from "@/lib/queries";
+import { conflictsWithoutTarget, scansWithoutTarget, shiftedTargetId } from "@/lib/scans";
+import type { ConflictScan, SaveRow, Target, TargetScan } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -34,22 +27,27 @@ type Props = {
 
 const chip = (on: boolean) =>
   cn(
-    "h-8 rounded-md px-4 text-[13px] transition-[color,background-color,border-color] duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-    on ? "bg-foreground font-medium text-background" : "border border-input text-[#D4D4D8] hover:bg-raised",
+    "h-8 rounded-md px-4 text-caption transition-[color,background-color,border-color] duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+    on ? "bg-foreground font-medium text-background" : "border border-input text-soft-foreground hover:bg-raised",
   );
 
 export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
   const qc = useQueryClient();
+  const targetRemoved = useSelection((s) => s.targetRemoved);
   const [removing, setRemoving] = useState<Target | null>(null);
   const count = (id: number | "all") => (id === "all" ? rows.length : rows.filter((r) => r.targetId === id).length);
 
   const remove = useMutation({
     mutationFn: (t: Target) => api.removeTarget(t.id),
+    // Target ids are indexes: every cached id after the removed one moves down by one.
     onSuccess: (list, t) => {
       logUi("info", `source removed (id=${t.id})`);
       qc.setQueryData(keys.targets, list);
-      qc.setQueryData<TargetScan[]>(keys.scans, (old) => old?.filter((s) => s.targetId !== t.id));
-      if (active === t.id) onChange("all");
+      qc.setQueryData<TargetScan[]>(keys.scans, (old) => old && scansWithoutTarget(old, t.id));
+      qc.setQueryData<ConflictScan>(keys.conflicts, (old) => old && { ...old, conflicts: conflictsWithoutTarget(old.conflicts, t.id) });
+      resetPerTargetCaches(qc);
+      targetRemoved(t.id);
+      if (active !== "all") onChange(shiftedTargetId(active, t.id) ?? "all");
       toast.success(`Removed ${t.name}.`);
     },
     onError: (err, t) => {
@@ -60,13 +58,17 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
 
   const rescan = useMutation({
     mutationFn: (t: Target) => api.scanTarget(t.id),
-    onSuccess: (scan) => {
+    onSuccess: (scan, t) => {
+      logUi("info", `source rescanned (id=${t.id}, rows=${scan.rows.length}, error=${scan.error !== null})`);
       qc.setQueryData<TargetScan[]>(keys.scans, (old) =>
         old ? old.map((s) => (s.targetId === scan.targetId ? scan : s)) : [scan],
       );
       qc.invalidateQueries({ queryKey: keys.conflicts });
     },
-    onError: (err) => toast.error(errorMessage(err)),
+    onError: (err, t) => {
+      logUi("error", `source rescan failed (id=${t.id}): ${errorMessage(err)}`);
+      toast.error(errorMessage(err));
+    },
   });
 
   return (
@@ -116,22 +118,16 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
         </div>
       </div>
 
-      <AlertDialog open={!!removing} onOpenChange={(open) => !open && setRemoving(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {removing?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Waystone stops syncing this folder. The save files stay on this PC and on the server.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => removing && remove.mutate(removing)}>
-              Remove source
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={!!removing}
+        title={`Remove ${removing?.name ?? ""}?`}
+        description="Waystone stops syncing this folder. The save files stay on this PC and on the server."
+        confirmLabel="Remove source"
+        cancelLabel="Keep it"
+        variant="destructive"
+        onConfirm={() => removing && remove.mutate(removing)}
+        onCancel={() => setRemoving(null)}
+      />
     </>
   );
 }

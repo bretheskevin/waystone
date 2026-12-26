@@ -23,9 +23,8 @@ fn check_version() -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
-    if let Err(e) = check_version() {
-        panic!("{e}");
-    }
+fn main() -> Result<(), String> {
+    check_version()?;
     tauri_build::build();
+    Ok(())
 }

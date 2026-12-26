@@ -5,11 +5,6 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "dialog:allow-open",
-    {
-      "identifier": "opener:allow-open-path",
-      "allow": [{ "path": "$APPCONFIG/**" }, { "path": "$HOME/**" }]
-    },
     "updater:default",
     "process:allow-restart"
   ]

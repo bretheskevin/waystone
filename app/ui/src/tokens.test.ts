@@ -33,6 +33,7 @@ describe("index.css follows design/tokens.json", () => {
     ["raised", palette.surface?.["3"]],
     ["selected", palette.surface?.["4"]],
     ["border", palette.hairline],
+    ["soft-foreground", palette.neutral["300"]],
   ])("--%s matches its token", (name, token) => {
     expect(token, `token for --${name} is missing`).toBeTypeOf("string");
     expect(normalize(cssVar(name))).toBe(normalize(token as string));

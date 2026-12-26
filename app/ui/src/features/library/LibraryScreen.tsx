@@ -10,19 +10,25 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/PageHeader";
 import { useSelection, sameSave } from "@/features/shell/selection";
 import type { Screen } from "@/features/shell/screens";
-import { useSync } from "@/features/sync/SyncProvider";
+import { useSyncStore } from "@/features/sync/syncStore";
 import { logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { keys, useScans, useTargets } from "@/lib/queries";
+import { refreshLibrary, useScans, useTargets } from "@/lib/queries";
+import { findTarget, scanRows } from "@/lib/scans";
 import type { SaveRow, Target } from "@/lib/types";
-import { DetailPanel, primaryAction } from "./DetailPanel";
+import { cn } from "@/lib/utils";
+import { DetailPanel } from "./DetailPanel";
 import { GameTile } from "./GameTile";
+import { primaryAction } from "./primaryAction";
 import { SourceFormDialog } from "./SourceFormDialog";
 import { SourceTabs } from "./SourceTabs";
 
 type Props = { onNavigate: (screen: Screen) => void };
+
+const TILE_GRID = "grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-5 gap-y-6";
 
 function gridColumns(el: HTMLElement | null): number {
   if (!el) return 1;
@@ -34,15 +40,17 @@ export function LibraryScreen({ onNavigate }: Props) {
   const qc = useQueryClient();
   const targets = useTargets();
   const scans = useScans();
-  const { selected, setSelected } = useSelection();
-  const { run, start } = useSync();
+  const selected = useSelection((s) => s.selected);
+  const setSelected = useSelection((s) => s.setSelected);
+  const syncing = useSyncStore((s) => s.run !== null);
+  const start = useSyncStore((s) => s.start);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<number | "all">("all");
   const [form, setForm] = useState<{ open: boolean; target: Target | null }>({ open: false, target: null });
   const searchRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
-  const allRows = useMemo(() => (scans.data ?? []).flatMap((s) => s.rows), [scans.data]);
+  const allRows = useMemo(() => scanRows(scans.data), [scans.data]);
   const targetList = useMemo(() => targets.data ?? [], [targets.data]);
   const activeFilter = filter !== "all" && targetList.some((t) => t.id === filter) ? filter : "all";
 
@@ -59,8 +67,7 @@ export function LibraryScreen({ onNavigate }: Props) {
 
   const rescan = useCallback(() => {
     logUi("info", "library rescan requested");
-    qc.invalidateQueries({ queryKey: keys.scans });
-    qc.invalidateQueries({ queryKey: keys.conflicts });
+    refreshLibrary(qc);
   }, [qc]);
 
   useEffect(() => {
@@ -80,10 +87,16 @@ export function LibraryScreen({ onNavigate }: Props) {
 
   const select = (r: SaveRow) => setSelected({ targetId: r.targetId, groupKey: r.groupKey });
 
+  // Leaving for another screen pins the implicit selection, so that screen opens on this save.
+  const navigateFrom = (r: SaveRow, screen: Screen) => {
+    select(r);
+    onNavigate(screen);
+  };
+
   const runPrimary = (r: SaveRow) => {
     const action = primaryAction(r);
     if (!action) return;
-    if (action.kind === "resolve") onNavigate("conflicts");
+    if (action.kind === "resolve") navigateFrom(r, "conflicts");
     else start({ kind: "save", id: r.targetId, groupKey: r.groupKey }, action.kind);
   };
 
@@ -103,13 +116,57 @@ export function LibraryScreen({ onNavigate }: Props) {
     }
   };
 
-  const noSources = targets.isSuccess && targetList.length === 0;
-  const loading = scans.isPending && !noSources;
+  // Until the sources are known nothing is drawn: no skeleton, no source chips, no empty state.
+  const sourcesKnown = targets.isSuccess;
+  const noSources = sourcesKnown && targetList.length === 0;
+  const loading = sourcesKnown && !noSources && scans.isPending;
+  const syncDisabled = syncing || noSources;
+  const addSourceButton = (
+    <Button variant="outline" onClick={() => setForm({ open: true, target: null })}>
+      Add source
+    </Button>
+  );
+
+  const games = () => {
+    if (!sourcesKnown) return null;
+    if (noSources) {
+      return (
+        <div className="flex flex-col items-start gap-4 pt-2">
+          <p className="text-muted-foreground">Add a folder of saves to start syncing.</p>
+          {addSourceButton}
+        </div>
+      );
+    }
+    if (loading) {
+      return (
+        <div className={TILE_GRID} aria-busy="true">
+          {Array.from({ length: 10 }, (_, i) => (
+            <div key={i} className="flex flex-col gap-2">
+              <Skeleton className="aspect-square w-full rounded-lg bg-raised" />
+              <Skeleton className="h-4 w-3/4 bg-raised" />
+              <Skeleton className="h-3 w-1/3 bg-raised" />
+            </div>
+          ))}
+        </div>
+      );
+    }
+    if (rows.length === 0) {
+      const q = query.trim();
+      if (q) return <p className="text-muted-foreground">No games match “{q}”.</p>;
+      return <p className="text-muted-foreground">No saves found{activeFilter === "all" ? "" : " in this source"} yet.</p>;
+    }
+    return (
+      <div ref={gridRef} onKeyDown={onGridKey} className={cn(TILE_GRID, "content-start")}>
+        {rows.map((r) => (
+          <GameTile key={`${r.targetId}/${r.groupKey}`} row={r} selected={sameSave(r, selectedRow)} onSelect={() => select(r)} />
+        ))}
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-4 px-7 pt-5 pb-4">
-        <h1 className="text-2xl font-semibold">Library</h1>
+      <PageHeader title="Library">
         <label className="ml-2 flex h-9 w-[260px] items-center gap-2 rounded-md border border-input bg-field px-3 text-muted-foreground focus-within:border-ring">
           <Search className="size-4 shrink-0" aria-hidden="true" />
           <input
@@ -123,13 +180,11 @@ export function LibraryScreen({ onNavigate }: Props) {
           />
         </label>
         <div className="flex-1" />
-        <Button variant="outline" onClick={() => setForm({ open: true, target: null })}>
-          Add source
-        </Button>
+        {addSourceButton}
         <div className="flex">
           <Button
             className="rounded-r-none px-5"
-            disabled={!!run || noSources}
+            disabled={syncDisabled}
             onClick={() => start({ kind: "all" }, "sync")}
           >
             Sync all
@@ -139,7 +194,7 @@ export function LibraryScreen({ onNavigate }: Props) {
               <Button
                 size="icon"
                 aria-label="More sync options"
-                disabled={!!run || noSources}
+                disabled={syncDisabled}
                 className="rounded-l-none border-l border-black/20"
               >
                 <ChevronDown />
@@ -152,9 +207,9 @@ export function LibraryScreen({ onNavigate }: Props) {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </header>
+      </PageHeader>
 
-      {!noSources && (
+      {sourcesKnown && !noSources && (
         <SourceTabs
           targets={targetList}
           rows={allRows}
@@ -167,65 +222,31 @@ export function LibraryScreen({ onNavigate }: Props) {
       <div className="flex min-h-0 flex-1">
         <section aria-label="Games" className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
           {scanErrors.map((s) => (
-            <p key={s.targetId} className="mb-4 text-[13px] text-destructive">
-              {targetList.find((t) => t.id === s.targetId)?.name ?? "A source"} could not be scanned: {s.error}
+            <p key={s.targetId} className="mb-4 text-caption text-destructive">
+              {findTarget(targetList, s.targetId)?.name ?? "A source"} could not be scanned: {s.error}
             </p>
           ))}
+          {targets.isError && (
+            <p className="mb-4 text-caption text-destructive">
+              Your sources could not be loaded. {errorMessage(targets.error)}
+            </p>
+          )}
           {scans.isError && (
-            <p className="mb-4 text-[13px] text-destructive">
+            <p className="mb-4 text-caption text-destructive">
               The library could not be scanned. {errorMessage(scans.error)}{" "}
               <button type="button" className="text-link underline-offset-4 hover:underline" onClick={rescan}>
                 Try again
               </button>
             </p>
           )}
-          {noSources ? (
-            <div className="flex flex-col items-start gap-4 pt-2">
-              <p className="text-muted-foreground">Add a folder of saves to start syncing.</p>
-              <Button variant="outline" onClick={() => setForm({ open: true, target: null })}>
-                Add source
-              </Button>
-            </div>
-          ) : loading ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-5 gap-y-6" aria-busy="true">
-              {Array.from({ length: 10 }, (_, i) => (
-                <div key={i} className="flex flex-col gap-2">
-                  <Skeleton className="aspect-square w-full rounded-lg bg-raised" />
-                  <Skeleton className="h-4 w-3/4 bg-raised" />
-                  <Skeleton className="h-3 w-1/3 bg-raised" />
-                </div>
-              ))}
-            </div>
-          ) : rows.length === 0 && allRows.length > 0 ? (
-            <p className="text-muted-foreground">No games match “{query.trim()}”.</p>
-          ) : rows.length === 0 ? (
-            <p className="text-muted-foreground">No saves found in this source yet.</p>
-          ) : (
-            <div
-              ref={gridRef}
-              onKeyDown={onGridKey}
-              className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] content-start gap-x-5 gap-y-6"
-            >
-              {rows.map((r) => (
-                <GameTile
-                  key={`${r.targetId}/${r.groupKey}`}
-                  row={r}
-                  selected={sameSave(r, selectedRow)}
-                  onSelect={() => select(r)}
-                />
-              ))}
-            </div>
-          )}
+          {games()}
         </section>
         <DetailPanel
           row={selectedRow}
-          target={targetList.find((t) => t.id === selectedRow?.targetId) ?? null}
-          busy={!!run}
+          target={findTarget(targetList, selectedRow?.targetId) ?? null}
+          busy={syncing}
           onPrimary={runPrimary}
-          onNavigate={(screen) => {
-            if (selectedRow) select(selectedRow);
-            onNavigate(screen);
-          }}
+          onNavigate={navigateFrom}
           onError={(err) => toast.error(errorMessage(err))}
         />
       </div>

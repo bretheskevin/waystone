@@ -76,16 +76,19 @@ pub fn validate_sync_target(t: &SyncTarget) -> Result<()> {
             KNOWN_SYSTEMS.join(", ")
         );
     }
-    if crate::helpers::is_lichii(&t.adapter) && t.system != "switch" {
+    if let Some(fixed) = crate::helpers::fixed_system(&t.adapter)
+        && t.system != fixed
+    {
         anyhow::bail!(
-            "adapter 'lichii' syncs Switch saves; system must be 'switch', not '{}'",
+            "adapter '{}' syncs {fixed} saves only; system must be '{fixed}', not '{}'",
+            t.adapter,
             t.system
         );
     }
     if let Some(id) = t.preset.as_deref() {
         let p =
             crate::presets::preset(id).ok_or_else(|| anyhow::anyhow!("unknown preset '{id}'"))?;
-        if !crate::helpers::is_rom_keyed(&t.adapter) {
+        if !crate::helpers::uses_presets(&t.adapter) {
             anyhow::bail!("preset '{id}' requires a rom_keyed adapter");
         }
         if p.needs_save_dir && t.save_dir.is_none() {
@@ -244,6 +247,21 @@ mod tests {
             ..SyncTarget::plain("x", std::path::Path::new("/x"), "jksv", "switch")
         };
         assert!(validate_sync_target(&t).is_err());
+        let twilight = SyncTarget {
+            preset: Some("melonds".into()),
+            ..SyncTarget::plain("x", std::path::Path::new("/x"), "twilight", "")
+        };
+        assert!(
+            validate_sync_target(&twilight).is_err(),
+            "the source form offers presets to rom_keyed only"
+        );
+    }
+
+    #[test]
+    fn an_adapter_tied_to_one_system_rejects_another() {
+        let t = SyncTarget::plain("L", std::path::Path::new("/l"), "lichii", "gba");
+        let err = validate_sync_target(&t).unwrap_err().to_string();
+        assert!(err.contains("system must be 'switch'"), "got: {err}");
     }
 
     #[test]

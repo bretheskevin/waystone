@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConflictEntry } from "@/lib/types";
-import { mockApi, resetApi } from "@/test/api-mock";
+import { mockApi, resetApi, settings } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import { ConflictsScreen } from "./ConflictsScreen";
 
@@ -33,6 +33,7 @@ describe("ConflictsScreen", () => {
 
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("switch-oled");
+    expect(dialog).toHaveTextContent("A snapshot of it is kept first.");
     await user.click(screen.getByRole("button", { name: "Replace this PC's save" }));
 
     await waitFor(() =>
@@ -44,6 +45,26 @@ describe("ConflictsScreen", () => {
         headMtime: "2026-12-24T09:00:00Z",
       }),
     );
+  });
+
+  it("promises no snapshot when safety snapshots are turned off", async () => {
+    const user = userEvent.setup();
+    mockApi.getSettings.mockResolvedValue(settings({ safetyBackup: false }));
+    renderWithClient(<ConflictsScreen />);
+
+    await user.click(await screen.findByRole("button", { name: "Keep switch-oled's" }));
+
+    expect(await screen.findByRole("alertdialog")).not.toHaveTextContent("snapshot");
+  });
+
+  it("shows a generated device id by its first 8 characters", async () => {
+    mockApi.scanConflicts.mockResolvedValue({
+      conflicts: [{ ...conflict, remote: { ...conflict.remote, deviceId: "34aa6a7c-1f2e-4d5b-9c8a-0123456789ab" } }],
+      error: null,
+    });
+    renderWithClient(<ConflictsScreen />);
+
+    expect(await screen.findByRole("button", { name: "Keep 34aa6a7c's" })).toBeInTheDocument();
   });
 
   it("keeps this PC's save without a confirmation", async () => {

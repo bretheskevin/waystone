@@ -20,3 +20,13 @@ export function systemShort(id: string): string {
 export function systemLabel(id: string): string {
   return SYSTEMS[id]?.[1] ?? id.toUpperCase();
 }
+
+// "Source, System" under a game's name, without repeating a source named after its system
+// ("Switch", not "Switch, Nintendo Switch").
+export function sourceLine(sourceName: string, system: string): string {
+  const name = sourceName.trim();
+  const long = systemLabel(system);
+  const same = (label: string) => label.localeCompare(name, undefined, { sensitivity: "base" }) === 0;
+  if (!system || same(long) || same(systemShort(system))) return name || long;
+  return name ? `${name}, ${long}` : long;
+}

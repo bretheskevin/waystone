@@ -23,8 +23,23 @@ pub fn is_rom_keyed(adapter: &str) -> bool {
     matches!(adapter, "rom_keyed" | "twilight")
 }
 
+/// The emulator presets (`presets::PRESETS`) describe ROM-folder layouts: only `rom_keyed` takes one.
+pub fn uses_presets(adapter: &str) -> bool {
+    adapter == "rom_keyed"
+}
+
 pub fn is_lichii(adapter: &str) -> bool {
     adapter == LICHII_ADAPTER
+}
+
+/// The one system an adapter syncs, when it is tied to one (Lichii is a Switch emulator).
+pub fn fixed_system(adapter: &str) -> Option<&'static str> {
+    is_lichii(adapter).then_some("switch")
+}
+
+/// Short form of a content hash for logs and listings; the whole hash when it is shorter.
+pub fn short_hash(hash: &str) -> &str {
+    hash.get(..12).unwrap_or(hash)
 }
 
 pub fn parse_system(s: &str) -> Result<SystemId> {
@@ -1056,6 +1071,25 @@ pub(crate) mod tests {
                 .contains("unknown system")
         );
         assert!(is_rom_keyed("twilight") && is_rom_keyed("rom_keyed") && !is_rom_keyed("mgba"));
+    }
+
+    #[test]
+    fn only_lichii_is_tied_to_one_system() {
+        assert_eq!(fixed_system("lichii"), Some("switch"));
+        assert_eq!(fixed_system("jksv"), None);
+        assert_eq!(fixed_system("rom_keyed"), None);
+    }
+
+    #[test]
+    fn short_hash_never_cuts_inside_a_character_or_past_the_end() {
+        assert_eq!(short_hash("0123456789abcdef"), "0123456789ab");
+        assert_eq!(short_hash("abc"), "abc");
+        let multibyte = "aéééééé";
+        assert_eq!(
+            short_hash(multibyte),
+            multibyte,
+            "byte 12 falls mid-char: no panic"
+        );
     }
 
     fn nds_rom(code: &[u8; 4], crc16: u16) -> Vec<u8> {

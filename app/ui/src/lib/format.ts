@@ -29,3 +29,12 @@ export function formatBytes(bytes: number): string {
 export function shortHash(hash: string): string {
   return hash.slice(0, 8);
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A device as people read it: generated UUID ids shortened to their first block, named ids
+// ("switch-oled") as they are, and no id (this device's own head) as this PC.
+export function deviceName(deviceId: string | null, thisDevice?: string): string {
+  if (!deviceId || deviceId === thisDevice) return "this PC";
+  return UUID.test(deviceId) ? shortHash(deviceId) : deviceId;
+}

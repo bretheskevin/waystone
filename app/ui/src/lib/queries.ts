@@ -1,5 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+
+// Caches keyed by a target id; ids are config indexes, so any target change can make them stale.
+const PER_TARGET = { history: "load_history", snapshots: "load_snapshots", gameArt: "game_art" } as const;
 
 // Query keys are the command names, so invalidation reads like the contract.
 export const keys = {
@@ -11,9 +14,9 @@ export const keys = {
   catalog: ["source_catalog"] as const,
   conflicts: ["scan_conflicts"] as const,
   settings: ["get_settings"] as const,
-  history: (id: number) => ["load_history", id] as const,
-  snapshots: (id: number) => ["load_snapshots", id] as const,
-  gameArt: (id: number, groupKey: string) => ["game_art", id, groupKey] as const,
+  history: (id: number | null) => [PER_TARGET.history, id] as const,
+  snapshots: (id: number | null) => [PER_TARGET.snapshots, id] as const,
+  gameArt: (id: number, groupKey: string) => [PER_TARGET.gameArt, id, groupKey] as const,
 };
 
 export const useAppInfo = () => useQuery({ queryKey: keys.appInfo, queryFn: api.appInfo });
@@ -25,3 +28,14 @@ export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: ap
 
 export const useGameArt = (id: number, groupKey: string) =>
   useQuery({ queryKey: keys.gameArt(id, groupKey), queryFn: () => api.gameArt(id, groupKey), staleTime: Infinity });
+
+// The library rows and the conflict inbox both compare local saves with the server.
+export function refreshLibrary(qc: QueryClient): void {
+  qc.invalidateQueries({ queryKey: keys.scans });
+  qc.invalidateQueries({ queryKey: keys.conflicts });
+}
+
+// After a source is edited or removed, what was cached under a target id may describe another one.
+export function resetPerTargetCaches(qc: QueryClient): void {
+  Object.values(PER_TARGET).forEach((key) => qc.resetQueries({ queryKey: [key] }));
+}

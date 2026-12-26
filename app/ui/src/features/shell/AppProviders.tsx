@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { SyncProvider } from "@/features/sync/SyncProvider";
-import { SelectionProvider } from "./selection";
+import { SyncEvents } from "@/features/sync/SyncEvents";
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
-    <SyncProvider>
-      <SelectionProvider>{children}</SelectionProvider>
-    </SyncProvider>
+    <>
+      <SyncEvents />
+      {children}
+    </>
   );
 }

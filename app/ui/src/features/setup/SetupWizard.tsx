@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from "react";
-import { toast } from "sonner";
+import { Brand } from "@/components/Brand";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
+import { TitleBlock } from "@/components/TitleBlock";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { BrandMark } from "@/features/shell/BrandMark";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
 import type { SetupOutcome } from "@/lib/types";
-import { validateServerUrl } from "@/lib/validate";
+import { SetupResult } from "./SetupResult";
 
 type Props = {
   onDone: () => void;
@@ -16,6 +18,9 @@ type Props = {
 };
 
 type Step = "server" | "encryption" | "result";
+
+// Anonymous WebDAV servers (dufs, a LAN share) take no credentials, so both stay optional.
+const CREDENTIALS_HINT = "Leave it empty if your server needs no sign-in.";
 
 export function SetupWizard({ onDone, onVaultExists }: Props) {
   const [step, setStep] = useState<Step>("server");
@@ -35,13 +40,20 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
     setStep(next);
   };
 
-  const submitServer = (e: FormEvent) => {
+  const clearSecrets = () => {
+    setPassword("");
+    setPassphrase("");
+    setConfirm("");
+  };
+
+  const submitServer = async (e: FormEvent) => {
     e.preventDefault();
-    const urlError = validateServerUrl(serverUrl);
-    if (urlError) return setError(urlError);
-    if (!username.trim()) return setError("Enter your WebDAV username.");
-    if (!password) return setError("Enter your WebDAV password.");
-    go("encryption");
+    try {
+      await api.checkServerUrl(serverUrl);
+      go("encryption");
+    } catch (err) {
+      setError(errorMessage(err));
+    }
   };
 
   const submitSetup = async (e: FormEvent) => {
@@ -52,7 +64,7 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
     }
     setError(null);
     setBusy(true);
-    logUi("info", `setup submitted (encrypt=${encrypt})`);
+    logUi("info", `setup submitted (encrypt=${encrypt}, credentials=${username.trim() !== ""})`);
     try {
       const result = await api.setup({
         serverUrl: serverUrl.trim(),
@@ -61,22 +73,18 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
         passphrase: encrypt ? passphrase : null,
       });
       logUi("info", `setup done (encrypted=${result.encrypted}, joined=${result.joined})`);
-      setPassword("");
-      setPassphrase("");
-      setConfirm("");
+      clearSecrets();
       setOutcome(result);
       go("result");
     } catch (err) {
-      const e = toCommandError(err);
-      logUi("warn", `setup failed (code=${e.code})`);
-      if (e.code === "vaultExists") {
-        setPassword("");
-        setPassphrase("");
-        setConfirm("");
+      const cmdErr = toCommandError(err);
+      logUi("warn", `setup failed (code=${cmdErr.code})`);
+      if (cmdErr.code === "vaultExists") {
+        clearSecrets();
         onVaultExists(serverUrl.trim());
         return;
       }
-      setError(errorMessage(e));
+      setError(errorMessage(cmdErr));
     } finally {
       setBusy(false);
     }
@@ -85,34 +93,27 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto p-8">
       <div className="flex w-full max-w-[440px] flex-col gap-6">
-        <div className="flex items-center gap-3">
-          <BrandMark />
-          <span className="text-[17px] font-semibold">Waystone</span>
-        </div>
+        <Brand />
         {step === "server" && (
           <form onSubmit={submitServer} className="flex flex-col gap-5" noValidate>
-            <div className="flex flex-col gap-1">
-              <h1 className="text-2xl font-semibold">Connect your server</h1>
-              <p className="text-muted-foreground">Step 1 of 3. Waystone keeps your saves on your own WebDAV server.</p>
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="setup-url">Server URL</Label>
+            <TitleBlock title="Connect your server">
+              Step 1 of 3. Waystone keeps your saves on your own WebDAV server.
+            </TitleBlock>
+            <Field id="setup-url" label="Server URL">
               <Input
                 id="setup-url"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
                 placeholder="https://dav.example.com/waystone"
-                className="font-mono text-[13px]"
+                className="font-mono text-caption"
                 spellCheck={false}
                 autoFocus
               />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="setup-user">WebDAV username</Label>
+            </Field>
+            <Field id="setup-user" label="WebDAV username" hint={CREDENTIALS_HINT}>
               <Input id="setup-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="setup-pass">WebDAV password</Label>
+            </Field>
+            <Field id="setup-pass" label="WebDAV password" hint={CREDENTIALS_HINT}>
               <Input
                 id="setup-pass"
                 type="password"
@@ -120,12 +121,8 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
               />
-            </div>
-            {error && (
-              <p role="alert" className="text-[13px] text-destructive">
-                {error}
-              </p>
-            )}
+            </Field>
+            <FormError message={error} />
             <Button type="submit" size="lg">
               Continue
             </Button>
@@ -134,12 +131,9 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
 
         {step === "encryption" && (
           <form onSubmit={submitSetup} className="flex flex-col gap-5" noValidate>
-            <div className="flex flex-col gap-1">
-              <h1 className="text-2xl font-semibold">Encryption</h1>
-              <p className="text-muted-foreground">
-                Step 2 of 3. With a passphrase, saves are encrypted on this PC before they reach the server.
-              </p>
-            </div>
+            <TitleBlock title="Encryption">
+              Step 2 of 3. With a passphrase, saves are encrypted on this PC before they reach the server.
+            </TitleBlock>
             <div className="flex items-center gap-3">
               <Switch
                 id="setup-encrypt"
@@ -153,8 +147,7 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
             </div>
             {encrypt && (
               <>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="setup-passphrase">Passphrase</Label>
+                <Field id="setup-passphrase" label="Passphrase">
                   <Input
                     id="setup-passphrase"
                     type="password"
@@ -162,9 +155,12 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
                     onChange={(e) => setPassphrase(e.target.value)}
                     autoComplete="new-password"
                   />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="setup-confirm">Confirm passphrase</Label>
+                </Field>
+                <Field
+                  id="setup-confirm"
+                  label="Confirm passphrase"
+                  hint="Every device needs this passphrase to read your saves. You also get a recovery key in the next step."
+                >
                   <Input
                     id="setup-confirm"
                     type="password"
@@ -172,17 +168,10 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
                     onChange={(e) => setConfirm(e.target.value)}
                     autoComplete="new-password"
                   />
-                </div>
-                <p className="text-[13px] text-muted-foreground">
-                  Every device needs this passphrase to read your saves. You also get a recovery key in the next step.
-                </p>
+                </Field>
               </>
             )}
-            {error && (
-              <p role="alert" className="text-[13px] text-destructive">
-                {error}
-              </p>
-            )}
+            <FormError message={error} />
             <div className="flex gap-2">
               <Button type="button" variant="outline" size="lg" onClick={() => go("server")} disabled={busy}>
                 Back
@@ -191,80 +180,12 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
                 Set up
               </Button>
             </div>
-            {busy && <p className="text-[13px] text-muted-foreground">Setting up the server. This can take a few seconds.</p>}
+            {busy && <p className="text-caption text-muted-foreground">Setting up the server. This can take a few seconds.</p>}
           </form>
         )}
 
         {step === "result" && outcome && <SetupResult outcome={outcome} onDone={onDone} />}
       </div>
-    </div>
-  );
-}
-
-function SetupResult({ outcome, onDone }: { outcome: SetupOutcome; onDone: () => void }) {
-  const key = outcome.recoveryKey;
-  if (!key) {
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold">You're connected</h1>
-          <p className="text-muted-foreground">
-            {outcome.joined
-              ? outcome.encrypted
-                ? "Joined the encrypted server."
-                : "Joined the server (unencrypted)."
-              : outcome.encrypted
-                ? "Server set up with encryption."
-                : "Server set up without encryption."}
-          </p>
-        </div>
-        <Button size="lg" onClick={onDone}>
-          Continue
-        </Button>
-      </div>
-    );
-  }
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(key);
-      toast.success("Recovery key copied.");
-    } catch {
-      toast.error("Couldn't copy. Select the key and copy it by hand.");
-    }
-  };
-
-  const saveFile = async () => {
-    try {
-      const path = await api.saveRecoveryFile(key);
-      logUi("info", "recovery key saved to file");
-      toast.success(`Saved to ${path}`);
-    } catch (err) {
-      logUi("error", `recovery key save failed: ${errorMessage(err)}`);
-      toast.error(errorMessage(err));
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">Save your recovery key</h1>
-        <p className="text-muted-foreground">
-          Step 3 of 3. If you forget your passphrase, this key is the only way to unlock your saves. It is shown once.
-        </p>
-      </div>
-      <code className="rounded-lg border border-input bg-field px-4 py-3 font-mono text-[15px] break-all select-all">{key}</code>
-      <div className="flex gap-2">
-        <Button variant="outline" onClick={copy}>
-          Copy
-        </Button>
-        <Button variant="outline" onClick={saveFile}>
-          Save to file
-        </Button>
-      </div>
-      <Button size="lg" onClick={onDone}>
-        I saved it
-      </Button>
     </div>
   );
 }

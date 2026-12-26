@@ -216,15 +216,7 @@ its bullets in English. No real personal data in captures: test names, `proof` c
 
 ## Open defects
 
-- **A server URL with a path never reaches "In sync"** (app bug, in `sync/src/orchestration.rs`
-  `read_remote_heads`, same in the history listing; also on `main`): PROPFIND returns full hrefs
-  (`/waystone/switch/<game>/main/heads/<device>.json`), the code GETs that href as a path relative
-  to the server URL, so `http://host/waystone` + `/waystone/...` → 404, the own head is never read
-  and every sync re-uploads ("Push needed" forever). Evidence: rehearsal 26/12/2026, with
-  `…:port/waystone` the toast said `Done — 5 uploaded` and the rescan planned `Push` again
-  (`own=-`); the CLI alone (`push` then `sync --dry-run`) does the same; with the root URL it is
-  `in-sync`. Until fixed, record.sh uses the root URL. Once fixed, switch `PROOF_DAV_URL` back to
-  `…/waystone` (more realistic: real servers always have a path) and delete this line.
+None known.
 
 ## Files read on demand
 

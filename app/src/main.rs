@@ -107,6 +107,7 @@ fn run_gui() {
             commands::session_restore,
             commands::unlock_info,
             commands::unlock,
+            commands::check_server_url,
             commands::setup,
             commands::save_recovery_file,
             commands::list_targets,

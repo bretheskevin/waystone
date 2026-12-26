@@ -13,11 +13,23 @@ type Props = {
   open: boolean;
   title: string;
   description: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  variant?: "default" | "destructive";
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-export function RestoreConfirm({ open, title, description, onConfirm, onCancel }: Props) {
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = "Cancel",
+  variant = "default",
+  onConfirm,
+  onCancel,
+}: Props) {
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onCancel()}>
       <AlertDialogContent>
@@ -26,8 +38,10 @@ export function RestoreConfirm({ open, title, description, onConfirm, onCancel }
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Restore</AlertDialogAction>
+          <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
+          <AlertDialogAction variant={variant} onClick={onConfirm}>
+            {confirmLabel}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -36,6 +36,14 @@ pub fn href_last_segment(href: &str) -> &str {
     href.trim_end_matches('/').rsplit('/').next().unwrap_or("")
 }
 
+/// The path of the entry `href` names inside the PROPFIND'd collection `dir`, relative to the
+/// server URL like every other WebDav path. A real server answers with absolute hrefs that repeat
+/// the server URL's own path (`/waystone/<dir>/x.json` for `http://host/waystone`), so the href
+/// itself cannot be fetched relative to that URL; only its last segment is used.
+pub fn propfind_child(dir: &str, href: &str) -> String {
+    format!("{dir}/{}", href_last_segment(href))
+}
+
 /// Save/head mtime form (`2026-01-01T00:00:00Z`), as console `rom_saves_mtime` writes it.
 pub fn format_mtime(t: chrono::DateTime<chrono::Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
@@ -112,12 +120,7 @@ pub fn read_remote_heads(
         if filename.is_empty() || !filename.ends_with(".json") {
             continue;
         }
-        // propfind may return full paths (real WebDAV) or just filenames (mocks)
-        let path = if href.contains('/') {
-            href.clone()
-        } else {
-            format!("{}/{}", heads_path, filename)
-        };
+        let path = propfind_child(&heads_path, &href);
         let Some(encrypted) = dav.get(&path)? else {
             continue;
         };
@@ -161,12 +164,7 @@ pub fn list_history(
             continue;
         };
 
-        // propfind may return full paths (real WebDAV) or just filenames (mocks)
-        let path = if href.contains('/') {
-            href.clone()
-        } else {
-            format!("{}/{}", history_path, filename)
-        };
+        let path = propfind_child(&history_path, &href);
         let Some(encrypted) = dav.get(&path)? else {
             continue;
         };

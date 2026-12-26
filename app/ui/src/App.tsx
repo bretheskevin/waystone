@@ -11,16 +11,27 @@ import { Button } from "@/components/ui/button";
 
 type Override = { screen: "unlock"; serverUrl?: string } | null;
 
+function Busy() {
+  return <div className="h-full" aria-busy="true" />;
+}
+
 export default function App() {
   const qc = useQueryClient();
   const info = useAppInfo();
-  const { setSelected } = useSelection();
+  const setSelected = useSelection((s) => s.setSelected);
   const [override, setOverride] = useState<Override>(null);
 
   const needsRestore = !!info.data?.configured && !info.data.unlocked && !override;
   const restore = useQuery({
     queryKey: keys.sessionRestore,
-    queryFn: api.sessionRestore,
+    queryFn: async () => {
+      const session = await api.sessionRestore();
+      if (session.unlocked) {
+        logUi("info", "session restored from keychain");
+        qc.invalidateQueries({ queryKey: keys.appInfo });
+      }
+      return session;
+    },
     enabled: needsRestore,
     staleTime: Infinity,
   });
@@ -34,13 +45,6 @@ export default function App() {
     [],
   );
 
-  useEffect(() => {
-    if (restore.data?.unlocked) {
-      logUi("info", "session restored from keychain");
-      qc.invalidateQueries({ queryKey: keys.appInfo });
-    }
-  }, [restore.data, qc]);
-
   const lock = () => {
     setSelected(null);
     setOverride({ screen: "unlock" });
@@ -53,7 +57,7 @@ export default function App() {
     qc.invalidateQueries();
   };
 
-  if (info.isPending) return <div className="h-full" aria-busy="true" />;
+  if (info.isPending) return <Busy />;
   if (info.isError) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
@@ -83,7 +87,8 @@ export default function App() {
     );
   }
   if (!app.unlocked) {
-    if (restore.isPending) return <div className="h-full" aria-busy="true" />;
+    // A restored session waits for the refreshed app info instead of flashing the unlock form.
+    if (restore.isPending || restore.data?.unlocked) return <Busy />;
     return <UnlockScreen serverUrl={app.serverUrl} offline={restore.data?.offline ?? null} onUnlocked={unlocked} />;
   }
   return <MainLayout serverUrl={app.serverUrl} onSessionCleared={lock} />;

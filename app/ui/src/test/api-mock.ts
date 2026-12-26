@@ -46,7 +46,7 @@ export const scan = (rows: SaveRow[], over: Partial<TargetScan> = {}): TargetSca
 });
 
 export const catalog: SourceCatalog = {
-  adapters: [{ id: "rom_keyed", label: "Emulator saves next to ROMs", needsSystem: false, fixedSystem: null }],
+  adapters: [{ id: "rom_keyed", label: "Emulator saves next to ROMs", needsSystem: false, fixedSystem: null, usesPresets: true }],
   systems: ["gba"],
   presets: [{ id: "retroarch", label: "RetroArch", needsSaveDir: true }],
 };
@@ -58,7 +58,7 @@ export const settings = (over: Partial<Settings> = {}): Settings => ({
   safetyBackup: true,
   conflictPolicies: [
     { id: "prompt", label: "Ask me" },
-    { id: "newest-wins", label: "Keep the newest save" },
+    { id: "newestWins", label: "Newest save wins (older one kept in history)" },
   ],
   ...over,
 });
@@ -69,6 +69,7 @@ export function makeApi() {
     sessionRestore: vi.fn().mockResolvedValue({ unlocked: true, offline: null }),
     unlockInfo: vi.fn().mockResolvedValue({ encrypted: true, needsWebdavPassword: false, offline: null }),
     unlock: vi.fn().mockResolvedValue(undefined),
+    checkServerUrl: vi.fn().mockResolvedValue(undefined),
     setup: vi.fn().mockResolvedValue({ recoveryKey: null, joined: false, encrypted: false }),
     saveRecoveryFile: vi.fn().mockResolvedValue("/home/recovery.txt"),
     listTargets: vi.fn().mockResolvedValue([target()]),

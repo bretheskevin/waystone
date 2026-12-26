@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatTime, shortHash } from "./format";
+import { deviceName, formatBytes, formatTime, shortHash } from "./format";
 
 describe("formatTime", () => {
   it("formats an RFC 3339 time as month, day and 24h local time", () => {
@@ -27,5 +27,20 @@ describe("formatBytes", () => {
 describe("shortHash", () => {
   it("keeps the first 8 characters", () => {
     expect(shortHash("a1b2c3d4e5f6a7b8")).toBe("a1b2c3d4");
+  });
+});
+
+describe("deviceName", () => {
+  it("shortens a generated UUID device id to its first 8 characters", () => {
+    expect(deviceName("34aa6a7c-1f2e-4d5b-9c8a-0123456789ab")).toBe("34aa6a7c");
+  });
+
+  it("keeps a named device id as it is", () => {
+    expect(deviceName("switch-oled")).toBe("switch-oled");
+  });
+
+  it("calls this device's own head, or a head without a device, this PC", () => {
+    expect(deviceName(null)).toBe("this PC");
+    expect(deviceName("desk-pc", "desk-pc")).toBe("this PC");
   });
 });

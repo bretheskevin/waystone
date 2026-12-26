@@ -20,30 +20,6 @@ pub struct CmdError {
     pub message: String,
 }
 
-/// A rejected input (target or server URL validation); maps to `invalid`.
-#[derive(Debug)]
-pub struct Invalid(pub String);
-
-impl std::fmt::Display for Invalid {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Invalid {}
-
-/// A target id that is not in the config; maps to `notFound`.
-#[derive(Debug)]
-pub struct NotFound(pub String);
-
-impl std::fmt::Display for NotFound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for NotFound {}
-
 impl CmdError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
@@ -75,10 +51,6 @@ impl From<anyhow::Error> for CmdError {
             ErrorCode::PassphraseRequired
         } else if e.downcast_ref::<Offline>().is_some() {
             ErrorCode::Offline
-        } else if e.downcast_ref::<Invalid>().is_some() {
-            ErrorCode::Invalid
-        } else if e.downcast_ref::<NotFound>().is_some() {
-            ErrorCode::NotFound
         } else {
             ErrorCode::Failed
         };
@@ -125,21 +97,6 @@ mod tests {
         let c = CmdError::from(e);
         assert_eq!(c.code, ErrorCode::Offline);
         assert!(c.message.contains("Can't reach your Waystone server."));
-    }
-
-    #[test]
-    fn validation_errors_map_to_invalid() {
-        let e = anyhow::Error::from(Invalid("target name must not be empty".into()));
-        assert_eq!(
-            CmdError::from(e),
-            CmdError::invalid("target name must not be empty")
-        );
-    }
-
-    #[test]
-    fn missing_target_maps_to_not_found() {
-        let e = anyhow::Error::from(NotFound("no target 4".into()));
-        assert_eq!(CmdError::from(e), CmdError::not_found("no target 4"));
     }
 
     #[test]

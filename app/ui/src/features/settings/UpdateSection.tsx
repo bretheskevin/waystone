@@ -60,7 +60,7 @@ export function UpdateSection({ version }: { version: string }) {
       {state.step === "failed" && <p className="text-destructive">{state.message}</p>}
       {state.step === "installing" && (
         <div className="flex flex-col gap-2">
-          <span className="text-[13px] tabular">
+          <span className="text-caption tabular">
             {pct == null ? `Downloading version ${state.version}` : `Downloading version ${state.version} (${pct}%)`}
           </span>
           <Progress value={pct ?? 0} aria-label="Update download" className="h-1.5" />

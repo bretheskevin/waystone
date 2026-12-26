@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { Brand } from "@/components/Brand";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
+import { TitleBlock } from "@/components/TitleBlock";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { BrandMark } from "@/features/shell/BrandMark";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
 import { keys } from "@/lib/queries";
@@ -33,7 +35,6 @@ export function UnlockScreen({ serverUrl, offline, onUnlocked }: Props) {
     if (askSecret && !secret && (encrypted === true || recovery)) {
       return setError(recovery ? "Enter your recovery key." : "Enter your passphrase.");
     }
-    if (askWebdav && !webdav) return setError("Enter your WebDAV password.");
     setError(null);
     setBusy(true);
     logUi("info", `unlock submitted (recovery=${recovery})`);
@@ -48,9 +49,9 @@ export function UnlockScreen({ serverUrl, offline, onUnlocked }: Props) {
       setWebdav("");
       onUnlocked();
     } catch (err) {
-      const e = toCommandError(err);
-      logUi("warn", `unlock failed (code=${e.code})`);
-      setError(errorMessage(e));
+      const cmdErr = toCommandError(err);
+      logUi("warn", `unlock failed (code=${cmdErr.code})`);
+      setError(errorMessage(cmdErr));
     } finally {
       setBusy(false);
     }
@@ -59,19 +60,15 @@ export function UnlockScreen({ serverUrl, offline, onUnlocked }: Props) {
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto p-8">
       <form onSubmit={submit} className="flex w-full max-w-[400px] flex-col gap-5" noValidate>
-        <div className="flex items-center gap-3">
-          <BrandMark />
-          <span className="text-[17px] font-semibold">Waystone</span>
-        </div>
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold">Unlock Waystone</h1>
-          {serverUrl && <span className="font-mono text-[13px] break-all text-muted-foreground">{serverUrl}</span>}
-        </div>
+        <Brand />
+        <TitleBlock title="Unlock Waystone">
+          {serverUrl && <span className="font-mono text-caption break-all">{serverUrl}</span>}
+        </TitleBlock>
 
         {banner && (
           <div role="alert" className="flex flex-col gap-2 rounded-lg border border-input bg-field p-4">
             <span className="font-medium text-warning">{banner.headline}</span>
-            <span className="text-[13px] text-muted-foreground">{banner.detail}</span>
+            <span className="text-caption text-muted-foreground">{banner.detail}</span>
             <div>
               <Button type="button" variant="outline" size="sm" onClick={() => info.refetch()} disabled={info.isFetching}>
                 Try again
@@ -80,44 +77,39 @@ export function UnlockScreen({ serverUrl, offline, onUnlocked }: Props) {
           </div>
         )}
 
-        {info.isError && <p className="text-[13px] text-destructive">{errorMessage(info.error)}</p>}
+        {info.isError && <p className="text-caption text-destructive">{errorMessage(info.error)}</p>}
 
         {askSecret && (
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="unlock-secret">{recovery ? "Recovery key" : "Passphrase"}</Label>
+          <Field
+            id="unlock-secret"
+            label={recovery ? "Recovery key" : "Passphrase"}
+            hint={encrypted == null && !recovery ? "Leave it empty if the server is not encrypted." : undefined}
+          >
             <Input
               id="unlock-secret"
               type={recovery ? "text" : "password"}
               value={secret}
               onChange={(e) => setSecret(e.target.value)}
-              className={recovery ? "font-mono text-[13px]" : undefined}
+              className={recovery ? "font-mono text-caption" : undefined}
               autoComplete="off"
               spellCheck={false}
               autoFocus
             />
-            {encrypted == null && !recovery && (
-              <span className="text-[13px] text-muted-foreground">Leave it empty if the server is not encrypted.</span>
-            )}
-          </div>
+          </Field>
         )}
         {askWebdav && (
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="unlock-webdav">WebDAV password</Label>
+          <Field id="unlock-webdav" label="WebDAV password" hint="Leave it empty if your server has none.">
             <Input id="unlock-webdav" type="password" value={webdav} onChange={(e) => setWebdav(e.target.value)} />
-          </div>
+          </Field>
         )}
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
+        <FormError message={error} />
         <Button type="submit" size="lg" disabled={busy}>
           Unlock
         </Button>
         {askSecret && (
           <button
             type="button"
-            className="self-start text-[13px] text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            className="self-start text-caption text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => {
               setRecovery((r) => !r);
               setSecret("");

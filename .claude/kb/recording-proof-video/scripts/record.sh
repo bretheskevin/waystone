@@ -51,10 +51,11 @@ name="waystone-proof-$(basename "$run" | cut -d. -f2 | tr '[:upper:]' '[:lower:]
 echo "$name" > "$run/dufs.name"
 docker run -d --rm --name "$name" --tmpfs /data -p 127.0.0.1::5000 sigoden/dufs /data -A >/dev/null
 port="$(docker port "$name" 5000/tcp | head -1 | sed 's/.*://')"
-# The server root, not a sub-path: see PROJECT.md « Open defects » (a URL with a path never reaches "In sync").
-export PROOF_DAV_URL="http://127.0.0.1:$port"
 for _ in $(seq 50); do curl -fsS -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.2; done
 curl -fsS -o /dev/null "http://127.0.0.1:$port/" || { echo "ERROR: dufs did not answer on $port" >&2; exit 2; }
+# A URL with a path, as real servers have: it exercises the PROPFIND href handling.
+curl -fsS -o /dev/null -X MKCOL "http://127.0.0.1:$port/waystone/" || { echo "ERROR: MKCOL /waystone failed" >&2; exit 2; }
+export PROOF_DAV_URL="http://127.0.0.1:$port/waystone"
 echo "[proof] dufs $name on $PROOF_DAV_URL"
 
 # 3. Isolated HOME (config.json, the log, snapshots): the developer's own config is never touched

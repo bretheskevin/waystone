@@ -134,6 +134,7 @@ export const api = {
   sessionRestore: () => call<SessionState>("session_restore"),
   unlockInfo: () => call<UnlockInfo>("unlock_info"),
   unlock: (args: UnlockArgs) => call<void>("unlock", args),
+  checkServerUrl: (serverUrl: string) => call<void>("check_server_url", { serverUrl }),
   setup: (args: SetupArgs) => call<SetupOutcome>("setup", args),
   saveRecoveryFile: (key: string) => call<string>("save_recovery_file", { key }),
   listTargets: () => call<Target[]>("list_targets"),
@@ -165,8 +166,6 @@ export const api = {
   installUpdate: (onProgress: (p: UpdateProgress) => void) => wrap((b) => b.installUpdate(onProgress)),
   relaunch: () => wrap((b) => b.relaunch()),
 };
-
-export type Api = typeof api;
 
 // Fire-and-forget logging to the Rust log (tagged `[ui]` there). Never throws.
 export function logUi(level: LogLevel, message: string): void {

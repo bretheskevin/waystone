@@ -1,7 +1,7 @@
 //! The `#[tauri::command]` layer: thin wrappers over `waystone_desktop` returning its DTOs.
 //! The mapping logic sits in plain functions (tested below); commands only wire state + logs.
 
-use crate::error::{CmdError, Invalid, NotFound};
+use crate::error::CmdError;
 use crate::progress::TauriSink;
 use crate::state::{AppState, HeldSession};
 use base64::Engine;
@@ -20,6 +20,7 @@ use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
 use waystone_desktop::sync_run::{RunMode, Selection};
 use waystone_desktop::{actions, helpers, keychain, vault_ops};
+use zeroize::Zeroize;
 
 type CmdResult<T> = Result<T, CmdError>;
 
@@ -226,12 +227,12 @@ pub fn target_views(targets: &[SyncTarget]) -> Vec<TargetView> {
 
 /// The target `input` describes; an edit keeps the per-target data the form does not show
 /// (`titles`).
-/// ROM-keyed adapters have no system (the form sends a stale one or ""); Lichii is always Switch.
+/// ROM-keyed adapters have no system (the form sends ""); an adapter tied to one system gets it.
 pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> SyncTarget {
     let system = if helpers::is_rom_keyed(&input.adapter) {
         String::new()
-    } else if helpers::is_lichii(&input.adapter) {
-        "switch".to_string()
+    } else if let Some(fixed) = helpers::fixed_system(&input.adapter) {
+        fixed.to_string()
     } else {
         input.system
     };
@@ -251,7 +252,45 @@ pub fn target_at(config: &WaystoneConfig, id: usize) -> Result<SyncTarget, CmdEr
         .targets
         .get(id)
         .cloned()
-        .ok_or_else(|| CmdError::from(anyhow::Error::from(NotFound(format!("No source #{id}.")))))
+        .ok_or_else(|| CmdError::not_found(format!("No source #{id}.")))
+}
+
+/// The config with target `id` replaced by `input`, or `input` added when `id` is None.
+pub fn with_upserted_target(
+    config: &WaystoneConfig,
+    id: Option<usize>,
+    input: TargetInput,
+) -> CmdResult<WaystoneConfig> {
+    let existing = id.map(|i| target_at(config, i)).transpose()?;
+    let target = target_from_input(input, existing.as_ref());
+    validate_sync_target(&target).map_err(|e| CmdError::invalid(format!("{e:#}")))?;
+    let mut next = config.clone();
+    match id {
+        Some(i) => next.targets[i] = target,
+        None => next.targets.push(target),
+    }
+    Ok(next)
+}
+
+/// The config without target `id`.
+pub fn without_target(config: &WaystoneConfig, id: usize) -> CmdResult<WaystoneConfig> {
+    target_at(config, id)?;
+    let mut next = config.clone();
+    next.targets.remove(id);
+    Ok(next)
+}
+
+/// Saves `next` as the config and lists its targets; target ids are indexes, so the art cache
+/// goes too.
+fn commit_targets(
+    state: &AppState,
+    config: &mut WaystoneConfig,
+    next: WaystoneConfig,
+) -> CmdResult<Vec<TargetView>> {
+    state.save_config(&next)?;
+    *config = next;
+    state.clear_art_cache();
+    Ok(target_views(&config.targets))
 }
 
 /// Every target id a selection refers to must exist.
@@ -487,6 +526,17 @@ pub async fn unlock(
     done("unlock", result, ok_unit)
 }
 
+/// The setup form's first step checks the server URL with the same rule `setup` applies.
+#[tauri::command]
+pub async fn check_server_url(server_url: String) -> CmdResult<()> {
+    log::info!("[ui] cmd check_server_url {}", redact_userinfo(&server_url));
+    done("check_server_url", server_url_rule(&server_url), ok_unit)
+}
+
+fn server_url_rule(server_url: &str) -> CmdResult<()> {
+    waystone_desktop::settings::validate_server_url(server_url.trim()).map_err(CmdError::invalid)
+}
+
 #[tauri::command]
 pub async fn setup(
     state: State<'_, AppState>,
@@ -502,24 +552,23 @@ pub async fn setup(
         passphrase.is_some()
     );
     let result = async {
+        server_url_rule(&server_url)?;
         let server_url = server_url.trim().to_string();
-        waystone_desktop::settings::validate_server_url(&server_url).map_err(CmdError::invalid)?;
-        let (creds, outcome) = actions::setup(
+        let result = actions::setup(
             &server_url,
             &username,
             password,
             non_empty(passphrase),
             state.store.as_ref(),
         )
-        .await?;
-        {
+        .await;
+        if keeps_server(&result) {
             let mut config = state.config.lock().await;
-            let mut next = config.clone();
-            next.server_url = server_url;
-            next.username = non_empty(Some(username));
+            let next = with_server(&config, server_url, username);
             state.save_config(&next)?;
             *config = next;
         }
+        let (creds, outcome) = result?;
         state.replace_session(Some(creds)).await;
         Ok(outcome)
     }
@@ -529,13 +578,36 @@ pub async fn setup(
     })
 }
 
+/// Setup configures the server when it worked, and when the server already has a vault: the GUI
+/// then unlocks that server, which reads its URL and username from the config (as the CLI does).
+fn keeps_server<T>(result: &anyhow::Result<T>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(e) => e.is::<vault_ops::VaultExists>(),
+    }
+}
+
+/// The config pointed at `server_url`, with `username` (empty for an anonymous server).
+pub fn with_server(
+    config: &WaystoneConfig,
+    server_url: String,
+    username: String,
+) -> WaystoneConfig {
+    WaystoneConfig {
+        server_url,
+        username: non_empty(Some(username)),
+        ..config.clone()
+    }
+}
+
 #[tauri::command]
-pub async fn save_recovery_file(state: State<'_, AppState>, key: String) -> CmdResult<String> {
+pub async fn save_recovery_file(state: State<'_, AppState>, mut key: String) -> CmdResult<String> {
     log::info!("[ui] cmd save_recovery_file");
     let device_id = state.config.lock().await.device_id.clone();
     let result = actions::save_recovery_file(&key, &device_id)
         .map(|p| p.display().to_string())
         .map_err(CmdError::from);
+    key.zeroize();
     done("save_recovery_file", result, |p| p.clone())
 }
 
@@ -563,25 +635,8 @@ pub async fn upsert_target(
     );
     let result = async {
         let mut config = state.config.lock().await;
-        let existing = match id {
-            Some(i) => Some(target_at(&config, i)?),
-            None => None,
-        };
-        let plain = target_from_input(target, existing.as_ref());
-        validate_sync_target(&plain)
-            .map_err(|e| CmdError::from(anyhow::Error::from(Invalid(format!("{e:#}")))))?;
-        let mut next = config.clone();
-        match id {
-            Some(i) => next.targets[i] = plain,
-            None => {
-                let resolved = next.resolve_target(plain);
-                next.targets.push(resolved);
-            }
-        }
-        state.save_config(&next)?;
-        *config = next;
-        state.clear_art_cache();
-        Ok(target_views(&config.targets))
+        let next = with_upserted_target(&config, id, target)?;
+        commit_targets(&state, &mut config, next)
     }
     .await;
     done("upsert_target", result, |v| format!("targets={}", v.len()))
@@ -592,13 +647,8 @@ pub async fn remove_target(state: State<'_, AppState>, id: usize) -> CmdResult<V
     log::info!("[ui] cmd remove_target id={id}");
     let result = async {
         let mut config = state.config.lock().await;
-        target_at(&config, id)?;
-        let mut next = config.clone();
-        next.targets.remove(id);
-        state.save_config(&next)?;
-        *config = next;
-        state.clear_art_cache();
-        Ok(target_views(&config.targets))
+        let next = without_target(&config, id)?;
+        commit_targets(&state, &mut config, next)
     }
     .await;
     done("remove_target", result, |v| format!("targets={}", v.len()))
@@ -899,8 +949,12 @@ pub async fn save_settings(
         let id = effect_id(&effect);
         match effect {
             SettingsEffect::ClearSession => state.forget_session().await,
-            SettingsEffect::RebuildCreds(password) => {
-                let vault = require_session(&state).await?.vault.clone();
+            SettingsEffect::RebuildCreds(mut password) => {
+                let Some(session) = state.held_session().await else {
+                    password.zeroize();
+                    return Err(CmdError::locked());
+                };
+                let vault = session.vault.clone();
                 let creds = actions::rebuild_creds(
                     &config.server_url,
                     config.username.clone(),
@@ -956,11 +1010,21 @@ pub async fn game_art(
 pub async fn open_path(app: AppHandle, path: String) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
     log::info!("[ui] cmd open_path {path}");
-    let result = app
-        .opener()
-        .open_path(path.clone(), None::<&str>)
-        .map_err(|e| CmdError::from(anyhow::anyhow!("opening {path} failed: {e}")));
+    let result = check_folder(&path).and_then(|()| {
+        app.opener()
+            .open_path(path.clone(), None::<&str>)
+            .map_err(|e| CmdError::from(anyhow::anyhow!("opening {path} failed: {e}")))
+    });
     done("open_path", result, ok_unit)
+}
+
+/// `open_path` only opens folders: opening a file would launch it (an executable runs).
+pub fn check_folder(path: &str) -> CmdResult<()> {
+    if std::path::Path::new(path).is_dir() {
+        Ok(())
+    } else {
+        Err(CmdError::invalid(format!("{path} is not a folder.")))
+    }
 }
 
 #[tauri::command]
@@ -1184,6 +1248,118 @@ mod tests {
         let long = "é".repeat(2500);
         let cut = truncate_chars(&long, 2000);
         assert_eq!(cut.chars().count(), 2000);
+    }
+
+    fn input(name: &str, path: &str) -> TargetInput {
+        serde_json::from_value(json!({
+            "name": name, "path": path, "adapter": "jksv", "system": "switch",
+            "preset": null, "saveDir": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn adding_a_source_at_a_configured_folder_keeps_what_the_form_sent() {
+        let config = WaystoneConfig {
+            targets: vec![SyncTarget::plain("Old", Path::new("/j"), "jksv", "switch")],
+            ..Default::default()
+        };
+        let next = with_upserted_target(&config, None, input("New", "/j")).unwrap();
+        let names: Vec<&str> = next.targets.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Old", "New"]);
+    }
+
+    #[test]
+    fn editing_replaces_the_target_in_place_and_rejects_unknown_ids() {
+        let config = WaystoneConfig {
+            targets: vec![
+                SyncTarget::plain("A", Path::new("/a"), "jksv", "switch"),
+                SyncTarget::plain("B", Path::new("/b"), "jksv", "switch"),
+            ],
+            ..Default::default()
+        };
+        let next = with_upserted_target(&config, Some(1), input("B2", "/b2")).unwrap();
+        assert_eq!(next.targets[1].name, "B2");
+        assert_eq!(next.targets[1].path, Path::new("/b2"));
+        assert_eq!(
+            with_upserted_target(&config, Some(2), input("C", "/c"))
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            with_upserted_target(&config, None, input(" ", "/c"))
+                .unwrap_err()
+                .code,
+            ErrorCode::Invalid
+        );
+    }
+
+    #[test]
+    fn removing_a_target_shifts_the_later_ones() {
+        let config = WaystoneConfig {
+            targets: vec![
+                SyncTarget::plain("A", Path::new("/a"), "jksv", "switch"),
+                SyncTarget::plain("B", Path::new("/b"), "jksv", "switch"),
+            ],
+            ..Default::default()
+        };
+        let next = without_target(&config, 0).unwrap();
+        assert_eq!(next.targets.len(), 1);
+        assert_eq!(next.targets[0].name, "B");
+        assert_eq!(
+            without_target(&config, 2).unwrap_err().code,
+            ErrorCode::NotFound
+        );
+    }
+
+    #[test]
+    fn only_existing_folders_can_be_opened() {
+        let dir = std::env::temp_dir();
+        assert!(check_folder(&dir.display().to_string()).is_ok());
+        let file = dir.join(format!("waystone-open-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let err = check_folder(&file.display().to_string()).unwrap_err();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(err.code, ErrorCode::Invalid);
+        assert_eq!(
+            check_folder("/no/such/waystone/dir").unwrap_err().code,
+            ErrorCode::Invalid
+        );
+    }
+
+    #[test]
+    fn server_url_rule_trims_and_needs_http() {
+        assert!(server_url_rule(" https://dav.example.test ").is_ok());
+        assert_eq!(server_url_rule("").unwrap_err().code, ErrorCode::Invalid);
+        assert_eq!(
+            server_url_rule("ftp://x").unwrap_err().code,
+            ErrorCode::Invalid
+        );
+    }
+
+    #[test]
+    fn setup_keeps_the_server_when_it_worked_or_found_a_vault_to_unlock() {
+        assert!(keeps_server(&Ok::<(), anyhow::Error>(())));
+        assert!(keeps_server::<()>(&Err(vault_ops::VaultExists.into())));
+        assert!(!keeps_server::<()>(&Err(anyhow::anyhow!(
+            "401 Unauthorized"
+        ))));
+    }
+
+    #[test]
+    fn with_server_sets_url_and_username_and_keeps_the_rest() {
+        let config = WaystoneConfig {
+            device_id: "dev".into(),
+            targets: vec![SyncTarget::plain("A", Path::new("/a"), "jksv", "switch")],
+            ..Default::default()
+        };
+        let next = with_server(&config, "https://dav.example.test".into(), "kev".into());
+        assert_eq!(next.server_url, "https://dav.example.test");
+        assert_eq!(next.username.as_deref(), Some("kev"));
+        assert_eq!((next.device_id.as_str(), next.targets.len()), ("dev", 1));
+        let anonymous = with_server(&config, "http://nas".into(), String::new());
+        assert_eq!(anonymous.username, None);
     }
 
     #[test]

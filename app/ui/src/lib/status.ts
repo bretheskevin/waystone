@@ -31,11 +31,12 @@ export const TONE_CLASS: Record<StatusTone, string> = {
 
 export function statusLabel(status: TargetStatus, remoteOnly = false): string {
   if (remoteOnly) return "On server only";
-  return LABELS[status.kind] ?? "Not checked";
+  return LABELS[status.kind] ?? LABELS.unknown;
 }
 
-export function statusTone(kind: StatusKind): StatusTone {
-  return TONES[kind] ?? "muted";
+export function statusTone(status: TargetStatus, remoteOnly = false): StatusTone {
+  if (remoteOnly) return "sync";
+  return TONES[status.kind] ?? "muted";
 }
 
 export function statusSentence(status: TargetStatus, remoteOnly: boolean): string {

@@ -32,7 +32,8 @@ pub fn worst_status(a: TargetStatus, b: TargetStatus) -> TargetStatus {
     if rank(&b) > rank(&a) { b } else { a }
 }
 
-/// One save of a target; `remote_*` come from the newest head of another device.
+/// One save of a target; `remote_*` come from the newest head on the server, and
+/// `remote_device` is None when that head is this device's own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveRow {
@@ -131,6 +132,8 @@ pub struct AdapterInfo {
     pub label: String,
     pub needs_system: bool,
     pub fixed_system: Option<String>,
+    /// The form offers the emulator presets (`presets::PRESETS`) for this adapter.
+    pub uses_presets: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -171,7 +174,8 @@ pub fn source_catalog() -> SourceCatalog {
                 id: id.to_string(),
                 label: adapter_label(id).to_string(),
                 needs_system: !helpers::is_rom_keyed(id),
-                fixed_system: helpers::is_lichii(id).then(|| "switch".to_string()),
+                fixed_system: helpers::fixed_system(id).map(str::to_string),
+                uses_presets: helpers::uses_presets(id),
             })
             .collect(),
         systems: KNOWN_SYSTEMS.iter().map(|s| s.to_string()).collect(),
@@ -344,10 +348,13 @@ mod tests {
         assert_eq!(get("lichii").fixed_system.as_deref(), Some("switch"));
         assert_eq!(get("lichii").label, "Lichii (Switch emulator)");
         assert_eq!(get("jksv").fixed_system, None);
+        assert!(get("rom_keyed").uses_presets);
+        assert!(!get("twilight").uses_presets && !get("jksv").uses_presets);
         assert_eq!(get("mgba").label, "mGBA");
         let v = serde_json::to_value(&cat).unwrap();
         assert_eq!(v["adapters"][0]["needsSystem"], true);
         assert!(v["adapters"][0].get("fixedSystem").is_some());
+        assert_eq!(v["adapters"][0]["usesPresets"], false);
         assert!(v["presets"][0].get("needsSaveDir").is_some());
     }
 

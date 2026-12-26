@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use waystone_core::conflict::{self, ConflictPolicy, SyncDecision};
 use waystone_core::crypto::Vault;
-use waystone_core::model::{NormalizedSave, SystemId, build_group_key};
+use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_core::url::redact_userinfo;
 use waystone_sync::engine::{self, PlanAction, PlanEntry, SyncProgressSink, SyncSummary};
 use zeroize::Zeroize;
@@ -147,9 +147,14 @@ pub fn conflict_of(
     )
 }
 
+/// Newest head on the server, this device's own included.
+fn newest_head(heads: &[conflict::DeviceHead]) -> Option<&conflict::DeviceHead> {
+    heads.iter().max_by(|a, b| a.mtime.cmp(&b.mtime))
+}
+
 fn save_row(e: &PlanEntry, device_id: &str, target_id: usize) -> SaveRow {
     let remote_only = engine::is_remote_only(&e.save);
-    let remote = newest_foreign_head(&e.heads, device_id);
+    let remote = newest_head(&e.heads);
     SaveRow {
         target_id,
         group_key: e.save.group_key.clone(),
@@ -160,7 +165,9 @@ fn save_row(e: &PlanEntry, device_id: &str, target_id: usize) -> SaveRow {
         remote_only,
         local_mtime: (!remote_only && !e.save.mtime.is_empty()).then(|| e.save.mtime.clone()),
         remote_mtime: remote.map(|h| h.mtime.clone()),
-        remote_device: remote.map(|h| h.device_id.clone()),
+        remote_device: remote
+            .filter(|h| h.device_id != device_id)
+            .map(|h| h.device_id.clone()),
     }
 }
 
@@ -255,7 +262,10 @@ fn save_label(target_name: &str, save: &NormalizedSave) -> String {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one conflict row needs the save, its decision, both heads and the target identity"
+)]
 pub fn build_conflict_entry(
     save: &NormalizedSave,
     decision: &SyncDecision,
@@ -396,7 +406,7 @@ pub async fn resolve_keep_remote(
     log::info!(
         "[sync] keep-remote {save_key} ({}) <- {}",
         target.name,
-        &remote_hash[..12.min(remote_hash.len())]
+        helpers::short_hash(remote_hash)
     );
     let safety_backup = config.safety_backup;
     let vault = Arc::clone(&creds.vault);
@@ -477,7 +487,7 @@ pub async fn restore_history(
 ) -> Result<()> {
     log::info!(
         "[sync] restore history {save_key} <- {} (backup={safety_backup})",
-        &hash[..12.min(hash.len())]
+        helpers::short_hash(&hash)
     );
     let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
@@ -800,15 +810,12 @@ pub fn nds_icon_png(target: &SyncTarget, group_key: &str) -> Result<Option<Vec<u
     let Some(rest) = group_key.strip_prefix(&format!("{}/", SystemId::Nds)) else {
         return Ok(None);
     };
-    let Some((rom_id, slot)) = rest.rsplit_once('/') else {
+    let Some((rom_id, _slot)) = rest.rsplit_once('/') else {
         return Ok(None);
     };
     let roms = helpers::scan_target_roms_where(target, |s| s == SystemId::Nds)
         .inspect_err(|e| log::warn!("[titles] icon {group_key}: ROM scan failed: {e:#}"))?;
-    let Some(rom) = roms
-        .iter()
-        .find(|r| build_group_key(r.system, &r.rom_id, slot) == group_key && r.rom_id == rom_id)
-    else {
+    let Some(rom) = roms.iter().find(|r| r.rom_id == rom_id) else {
         log::info!("[titles] icon {group_key}: no matching ROM");
         return Ok(None);
     };
@@ -1069,10 +1076,10 @@ mod tests {
     }
 
     #[test]
-    fn rows_from_plan_carries_system_local_mtime_and_newest_foreign_head() {
+    fn rows_from_plan_carries_system_local_mtime_and_the_newest_other_device_head() {
         let mut e = entry(PlanAction::Pull, false);
         e.heads = vec![
-            head("dev", "own", "2026-01-05T00:00:00Z"),
+            head("dev", "own", "2026-01-01T00:00:00Z"),
             head("old-dev", "a", "2026-01-02T00:00:00Z"),
             head("new-dev", "b", "2026-01-03T00:00:00Z"),
         ];
@@ -1085,12 +1092,29 @@ mod tests {
     }
 
     #[test]
-    fn rows_from_plan_has_no_local_mtime_for_remote_only_and_no_remote_without_foreign_heads() {
+    fn a_save_this_device_pushed_last_shows_its_own_head_without_a_device() {
+        let mut e = entry(PlanAction::InSync, false);
+        e.heads = vec![
+            head("other", "a", "2026-01-02T00:00:00Z"),
+            head("dev", "own", "2026-01-05T00:00:00Z"),
+        ];
+        let (rows, _) = rows_from_plan(&[e], "dev", 0, "T");
+        assert_eq!(
+            rows[0].remote_mtime.as_deref(),
+            Some("2026-01-05T00:00:00Z")
+        );
+        assert_eq!(
+            rows[0].remote_device, None,
+            "this device's own head has no device"
+        );
+    }
+
+    #[test]
+    fn rows_from_plan_has_no_local_mtime_for_remote_only_and_no_remote_without_heads() {
         let mut remote_only = entry(PlanAction::Pull, true);
         remote_only.heads = vec![head("other", "h", "2026-02-01T00:00:00Z")];
         let mut unsynced = entry(PlanAction::Push, false);
         unsynced.save.mtime = String::new();
-        unsynced.heads = vec![head("dev", "own", "2026-01-01T00:00:00Z")];
         let (rows, _) = rows_from_plan(&[remote_only, unsynced], "dev", 0, "T");
         assert_eq!(rows[0].local_mtime, None);
         assert_eq!(rows[0].remote_device.as_deref(), Some("other"));

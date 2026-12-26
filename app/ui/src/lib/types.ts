@@ -53,6 +53,7 @@ export type AdapterInfo = {
   label: string;
   needsSystem: boolean;
   fixedSystem: string | null;
+  usesPresets: boolean;
 };
 
 export type PresetInfo = { id: string; label: string; needsSaveDir: boolean };

@@ -1,20 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
+import { OptionSelect } from "@/components/OptionSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { api, logUi } from "@/lib/api";
@@ -80,7 +73,7 @@ function SettingsForm({ settings, onSessionCleared }: { settings: Settings; onSe
       qc.invalidateQueries({ queryKey: keys.settings });
       qc.invalidateQueries({ queryKey: keys.appInfo });
       if (effect === "clearSession") {
-        toast.info("The server changed. Unlock again to continue.");
+        toast.info("Your server or sign-in changed. Unlock again to continue.");
         onSessionCleared();
       } else if (effect === "passwordNotApplied") {
         toast.warning(EFFECT_TOAST[effect]);
@@ -105,22 +98,19 @@ function SettingsForm({ settings, onSessionCleared }: { settings: Settings; onSe
   return (
     <form onSubmit={submit} className="flex flex-col gap-5">
       <h2 className="text-base font-semibold">Server</h2>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={`${id}-url`}>Server URL</Label>
+      <Field id={`${id}-url`} label="Server URL">
         <Input
           id={`${id}-url`}
           value={serverUrl}
           onChange={(e) => setServerUrl(e.target.value)}
-          className="font-mono text-[13px]"
+          className="font-mono text-caption"
           spellCheck={false}
         />
-      </div>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={`${id}-user`}>WebDAV username</Label>
+      </Field>
+      <Field id={`${id}-user`} label="WebDAV username" hint="Leave it empty if your server needs no sign-in.">
         <Input id={`${id}-user`} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
-      </div>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={`${id}-pass`}>New WebDAV password</Label>
+      </Field>
+      <Field id={`${id}-pass`} label="New WebDAV password">
         <Input
           id={`${id}-pass`}
           type="password"
@@ -129,35 +119,25 @@ function SettingsForm({ settings, onSessionCleared }: { settings: Settings; onSe
           placeholder="Leave empty to keep the current one"
           autoComplete="new-password"
         />
-      </div>
+      </Field>
       <h2 className="mt-2 text-base font-semibold">Syncing</h2>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={`${id}-policy`}>When both sides changed a save</Label>
-        <Select value={policy} onValueChange={setPolicy}>
-          <SelectTrigger id={`${id}-policy`} className="w-[280px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {settings.conflictPolicies.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <Field id={`${id}-policy`} label="When both sides changed a save">
+        <OptionSelect
+          id={`${id}-policy`}
+          value={policy}
+          onChange={setPolicy}
+          options={settings.conflictPolicies.map((p) => ({ value: p.id, label: p.label }))}
+          className="w-[280px]"
+        />
+      </Field>
       <div className="flex items-start gap-3">
         <Switch id={`${id}-safety`} checked={safety} onCheckedChange={setSafety} className="mt-0.5" />
         <div className="flex flex-col gap-1">
           <Label htmlFor={`${id}-safety`}>Keep a snapshot before replacing a save</Label>
-          <span className="text-[13px] text-muted-foreground">Snapshots stay on this PC and can be restored later.</span>
+          <span className="text-caption text-muted-foreground">Snapshots stay on this PC and can be restored later.</span>
         </div>
       </div>
-      {invalid && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {invalid}
-        </p>
-      )}
+      <FormError message={invalid} />
       <div>
         <Button type="submit" disabled={save.isPending}>
           Save changes
@@ -175,16 +155,19 @@ function LogSection({ logDir, onLoggedOut }: { logDir: string; onLoggedOut: () =
       logUi("info", "logged out");
       onLoggedOut();
     },
-    onError: (err) => toast.error(errorMessage(err)),
+    onError: (err) => {
+      logUi("error", `logout failed: ${errorMessage(err)}`);
+      toast.error(errorMessage(err));
+    },
   });
 
   return (
     <section className="flex flex-col gap-5">
       <h2 className="text-base font-semibold">This PC</h2>
       <div className="flex flex-col gap-2">
-        <span className="text-[13px] text-muted-foreground">Log folder</span>
+        <span className="text-caption text-muted-foreground">Log folder</span>
         <div className="flex items-center gap-3">
-          <code className="min-w-0 flex-1 truncate font-mono text-[13px]">{logDir}</code>
+          <code className="min-w-0 flex-1 truncate font-mono text-caption">{logDir}</code>
           <Button
             variant="outline"
             size="sm"
@@ -200,23 +183,15 @@ function LogSection({ logDir, onLoggedOut }: { logDir: string; onLoggedOut: () =
           Log out
         </Button>
       </div>
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Log out?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Waystone forgets the saved session on this PC. You will need your passphrase or recovery key to unlock
-              it again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => logout.mutate()}>
-              Log out
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirm}
+        title="Log out?"
+        description="Waystone forgets the saved session on this PC. You will need your passphrase or recovery key to unlock it again."
+        confirmLabel="Log out"
+        variant="destructive"
+        onConfirm={() => logout.mutate()}
+        onCancel={() => setConfirm(false)}
+      />
     </section>
   );
 }

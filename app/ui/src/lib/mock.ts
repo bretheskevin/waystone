@@ -1,6 +1,7 @@
 // In-memory backend for previewing the UI in a plain browser (`pnpm dev` without Tauri).
 // `?mock=setup` starts on the setup wizard, `?mock=locked` on the unlock screen.
 import type { SyncEvents, Unlisten } from "./api";
+import { shiftedTargetId } from "./scans";
 import type {
   AppInfo,
   ConflictEntry,
@@ -23,28 +24,28 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString
 
 function seedTargets(): Target[] {
   return [
-    { id: 1, name: "Switch", path: "/home/player/switch/JKSV", adapter: "jksv", system: "switch", preset: null, saveDir: null },
-    { id: 2, name: "Lichii", path: "/home/player/.local/share/lichii", adapter: "lichii", system: "switch", preset: null, saveDir: null },
-    { id: 3, name: "RetroArch", path: "/home/player/roms", adapter: "rom_keyed", system: "gba", preset: "retroarch", saveDir: "/home/player/.config/retroarch/saves" },
-    { id: 4, name: "melonDS", path: "/home/player/roms/nds", adapter: "rom_keyed", system: "nds", preset: "melonds", saveDir: null },
+    { id: 0, name: "Switch", path: "/home/player/switch/JKSV", adapter: "jksv", system: "switch", preset: null, saveDir: null },
+    { id: 1, name: "Lichii", path: "/home/player/.local/share/lichii", adapter: "lichii", system: "switch", preset: null, saveDir: null },
+    { id: 2, name: "RetroArch", path: "/home/player/roms", adapter: "rom_keyed", system: "gba", preset: "retroarch", saveDir: "/home/player/.config/retroarch/saves" },
+    { id: 3, name: "melonDS", path: "/home/player/roms/nds", adapter: "rom_keyed", system: "nds", preset: "melonds", saveDir: null },
   ];
 }
 
 type Seed = [targetId: number, groupKey: string, name: string, system: string, kind: SaveRow["status"]["kind"], remoteOnly?: boolean];
 
 const SEEDS: Seed[] = [
-  [3, "gba/POKEMON EMER/battery", "Pokémon Emerald", "gba", "ahead"],
-  [1, "0100152000022000", "Mario Kart 8 Deluxe", "switch", "inSync"],
-  [1, "01006F8002326000", "Animal Crossing: New Horizons", "switch", "conflict"],
-  [4, "nds/POKEMON HG/battery", "Pokémon HeartGold", "nds", "inSync"],
-  [3, "gba/METROID4/battery", "Metroid Fusion", "gba", "behind"],
-  [1, "010074F013262000", "Xenoblade Chronicles 3", "switch", "inSync"],
-  [3, "gba/ZELDA MINISH/battery", "The Minish Cap", "gba", "inSync"],
-  [2, "0100A6301214E000", "Fire Emblem Engage", "switch", "inSync"],
-  [3, "gba/GOLDEN SUN/battery", "Golden Sun", "gba", "behind", true],
-  [2, "0100C2500FC20000", "Splatoon 3", "switch", "ahead"],
-  [1, "01007EF00011E000", "The Legend of Zelda: Breath of the Wild", "switch", "inSync"],
-  [4, "nds/MARIO KART DS/battery", "Mario Kart DS", "nds", "error"],
+  [2, "gba/POKEMON EMER/battery", "Pokémon Emerald", "gba", "ahead"],
+  [0, "0100152000022000", "Mario Kart 8 Deluxe", "switch", "inSync"],
+  [0, "01006F8002326000", "Animal Crossing: New Horizons", "switch", "conflict"],
+  [3, "nds/POKEMON HG/battery", "Pokémon HeartGold", "nds", "inSync"],
+  [2, "gba/METROID4/battery", "Metroid Fusion", "gba", "behind"],
+  [0, "010074F013262000", "Xenoblade Chronicles 3", "switch", "inSync"],
+  [2, "gba/ZELDA MINISH/battery", "The Minish Cap", "gba", "inSync"],
+  [1, "0100A6301214E000", "Fire Emblem Engage", "switch", "inSync"],
+  [2, "gba/GOLDEN SUN/battery", "Golden Sun", "gba", "behind", true],
+  [1, "0100C2500FC20000", "Splatoon 3", "switch", "ahead"],
+  [0, "01007EF00011E000", "The Legend of Zelda: Breath of the Wild", "switch", "inSync"],
+  [3, "nds/MARIO KART DS/battery", "Mario Kart DS", "nds", "error"],
 ];
 
 function seedRows(): SaveRow[] {
@@ -64,12 +65,12 @@ function seedRows(): SaveRow[] {
 
 const CATALOG: SourceCatalog = {
   adapters: [
-    { id: "jksv", label: "JKSV (Switch)", needsSystem: true, fixedSystem: null },
-    { id: "lichii", label: "Lichii (Switch emulator)", needsSystem: false, fixedSystem: "switch" },
-    { id: "rom_keyed", label: "Emulator saves next to ROMs", needsSystem: false, fixedSystem: null },
-    { id: "mgba", label: "mGBA", needsSystem: false, fixedSystem: "gba" },
-    { id: "twilight", label: "TWiLight Menu++", needsSystem: false, fixedSystem: null },
-    { id: "checkpoint", label: "Checkpoint (3DS)", needsSystem: false, fixedSystem: "3ds" },
+    { id: "jksv", label: "JKSV (Switch)", needsSystem: true, fixedSystem: null, usesPresets: false },
+    { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false },
+    { id: "rom_keyed", label: "ROM folder", needsSystem: false, fixedSystem: null, usesPresets: true },
+    { id: "twilight", label: "TWiLight Menu++", needsSystem: false, fixedSystem: null, usesPresets: false },
+    { id: "checkpoint", label: "Checkpoint (3DS)", needsSystem: true, fixedSystem: null, usesPresets: false },
+    { id: "lichii", label: "Lichii (Switch emulator)", needsSystem: true, fixedSystem: "switch", usesPresets: false },
   ],
   systems: ["switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp"],
   presets: [
@@ -163,8 +164,10 @@ export function createMockBackend() {
       const phase = row.status.kind === "ahead" ? "pushing" : "pulling";
       emit("sync://item", { index: i, total: work.length, name: row.name, phase });
       state.syncTimer = setTimeout(() => {
-        if (phase === "pushing") pushed++;
-        else pulled++;
+        if (phase === "pushing") {
+          pushed++;
+          row.remoteDevice = null;
+        } else pulled++;
         row.status = { kind: "inSync" };
         row.remoteOnly = false;
         row.localMtime = row.remoteMtime = new Date().toISOString();
@@ -192,6 +195,11 @@ export function createMockBackend() {
       if (a.secret === "wrong") throw { code: "failed", message: "That passphrase is not right." };
       state.unlocked = true;
     },
+    check_server_url: (a) => {
+      if (!/^https?:\/\//.test(String(a.serverUrl).trim())) {
+        throw { code: "invalid", message: "Server URL must start with http:// or https://" };
+      }
+    },
     setup: (a) => {
       if (String(a.serverUrl).includes("existing")) {
         throw { code: "vaultExists", message: "This server already has saves. Enter its passphrase to join it." };
@@ -207,15 +215,22 @@ export function createMockBackend() {
     save_recovery_file: () => "/home/player/Documents/waystone-recovery-key.txt",
     list_targets: () => (requireUnlocked(), state.targets),
     upsert_target: (a) => {
-      const input = a.target as TargetInput;
-      if (!input.name.trim()) throw { code: "invalid", message: "Give this source a name." };
-      if (a.id == null) state.targets.push({ ...input, id: Math.max(0, ...state.targets.map((t) => t.id)) + 1 });
+      const submitted = a.target as TargetInput;
+      if (!submitted.name.trim()) throw { code: "invalid", message: "Give this source a name." };
+      const fixed = CATALOG.adapters.find((ad) => ad.id === submitted.adapter)?.fixedSystem;
+      const input = { ...submitted, system: fixed ?? submitted.system };
+      if (a.id == null) state.targets.push({ ...input, id: state.targets.length });
       else state.targets = state.targets.map((t) => (t.id === a.id ? { ...input, id: t.id } : t));
       return state.targets;
     },
+    // Target ids are indexes, as in the real backend: the later ones shift down.
     remove_target: (a) => {
-      state.targets = state.targets.filter((t) => t.id !== a.id);
-      state.rows = state.rows.filter((r) => r.targetId !== a.id);
+      const removed = Number(a.id);
+      state.targets = state.targets.filter((t) => t.id !== removed).map((t, id) => ({ ...t, id }));
+      state.rows = state.rows.flatMap((r) => {
+        const targetId = shiftedTargetId(r.targetId, removed);
+        return targetId == null ? [] : [{ ...r, targetId }];
+      });
       return state.targets;
     },
     source_catalog: () => CATALOG,
@@ -266,7 +281,7 @@ export function createMockBackend() {
       safetyBackup: state.settings.safetyBackup,
       conflictPolicies: [
         { id: "prompt", label: "Ask me" },
-        { id: "newest-wins", label: "Keep the newest save" },
+        { id: "newestWins", label: "Newest save wins (older one kept in history)" },
       ],
     }),
     save_settings: (a) => {

@@ -1,7 +1,7 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mockApi, resetApi, row, scan } from "@/test/api-mock";
+import { mockApi, resetApi, row, scan, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import { LibraryScreen } from "./LibraryScreen";
 
@@ -49,5 +49,78 @@ describe("LibraryScreen", () => {
     renderLibrary();
 
     expect(await screen.findByText("Add a folder of saves to start syncing.")).toBeInTheDocument();
+  });
+
+  it("shows no source chips or skeleton before the empty state while sources load", async () => {
+    let resolveTargets: (t: never[]) => void = () => {};
+    mockApi.listTargets.mockReturnValue(new Promise((r) => (resolveTargets = r)));
+    mockApi.scanAll.mockResolvedValue([]);
+    renderLibrary();
+
+    expect(screen.queryByRole("tablist", { name: "Sources" })).not.toBeInTheDocument();
+    expect(document.querySelector("[aria-busy=true]")).toBeNull();
+    resolveTargets([]);
+    expect(await screen.findByText("Add a folder of saves to start syncing.")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Sources" })).not.toBeInTheDocument();
+  });
+
+  it("dates the server copy of a save this PC pushed as coming from this PC", async () => {
+    mockApi.scanAll.mockResolvedValue([scan([row({ remoteMtime: "2026-12-24T18:02:00Z", remoteDevice: null })])]);
+    renderLibrary();
+
+    const panel = await screen.findByRole("complementary", { name: "Selected game" });
+    expect(await within(panel).findByText(/from this PC$/)).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("Not on the server yet");
+  });
+
+  it("names another device by the first 8 characters of its generated id", async () => {
+    mockApi.scanAll.mockResolvedValue([scan([row({ remoteDevice: "34aa6a7c-1f2e-4d5b-9c8a-0123456789ab" })])]);
+    renderLibrary();
+
+    const panel = await screen.findByRole("complementary", { name: "Selected game" });
+    expect(await within(panel).findByText(/from 34aa6a7c$/)).toBeInTheDocument();
+  });
+
+  it("says a save with no head is not on the server yet", async () => {
+    mockApi.scanAll.mockResolvedValue([scan([row({ status: { kind: "ahead" }, remoteMtime: null, remoteDevice: null })])]);
+    renderLibrary();
+
+    const panel = await screen.findByRole("complementary", { name: "Selected game" });
+    expect(await within(panel).findByText("Not on the server yet")).toBeInTheDocument();
+  });
+
+  it("does not repeat a source named after its system under the game name", async () => {
+    mockApi.listTargets.mockResolvedValue([target({ id: 0, name: "Switch", adapter: "jksv", system: "switch" })]);
+    mockApi.scanAll.mockResolvedValue([scan([row({ targetId: 0, groupKey: "0100", name: "Splatoon 3", system: "switch" })])]);
+    renderLibrary();
+
+    const panel = await screen.findByRole("complementary", { name: "Selected game" });
+    await within(panel).findByRole("heading", { name: "Splatoon 3" });
+    expect(within(panel).getByText("Switch", { selector: "span.text-muted-foreground" })).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("Nintendo Switch");
+  });
+
+  it("renumbers the later sources' games when a source is removed", async () => {
+    const user = userEvent.setup();
+    mockApi.listTargets.mockResolvedValue([
+      target({ id: 0, name: "JKSV", adapter: "jksv", system: "switch" }),
+      target({ id: 1, name: "RetroArch" }),
+    ]);
+    mockApi.scanAll.mockResolvedValue([
+      scan([row({ targetId: 0, groupKey: "0100", name: "Splatoon 3", system: "switch" })]),
+      scan([row({ targetId: 1, groupKey: "gba/MF", name: "Metroid Fusion", status: { kind: "ahead" } })]),
+    ]);
+    mockApi.removeTarget.mockResolvedValue([target({ id: 0, name: "RetroArch" })]);
+    renderLibrary();
+
+    await user.click(await screen.findByRole("button", { name: "Options for JKSV" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Remove source" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Splatoon 3/ })).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /Metroid Fusion/ }));
+    await user.click(screen.getByRole("button", { name: "Push this save" }));
+
+    expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "save", id: 0, groupKey: "gba/MF" }, "push");
   });
 });

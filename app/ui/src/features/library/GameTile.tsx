@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 type Props = { row: SaveRow; selected: boolean; onSelect: () => void };
 
 export function GameTile({ row, selected, onSelect }: Props) {
-  const tone = row.remoteOnly ? "sync" : statusTone(row.status.kind);
+  const tone = statusTone(row.status, row.remoteOnly);
   return (
     <button
       type="button"

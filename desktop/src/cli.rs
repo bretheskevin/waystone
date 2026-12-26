@@ -586,7 +586,7 @@ async fn run(cli: Cli) -> Result<()> {
                             waystone_core::model::SaveKind::SaveState => "savestate",
                             waystone_core::model::SaveKind::Native => "native",
                         },
-                        &entry.content.hash[..12],
+                        helpers::short_hash(&entry.content.hash),
                     );
                 }
                 Ok(())
@@ -628,7 +628,7 @@ async fn run(cli: Cli) -> Result<()> {
                                         "  {}  {}  {}  mtime={}",
                                         e.timestamp,
                                         e.device_id,
-                                        &e.hash[..12.min(e.hash.len())],
+                                        helpers::short_hash(&e.hash),
                                         e.mtime
                                     );
                                 }
@@ -669,7 +669,7 @@ async fn run(cli: Cli) -> Result<()> {
                             save.id.game.display_name,
                             save.id.slot,
                             entry.timestamp,
-                            &entry.hash[..12.min(entry.hash.len())]
+                            helpers::short_hash(&entry.hash)
                         );
 
                         save_io::restore_one(&target, &save.group_key, safety_backup, |s, io| {
