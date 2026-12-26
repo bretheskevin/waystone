@@ -281,8 +281,9 @@ v1 adapters:
   exists. Only the **first** profile of `nand/system/save/8000000000000010/su/avators/profiles.dat`
   is synced. Lichii keys saves by title id while the console keys group keys by game name:
   the desktop fetches and merges every `switch/_titles/<deviceId>.json` (merged into
-  `<config dir>/titles/switch.json`, which keeps names the server dropped), overridden per target by its `titles` map; saves
-  whose title id has no name are skipped with a warning. Group key `switch/<game>/<main|device>`,
+  `<config dir>/titles/switch.json`, which keeps names the server dropped), overridden per
+  target by its `titles` map; saves whose title id has no name, or whose name normalizes like
+  another local title's, are skipped with a warning. Group key `switch/<game>/<main|device>`,
   kind = native. A pull replaces the save dir (keeping Lichii's `.yuzu_save_size`) and
   creates it for titles never launched in Lichii. Desktop only.
 

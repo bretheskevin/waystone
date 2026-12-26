@@ -428,6 +428,7 @@ pub fn load_lichii_saves(
     let (adapter, raw, times) = make_lichii_adapter(target, titles)?;
     let mut saves = adapter.normalize(&raw);
     stamp_folder_mtimes(&mut saves, &raw, &times);
+    drop_shared_group_keys(&mut saves);
     for tid in adapter.unmapped_title_ids(&raw) {
         log::warn!(
             "[titles] lichii {tid}: no game name known -- run the Switch app once or add it to the target's \"titles\""
@@ -435,6 +436,28 @@ pub fn load_lichii_saves(
     }
     log::info!("[saves] lichii {}: {} save(s)", target.name, saves.len());
     Ok(saves)
+}
+
+/// Drops every local save whose group key another one shares: two titles whose names normalize
+/// alike (e.g. names without any ASCII letter or digit) would push over each other, and a pull
+/// would replace one game's save dir with the other game's save.
+fn drop_shared_group_keys(saves: &mut Vec<NormalizedSave>) {
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for s in saves.iter() {
+        *count.entry(s.group_key.clone()).or_default() += 1;
+    }
+    saves.retain(|s| {
+        let shared = count[&s.group_key] > 1;
+        if shared {
+            log::warn!(
+                "[titles] lichii {} ('{}'): group key {} is shared by another local title -- not synced",
+                s.id.game.title_id.as_deref().unwrap_or_default(),
+                s.id.game.display_name,
+                s.group_key
+            );
+        }
+        !shared
+    });
 }
 
 /// Where a `lichii` save lives: its own save dir under `SAVE_ROOT` (layout chosen from what exists).
@@ -1746,6 +1769,30 @@ pub(crate) mod tests {
             vec![("save.bin".to_string(), b"smo".to_vec())]
         );
         assert!(saves.iter().all(|s| !s.mtime.is_empty()));
+    }
+
+    #[test]
+    fn lichii_load_skips_titles_sharing_a_group_key() {
+        let data = lichii_data_dir();
+        let titles = BTreeMap::from([
+            (SMO.to_string(), "Super Mario Odyssey".to_string()),
+            (ZELDA.to_string(), "ゼルダの伝説".to_string()),
+            ("0100000000099000".to_string(), "ポケモン".to_string()),
+        ]);
+        for tid in titles.keys() {
+            write(
+                &lichii_save_dir(
+                    data.path(),
+                    &format!("0000000000000000/{LICHII_LEGACY}/{tid}/save.bin"),
+                ),
+                tid.as_bytes(),
+            );
+        }
+
+        let saves = load_lichii_saves(&lichii_target(data.path()), &titles).unwrap();
+
+        let keys: Vec<&str> = saves.iter().map(|s| s.group_key.as_str()).collect();
+        assert_eq!(keys, vec!["switch/supermarioodyssey/main"]);
     }
 
     #[test]
