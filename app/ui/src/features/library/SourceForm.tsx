@@ -25,7 +25,8 @@ export function SourceForm({ catalog, target, onDone }: Props) {
   const [name, setName] = useState(target?.name ?? "");
   const [path, setPath] = useState(target?.path ?? "");
   const [adapter, setAdapter] = useState(target?.adapter ?? catalog.adapters[0]?.id ?? "");
-  const [system, setSystem] = useState(target?.system ?? catalog.systems[0] ?? "");
+  // A ROM folder has no system (""): switching it to a layout that needs one starts on the first.
+  const [system, setSystem] = useState(target?.system || catalog.systems[0] || "");
   const [preset, setPreset] = useState(target?.preset ?? NO_PRESET);
   const [saveDir, setSaveDir] = useState(target?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);

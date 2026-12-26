@@ -72,7 +72,30 @@ fn load_config(config_path: &std::path::Path) -> WaystoneConfig {
         }
         Err(e) => {
             log::error!("[app] config unreadable ({e:#}); starting from defaults");
+            set_aside(config_path);
             WaystoneConfig::default()
+        }
+    }
+}
+
+/// Moves an unreadable config out of the way before the GUI starts from defaults: the first save
+/// (setup) would otherwise overwrite it, losing its sources and this PC's device id.
+fn set_aside(config_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let aside = config_path.with_extension(format!("json.unreadable-{stamp}"));
+    match std::fs::rename(config_path, &aside) {
+        Ok(()) => {
+            log::warn!("[app] unreadable config kept as {}", aside.display());
+            Some(aside)
+        }
+        Err(e) => {
+            log::error!(
+                "[app] setting the unreadable config {} aside failed: {e}",
+                config_path.display()
+            );
+            None
         }
     }
 }
@@ -145,6 +168,24 @@ fn run_gui() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unreadable_config_is_set_aside_with_its_content() {
+        let dir = std::env::temp_dir().join(format!("waystone-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.json");
+        std::fs::write(&config, "{ not json").unwrap();
+        let aside = super::set_aside(&config).unwrap();
+        let kept = std::fs::read_to_string(&aside).unwrap();
+        let gone = !config.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(gone, "config.json must be free for the defaults");
+        assert_eq!(kept, "{ not json");
+        assert!(
+            super::set_aside(&config).is_none(),
+            "nothing left to set aside"
+        );
+    }
+
     #[test]
     fn tauri_conf_version_matches_repo_version() {
         let dir = env!("CARGO_MANIFEST_DIR");

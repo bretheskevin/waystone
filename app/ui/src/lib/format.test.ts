@@ -7,6 +7,12 @@ describe("formatTime", () => {
     expect(formatTime(local)).toBe("Dec 25, 21:14");
   });
 
+  it("formats the compact UTC times history versions and snapshots are named by", () => {
+    expect(formatTime("20261225T211400Z")).toBe(formatTime("2026-12-25T21:14:00Z"));
+    expect(formatTime("20261225T211400.123Z")).toBe(formatTime("2026-12-25T21:14:00Z"));
+    expect(formatTime("20261225T211400Z")).not.toBe("20261225T211400Z");
+  });
+
   it("returns a non-date string as given", () => {
     expect(formatTime("20261225-211400")).toBe("20261225-211400");
   });

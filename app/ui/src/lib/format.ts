@@ -1,15 +1,25 @@
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+// History versions and snapshots are named by a compact UTC time: `20260907T143100Z`, with
+// milliseconds (`20260907T143100.123Z`) for the snapshots this PC takes.
+const COMPACT_UTC = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\.\d+)?Z$/;
 
 function pad(n: number): string {
   return n.toString().padStart(2, "0");
 }
 
+function toRfc3339(value: string): string | null {
+  if (RFC3339.test(value)) return value;
+  const m = COMPACT_UTC.exec(value);
+  return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] ?? ""}Z` : null;
+}
+
 export function formatTime(value: string | null | undefined): string {
   if (!value) return "Never";
-  if (!RFC3339.test(value)) return value;
-  const d = new Date(value);
+  const iso = toRfc3339(value);
+  if (!iso) return value;
+  const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return value;
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

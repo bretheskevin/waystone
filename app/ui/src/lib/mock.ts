@@ -21,6 +21,10 @@ type Listener = (payload: unknown) => void;
 
 const DEVICE = "desk-pc";
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+// History versions and snapshots are named by a compact UTC time (`20260907T143100Z`, snapshots
+// with milliseconds), as the backend lists them.
+const compactHoursAgo = (h: number, millis = false) =>
+  hoursAgo(h).replace(millis ? /[-:]/g : /[-:]|\.\d+/g, "");
 
 function seedTargets(): Target[] {
   return [
@@ -253,7 +257,7 @@ export function createMockBackend() {
             targetId: r.targetId,
             saveKey: r.groupKey,
             label: r.name,
-            timestamp: hoursAgo(6 + n * 30 + i),
+            timestamp: compactHoursAgo(6 + n * 30 + i),
             deviceId: n % 2 ? "switch-oled" : DEVICE,
             hash: hash(`${r.groupKey}${n}`),
             mtime: hoursAgo(6 + n * 30 + i),
@@ -268,7 +272,7 @@ export function createMockBackend() {
             targetId: r.targetId,
             saveKey: r.groupKey,
             label: r.name,
-            timestamp: hoursAgo(12 + n * 48 + i),
+            timestamp: compactHoursAgo(12 + n * 48 + i, true),
             fileCount: r.system === "switch" ? 3 + n : 1,
             totalBytes: r.system === "switch" ? 1_843_200 + n * 4096 : 131_072,
           })),

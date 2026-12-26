@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mockApi, resetApi, row, scan, target } from "@/test/api-mock";
+import { catalog, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import { LibraryScreen } from "./LibraryScreen";
 
@@ -145,6 +145,28 @@ describe("LibraryScreen", () => {
 
     await waitFor(() =>
       expect(mockApi.upsertTarget).toHaveBeenCalledWith(1, expect.objectContaining({ preset: null, saveDir: null })),
+    );
+  });
+
+  it("gives a ROM folder switched to a layout that needs a system the first system", async () => {
+    const user = userEvent.setup();
+    mockApi.listTargets.mockResolvedValue([target({ system: "", preset: null, saveDir: null })]);
+    mockApi.sourceCatalog.mockResolvedValue({
+      ...catalog,
+      adapters: [...catalog.adapters, { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false }],
+      systems: ["gba", "gb"],
+    });
+    renderLibrary();
+
+    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await user.click(await screen.findByRole("combobox", { name: "Save layout" }));
+    await user.click(await screen.findByRole("option", { name: "mGBA" }));
+    expect(screen.getByRole("combobox", { name: "System" })).toHaveTextContent("Game Boy Advance");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+
+    await waitFor(() =>
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(1, expect.objectContaining({ adapter: "mgba", system: "gba" })),
     );
   });
 
