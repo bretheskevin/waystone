@@ -2,73 +2,57 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    ":semanticCommits",
-    ":timezone(Europe/Paris)",
-    "schedule:weekly"
+    "docker:pinDigests",
+    ":automergeMinor",
+    ":automergeDigest",
+    ":semanticCommits"
   ],
-  "ignorePaths": [
-    "switch/lib/**"
-  ],
-  "lockFileMaintenance": {
-    "enabled": true
-  },
+  "timezone": "Europe/Paris",
+  "schedule": ["* * * * 1"],
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "3 days",
+  "rebaseWhen": "conflicted",
+  "ignorePaths": ["switch/lib/**"],
   "packageRules": [
     {
-      "description": "Rust crates: one PR for all minor/patch updates",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "rust crates (non-major)",
-      "matchPackageNames": [
-        "!argon2",
-        "!chacha20poly1305",
-        "!hkdf",
-        "!hmac",
-        "!sha2",
-        "!getrandom",
-        "!zeroize"
-      ]
+      "description": "Group the non-breaking Rust crate updates into a single PR",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "rust crates"
     },
     {
-      "description": "Android (Gradle, Kotlin, AndroidX, AGP): one PR for all minor/patch updates",
-      "matchManagers": [
-        "gradle",
-        "gradle-wrapper"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "android (non-major)"
+      "description": "Same group for minor updates, except of 0.x crates: those are breaking and keep their own PR",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "!/^0\\./",
+      "groupName": "rust crates"
     },
     {
-      "description": "GitHub Actions: one PR for all updates, majors included",
-      "matchManagers": [
-        "github-actions"
-      ],
+      "description": "Group all non-major Android (Gradle, AGP, Kotlin, AndroidX) updates into a single PR",
+      "matchManagers": ["gradle", "gradle-wrapper"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "android dependencies"
+    },
+    {
+      "description": "No CI runs on pull requests: a green Cargo or Gradle update is untested",
+      "matchManagers": ["cargo", "gradle", "gradle-wrapper"],
+      "automerge": false
+    },
+    {
+      "description": "Group all non-major GitHub Actions updates into a single PR",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "groupName": "github actions"
     },
     {
-      "description": "Vault crypto crates can change the on-disk/wire format: kept out of the group, reviewed one by one",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchPackageNames": [
-        "argon2",
-        "chacha20poly1305",
-        "hkdf",
-        "hmac",
-        "sha2",
-        "getrandom",
-        "zeroize"
-      ],
-      "labels": [
-        "crypto"
-      ]
+      "description": "Group all non-major Docker image updates into a single PR",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "docker images"
     }
-  ]
+  ],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["security"]
+  }
 }
