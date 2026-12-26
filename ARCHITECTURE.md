@@ -211,6 +211,8 @@ webdav:/waystone/
     heads/<deviceId>.json           # each device writes ONLY its own file
     blobs/<sha256>.zip              # plain; encrypted: <hmac(sha256)>.bin
     history/<ts>-<deviceId>.json     # append-only pointers
+  <sys>/_titles/<deviceId>.json     # title id -> game name, one per device, sealed like heads
+                                    # (written by the Switch app, read by `lichii` targets)
 ```
 
 Heads/history are plain JSON in the unencrypted mode and encrypted with the MDK
@@ -272,6 +274,17 @@ v1 adapters:
   backup subfolder = slot (default `YYYYMMDD-HHMMSS`, or any user-chosen name);
   system = switch/3ds, key = titleID hex (Strong) or folder name (Weak), kind = native.
   Core + FFI complete.
+- **lichii** ([zortos293/Lichii](https://github.com/zortos293/Lichii), Switch emulator) —
+  target path = Lichii's data dir. Saves live under `nand/user/save/`, in the legacy
+  layout (`0000000000000000/<profile id>/<TID>/`, device saves under a zero user) or the
+  newer one (`account/<uuid hex>/<TID & ~0xFF>/0/`, `device/<TID>/0/`), which wins when it
+  exists. Only the **first** profile of `nand/system/save/8000000000000010/su/avators/profiles.dat`
+  is synced. Lichii keys saves by title id while the console keys group keys by game name:
+  the desktop fetches and merges every `switch/_titles/<deviceId>.json` (cached in
+  `<config dir>/titles/switch.json`), overridden per target by its `titles` map; saves
+  whose title id has no name are skipped with a warning. Group key `switch/<game>/<main|device>`,
+  kind = native. A pull replaces the save dir (keeping Lichii's `.yuzu_save_size`) and
+  creates it for titles never launched in Lichii. Desktop only.
 
 ### Adapter source references
 - **JKSV**: https://github.com/J-D-K/JKSV
@@ -279,6 +292,7 @@ v1 adapters:
 - **TWiLight Menu++**: https://github.com/DS-Homebrew/TWiLightMenu
 - **nds-bootstrap**: https://github.com/DS-Homebrew/nds-bootstrap
 - **Checkpoint**: https://github.com/FlagBrew/Checkpoint
+- **Lichii**: https://github.com/zortos293/Lichii (never lichii.org)
 
 ---
 

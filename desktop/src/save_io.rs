@@ -37,7 +37,7 @@ pub fn guarded_write(
     safety_backup: bool,
     backups_root: &Path,
 ) -> anyhow::Result<bool> {
-    let rt = helpers::restore_target_for(target, &save.group_key)?;
+    let rt = helpers::restore_target_for(target, save)?;
     if let Err(e) = helpers::safety_snapshot(&rt, &save.group_key, safety_backup, backups_root) {
         log::warn!("[saves] {}: {e:#} -- aborting restore", save.group_key);
         return Ok(false);

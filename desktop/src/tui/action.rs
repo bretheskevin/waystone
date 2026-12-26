@@ -71,6 +71,7 @@ pub async fn run_sync(selection: Selection, mode: RunMode, ctx: SyncCtx, tx: mps
         let vault = ctx.creds.vault;
         let dav = ctx.creds.blocking_dav;
         let dav_ref: &dyn waystone_sync::WebDav = dav.as_ref();
+        sync_run::refresh_titles_for(&ctx.targets, &vault, dav_ref);
         let remote = sync_run::wants_remote_only(mode).then_some((vault.as_ref(), dav_ref));
         let collected = sync_run::collect_saves(&ctx.targets, &selection, remote)?;
         let planned = sync_run::plan_run(
@@ -186,6 +187,7 @@ pub async fn scan_target(
     let (rows, conflicts, scan_errors) = tokio::task::spawn_blocking(move || -> Result<_> {
         let dav_ref: &dyn waystone_sync::WebDav = dav.as_ref();
         let targets = [target];
+        sync_run::refresh_titles_for(&targets, &vault, dav_ref);
         let collected = sync_run::collect_saves(
             &targets,
             &Selection::Target(0),
@@ -805,7 +807,11 @@ pub async fn restore_snapshot(
     let save_key_owned = save_key.clone();
     let timestamp_owned = timestamp.clone();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let rt = helpers::restore_target_for(&target, &save_key_owned)?;
+        let save = helpers::load_target_saves(&target)?
+            .into_iter()
+            .find(|s| s.group_key == save_key_owned)
+            .ok_or_else(|| anyhow::anyhow!("save '{save_key_owned}' not found in target"))?;
+        let rt = helpers::restore_target_for(&target, &save)?;
         helpers::restore_from_snapshot(&save_key_owned, &timestamp_owned, &rt, safety_backup)?;
         Ok(())
     })

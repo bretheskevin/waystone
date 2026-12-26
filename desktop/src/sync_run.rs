@@ -3,15 +3,16 @@ use crate::helpers;
 use crate::save_io::DesktopSaveIo;
 use anyhow::Result;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::crypto::Vault;
-use waystone_core::model::NormalizedSave;
+use waystone_core::model::{NormalizedSave, SystemId, normalize_game_name};
 use waystone_sync::WebDav;
 use waystone_sync::engine::{
     self, MAX_ERROR_MESSAGES, PlanEntry, SyncPhase, SyncProgressSink, SyncSummary,
 };
-use waystone_sync::remote_only::{RomRef, remote_only_saves};
+use waystone_sync::remote_only::{RomRef, TitleRef, remote_only_saves, remote_only_titles};
+use waystone_sync::title_index::fetch_title_index;
 
 pub fn phase_label(phase: SyncPhase) -> &'static str {
     match phase {
@@ -96,7 +97,30 @@ fn remote_only_for(
     remote_only_saves(vault, &refs, &keys, dav)
 }
 
-/// Local saves (+ remote-only ROM slots when `remote` is given) per selected target.
+fn remote_only_lichii(
+    target: &SyncTarget,
+    local: &[NormalizedSave],
+    vault: &Vault,
+    dav: &dyn WebDav,
+) -> Vec<NormalizedSave> {
+    let refs: Vec<TitleRef> = helpers::lichii_titles(target, &helpers::cached_titles())
+        .into_iter()
+        .map(|(title_id, name)| TitleRef {
+            key: normalize_game_name(&name),
+            display_name: name,
+            title_id,
+        })
+        .collect();
+    let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
+    log::info!(
+        "[titles] {}: probing {} mapped title(s) for remote-only saves",
+        target.name,
+        refs.len()
+    );
+    remote_only_titles(vault, &refs, &keys, dav)
+}
+
+/// Local saves (+ remote-only ROM / lichii title slots when `remote` is given) per selected target.
 pub fn collect_saves(
     targets: &[SyncTarget],
     sel: &Selection,
@@ -116,8 +140,14 @@ pub fn collect_saves(
                 continue;
             }
         };
-        if let (Some((vault, dav)), true) = (remote, helpers::is_rom_keyed(&target.adapter)) {
-            let extra = remote_only_for(target, &saves, vault, dav);
+        if let Some((vault, dav)) = remote {
+            let extra = if helpers::is_rom_keyed(&target.adapter) {
+                remote_only_for(target, &saves, vault, dav)
+            } else if target.adapter == "lichii" {
+                remote_only_lichii(target, &saves, vault, dav)
+            } else {
+                Vec::new()
+            };
             saves.extend(extra);
         }
         if let Selection::Save { group_key, .. } = sel {
@@ -172,6 +202,53 @@ pub fn plan_run(
     }
 }
 
+/// Fetches the Switch title index into the local cache when a `lichii` target needs it.
+pub fn refresh_titles_for(targets: &[SyncTarget], vault: &Vault, dav: &dyn WebDav) {
+    if !targets.iter().any(|t| t.adapter == "lichii") {
+        return;
+    }
+    match helpers::title_cache_path() {
+        Ok(cache) => refresh_title_index_at(vault, dav, &cache),
+        Err(e) => log::warn!("[titles] no title cache path: {e:#}"),
+    }
+}
+
+/// A failed or empty fetch keeps the previous cache.
+pub fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
+    log::info!("[titles] refreshing title index -> {}", cache.display());
+    let titles = match fetch_title_index(vault, dav, SystemId::Switch) {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("[titles] title index fetch failed: {e}; keeping the cached one");
+            return;
+        }
+    };
+    if titles.is_empty() {
+        log::info!("[titles] server has no title names; keeping the cached index");
+        return;
+    }
+    let write = || -> Result<()> {
+        if let Some(dir) = cache.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = cache.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&titles)?)?;
+        std::fs::rename(&tmp, cache)?;
+        Ok(())
+    };
+    match write() {
+        Ok(()) => log::info!(
+            "[titles] cached {} title(s) at {}",
+            titles.len(),
+            cache.display()
+        ),
+        Err(e) => log::warn!(
+            "[titles] write title cache {} failed: {e:#}",
+            cache.display()
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn execute_run(
     vault: &Vault,
@@ -202,7 +279,6 @@ pub fn execute_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use waystone_sync::testing::MemoryDav;
 
     fn vault() -> Vault {
@@ -453,5 +529,132 @@ mod tests {
             decide(1_700_000_000, "2030-01-01T00:00:00Z"),
             engine::PlanAction::Pull
         );
+    }
+
+    const SMO: &str = "0100000000010000";
+
+    fn lichii_data_dir() -> tempfile::TempDir {
+        let data = tempfile::tempdir().unwrap();
+        let mut dat = vec![0u8; 0x650];
+        dat[0x10..0x20].copy_from_slice(&[
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
+        ]);
+        dat[0x10 + 0x28..0x10 + 0x2D].copy_from_slice(b"kevin");
+        let p = data.path().join(helpers::LICHII_PROFILES_PATH);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, dat).unwrap();
+        data
+    }
+
+    fn console_save(slot: &str, content: &[u8]) -> NormalizedSave {
+        use waystone_core::model::*;
+        NormalizedSave {
+            id: SaveId {
+                source: "jksv".into(),
+                system: SystemId::Switch,
+                game: GameRef {
+                    key: "supermarioodyssey".into(),
+                    display_name: "Super Mario Odyssey".into(),
+                    confidence: Confidence::Strong,
+                    title_id: None,
+                    serial: None,
+                    rom_crc: None,
+                },
+                slot: slot.into(),
+                kind: SaveKind::Native,
+            },
+            group_key: format!("switch/supermarioodyssey/{slot}"),
+            portable: true,
+            mtime: "2030-01-01T00:00:00Z".into(),
+            files: vec![("progress/save.bin".into(), content.to_vec())],
+        }
+    }
+
+    #[test]
+    fn pull_creates_the_lichii_save_dir_of_a_remote_only_title() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
+            .unwrap();
+        let data = lichii_data_dir();
+        let mut lichii = SyncTarget::plain("Lichii", data.path(), "lichii", "switch");
+        lichii
+            .titles
+            .insert(SMO.into(), "Super Mario Odyssey".into());
+        let targets = [lichii];
+
+        let collected = collect_saves(&targets, &Selection::All, Some((&v, &dav))).unwrap();
+        assert_eq!(collected.saves.len(), 1);
+        let planned = plan_run(
+            &v,
+            collected,
+            "lichii-host",
+            ConflictPolicy::NewestWins,
+            RunMode::Pull,
+            &dav,
+        );
+        let backups = tempfile::tempdir().unwrap();
+        let s = execute_run(
+            &v,
+            &planned,
+            &targets,
+            "lichii-host",
+            true,
+            backups.path().to_path_buf(),
+            &dav,
+            &NoProgress,
+        );
+        assert_eq!((s.pulled, s.errors), (1, 0), "{s:?}");
+        let written = data.path().join(helpers::LICHII_SAVE_ROOT).join(format!(
+            "0000000000000000/FFEEDDCCBBAA99887766554433221100/{SMO}/progress/save.bin"
+        ));
+        assert_eq!(std::fs::read(written).unwrap(), b"from-switch");
+        let again = collect_saves(&targets, &Selection::All, None).unwrap();
+        assert_eq!(again.saves[0].1.group_key, "switch/supermarioodyssey/main");
+    }
+
+    struct DownDav;
+
+    impl WebDav for DownDav {
+        fn get(&self, _: &str) -> waystone_sync::Result<Option<Vec<u8>>> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn put(&self, _: &str, _: Vec<u8>) -> waystone_sync::Result<()> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn exists(&self, _: &str) -> waystone_sync::Result<bool> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn propfind(&self, _: &str) -> waystone_sync::Result<Vec<String>> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn mkdir_p(&self, _: &str) -> waystone_sync::Result<()> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+    }
+
+    #[test]
+    fn refresh_title_index_writes_the_cache_and_keeps_it_when_offline() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        let mut titles = std::collections::BTreeMap::new();
+        titles.insert(SMO.to_string(), "Super Mario Odyssey".to_string());
+        let body = waystone_core::title_index::encode(&v, "switch-1", &titles).unwrap();
+        dav.put(
+            &waystone_core::title_index::index_path(
+                &v,
+                waystone_core::model::SystemId::Switch,
+                "switch-1",
+            ),
+            body,
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("titles").join("switch.json");
+
+        refresh_title_index_at(&v, &dav, &cache);
+        assert_eq!(helpers::read_title_cache(&cache), titles);
+
+        refresh_title_index_at(&v, &DownDav, &cache);
+        assert_eq!(helpers::read_title_cache(&cache), titles);
     }
 }

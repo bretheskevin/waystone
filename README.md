@@ -79,6 +79,27 @@ cargo run -p waystone-desktop -- push --source ~/JKSV --adapter jksv --system sw
 cargo run -p waystone-desktop -- pull --dest ~/JKSV-restore --adapter jksv --system switch
 ```
 
+### Lichii (Switch emulator)
+
+A `lichii` target points at Lichii's data dir (the one holding `nand/` and `keys/`) and
+shares the Switch app's saves: run the Switch app once so it publishes its game names,
+and close Lichii before a pull. In `config.json`, `titles` optionally names title ids the
+console never published:
+
+```json
+{
+  "name": "Lichii",
+  "path": "/srv/appdata/lichii/data",
+  "adapter": "lichii",
+  "system": "switch",
+  "titles": { "0100000000010000": "Super Mario Odyssey" }
+}
+```
+
+```sh
+cargo run -p waystone-desktop -- pull --dest /srv/appdata/lichii/data --adapter lichii --system switch
+```
+
 ## Crates
 
 Cargo workspace members: `core`, `desktop`, `ffi`, `sync`, `mobile`.

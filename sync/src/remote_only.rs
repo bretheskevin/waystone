@@ -37,6 +37,66 @@ fn remote_only_save(rom: &RomRef, slot: &str) -> NormalizedSave {
     }
 }
 
+/// `(index into keys, slot)` of every slot the server holds for `keys[i]` that is not local.
+fn missing_remote_slots(
+    vault: &Vault,
+    system: SystemId,
+    keys: &[&str],
+    slots: &[String],
+    local_group_keys: &BTreeSet<String>,
+    dav: &dyn WebDav,
+    tag: &str,
+) -> Vec<(usize, String)> {
+    let sys_name = system.as_str();
+    let pending: Vec<usize> = (0..keys.len())
+        .filter(|&i| {
+            slots
+                .iter()
+                .any(|s| !local_group_keys.contains(&build_group_key(system, keys[i], s)))
+        })
+        .collect();
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let sys_seg = vault.path_segment(sys_name);
+    let games: BTreeSet<String> = match dav.propfind(&sys_seg) {
+        Ok(h) => h.iter().map(|x| href_last_segment(x).to_string()).collect(),
+        Err(e) => {
+            log::warn!("[{tag}] remote-only: PROPFIND {sys_name} failed: {e}");
+            return Vec::new();
+        }
+    };
+    log::info!(
+        "[{tag}] remote set {sys_name}: {} entr(ies), {} game(s) to check",
+        games.len(),
+        pending.len()
+    );
+    let mut out = Vec::new();
+    for i in pending {
+        let key = keys[i];
+        let game_seg = vault.path_segment(key);
+        if !games.contains(&game_seg) {
+            continue;
+        }
+        let remote_slots: BTreeSet<String> = match dav.propfind(&format!("{sys_seg}/{game_seg}")) {
+            Ok(h) => h.iter().map(|x| href_last_segment(x).to_string()).collect(),
+            Err(e) => {
+                log::warn!("[{tag}] remote-only: PROPFIND {sys_name}/{key} failed: {e}");
+                continue;
+            }
+        };
+        for slot in slots {
+            let gk = build_group_key(system, key, slot);
+            if local_group_keys.contains(&gk) || !remote_slots.contains(&vault.path_segment(slot)) {
+                continue;
+            }
+            log::info!("[{tag}] remote-only {gk}");
+            out.push((i, slot.clone()));
+        }
+    }
+    out
+}
+
 /// ROM slots present on the server but not locally (3DS semantics); remote-only saves have no files.
 pub fn remote_only_saves(
     vault: &Vault,
@@ -53,60 +113,84 @@ pub fn remote_only_saves(
             .push(r);
     }
     let mut out = Vec::new();
-    for (sys_name, (system, group)) in by_system {
-        let slots = slot_names(system);
-        let pending: Vec<&RomRef> = group
-            .into_iter()
-            .filter(|r| {
-                slots
-                    .iter()
-                    .any(|s| !local_group_keys.contains(&build_group_key(system, &r.rom_id, s)))
-            })
-            .collect();
-        if pending.is_empty() {
-            continue;
-        }
-        let sys_seg = vault.path_segment(sys_name);
-        let games: BTreeSet<String> = match dav.propfind(&sys_seg) {
-            Ok(h) => h.iter().map(|x| href_last_segment(x).to_string()).collect(),
-            Err(e) => {
-                log::warn!("[roms] remote-only: PROPFIND {sys_name} failed: {e}");
-                continue;
-            }
-        };
-        log::info!(
-            "[roms] remote set {sys_name}: {} entr(ies), {} ROM(s) to check",
-            games.len(),
-            pending.len()
+    for (system, group) in by_system.into_values() {
+        let keys: Vec<&str> = group.iter().map(|r| r.rom_id.as_str()).collect();
+        let found = missing_remote_slots(
+            vault,
+            system,
+            &keys,
+            &slot_names(system),
+            local_group_keys,
+            dav,
+            "roms",
         );
-        for rom in pending {
-            let game_seg = vault.path_segment(&rom.rom_id);
-            if !games.contains(&game_seg) {
-                continue;
-            }
-            let remote_slots: BTreeSet<String> =
-                match dav.propfind(&format!("{sys_seg}/{game_seg}")) {
-                    Ok(h) => h.iter().map(|x| href_last_segment(x).to_string()).collect(),
-                    Err(e) => {
-                        log::warn!(
-                            "[roms] remote-only: PROPFIND {sys_name}/{} failed: {e}",
-                            rom.rom_id
-                        );
-                        continue;
-                    }
-                };
-            for slot in &slots {
-                let gk = build_group_key(system, &rom.rom_id, slot);
-                if local_group_keys.contains(&gk)
-                    || !remote_slots.contains(&vault.path_segment(slot))
-                {
-                    continue;
-                }
-                log::info!("[roms] remote-only {gk}");
-                out.push(remote_only_save(rom, slot));
-            }
-        }
+        out.extend(
+            found
+                .into_iter()
+                .map(|(i, slot)| remote_only_save(group[i], &slot)),
+        );
     }
     log::info!("[roms] remote-only probe done: {} slot(s)", out.len());
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleRef {
+    pub key: String,
+    pub display_name: String,
+    pub title_id: String,
+}
+
+const TITLE_SLOTS: [&str; 2] = ["main", "device"];
+
+fn remote_only_title_save(title: &TitleRef, slot: &str) -> NormalizedSave {
+    NormalizedSave {
+        id: SaveId {
+            source: "lichii".into(),
+            system: SystemId::Switch,
+            game: GameRef {
+                key: title.key.clone(),
+                display_name: title.display_name.clone(),
+                confidence: Confidence::Strong,
+                title_id: Some(title.title_id.clone()),
+                serial: None,
+                rom_crc: None,
+            },
+            slot: slot.into(),
+            kind: SaveKind::Native,
+        },
+        group_key: build_group_key(SystemId::Switch, &title.key, slot),
+        portable: true,
+        mtime: String::new(),
+        files: Vec::new(),
+    }
+}
+
+/// Switch title slots (`main`, `device`) on the server but not local, for an emulator keyed by title id.
+pub fn remote_only_titles(
+    vault: &Vault,
+    titles: &[TitleRef],
+    local_group_keys: &BTreeSet<String>,
+    dav: &dyn WebDav,
+) -> Vec<NormalizedSave> {
+    let keys: Vec<&str> = titles.iter().map(|t| t.key.as_str()).collect();
+    let slots: Vec<String> = TITLE_SLOTS.iter().map(|s| s.to_string()).collect();
+    let out: Vec<NormalizedSave> = missing_remote_slots(
+        vault,
+        SystemId::Switch,
+        &keys,
+        &slots,
+        local_group_keys,
+        dav,
+        "titles",
+    )
+    .into_iter()
+    .map(|(i, slot)| remote_only_title_save(&titles[i], &slot))
+    .collect();
+    log::info!(
+        "[titles] remote-only probe done: {} slot(s) for {} title(s)",
+        out.len(),
+        titles.len()
+    );
     out
 }
