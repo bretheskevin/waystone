@@ -1,9 +1,11 @@
 use crate::WebDav;
 use crate::orchestration::href_last_segment;
 use std::collections::{BTreeMap, BTreeSet};
+use waystone_core::adapters::lichii;
 use waystone_core::crypto::Vault;
 use waystone_core::model::{
     Confidence, GameRef, NormalizedSave, SaveId, SaveKind, SystemId, build_group_key,
+    normalize_game_name,
 };
 use waystone_core::rom_systems::slot_names;
 
@@ -42,7 +44,7 @@ fn missing_remote_slots(
     vault: &Vault,
     system: SystemId,
     keys: &[&str],
-    slots: &[String],
+    slots: &[impl AsRef<str>],
     local_group_keys: &BTreeSet<String>,
     dav: &dyn WebDav,
     tag: &str,
@@ -52,7 +54,7 @@ fn missing_remote_slots(
         .filter(|&i| {
             slots
                 .iter()
-                .any(|s| !local_group_keys.contains(&build_group_key(system, keys[i], s)))
+                .any(|s| !local_group_keys.contains(&build_group_key(system, keys[i], s.as_ref())))
         })
         .collect();
     if pending.is_empty() {
@@ -85,13 +87,13 @@ fn missing_remote_slots(
                 continue;
             }
         };
-        for slot in slots {
+        for slot in slots.iter().map(AsRef::as_ref) {
             let gk = build_group_key(system, key, slot);
             if local_group_keys.contains(&gk) || !remote_slots.contains(&vault.path_segment(slot)) {
                 continue;
             }
             log::info!("[{tag}] remote-only {gk}");
-            out.push((i, slot.clone()));
+            out.push((i, slot.to_string()));
         }
     }
     out
@@ -136,34 +138,8 @@ pub fn remote_only_saves(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleRef {
-    pub key: String,
-    pub display_name: String,
     pub title_id: String,
-}
-
-const TITLE_SLOTS: [&str; 2] = ["main", "device"];
-
-fn remote_only_title_save(title: &TitleRef, slot: &str) -> NormalizedSave {
-    NormalizedSave {
-        id: SaveId {
-            source: "lichii".into(),
-            system: SystemId::Switch,
-            game: GameRef {
-                key: title.key.clone(),
-                display_name: title.display_name.clone(),
-                confidence: Confidence::Strong,
-                title_id: Some(title.title_id.clone()),
-                serial: None,
-                rom_crc: None,
-            },
-            slot: slot.into(),
-            kind: SaveKind::Native,
-        },
-        group_key: build_group_key(SystemId::Switch, &title.key, slot),
-        portable: true,
-        mtime: String::new(),
-        files: Vec::new(),
-    }
+    pub display_name: String,
 }
 
 /// Switch title slots (`main`, `device`) on the server but not local, for an emulator keyed by title id.
@@ -173,19 +149,29 @@ pub fn remote_only_titles(
     local_group_keys: &BTreeSet<String>,
     dav: &dyn WebDav,
 ) -> Vec<NormalizedSave> {
-    let keys: Vec<&str> = titles.iter().map(|t| t.key.as_str()).collect();
-    let slots: Vec<String> = TITLE_SLOTS.iter().map(|s| s.to_string()).collect();
+    let keys: Vec<String> = titles
+        .iter()
+        .map(|t| normalize_game_name(&t.display_name))
+        .collect();
+    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     let out: Vec<NormalizedSave> = missing_remote_slots(
         vault,
         SystemId::Switch,
-        &keys,
-        &slots,
+        &key_refs,
+        &lichii::SLOTS,
         local_group_keys,
         dav,
         "titles",
     )
     .into_iter()
-    .map(|(i, slot)| remote_only_title_save(&titles[i], &slot))
+    .map(|(i, slot)| {
+        lichii::title_save(
+            &titles[i].title_id,
+            &titles[i].display_name,
+            &slot,
+            Vec::new(),
+        )
+    })
     .collect();
     log::info!(
         "[titles] remote-only probe done: {} slot(s) for {} title(s)",

@@ -474,24 +474,21 @@ fn remote_only_titles_lists_server_slots_missing_locally() {
         s.group_key = build_group_key(SystemId::Switch, key, slot);
         s
     };
-    push_one(&v, &mk("super-mario-odyssey", "main"), "switch-1", &dav).unwrap();
-    push_one(&v, &mk("super-mario-odyssey", "device"), "switch-1", &dav).unwrap();
+    push_one(&v, &mk("supermarioodyssey", "main"), "switch-1", &dav).unwrap();
+    push_one(&v, &mk("supermarioodyssey", "device"), "switch-1", &dav).unwrap();
     push_one(&v, &mk("zelda", "main"), "switch-1", &dav).unwrap();
     let titles = [
         TitleRef {
-            key: "super-mario-odyssey".into(),
-            display_name: "Super Mario Odyssey".into(),
             title_id: "0100000000010000".into(),
+            display_name: "Super Mario Odyssey".into(),
         },
         TitleRef {
-            key: "zelda".into(),
-            display_name: "Zelda".into(),
             title_id: "01007EF00011E000".into(),
+            display_name: "Zelda".into(),
         },
         TitleRef {
-            key: "never-pushed".into(),
-            display_name: "Never Pushed".into(),
             title_id: "0100000000099000".into(),
+            display_name: "Never Pushed".into(),
         },
     ];
     let local: std::collections::BTreeSet<String> = ["switch/zelda/main".to_string()].into();
@@ -500,8 +497,8 @@ fn remote_only_titles_lists_server_slots_missing_locally() {
     assert_eq!(
         keys,
         vec![
-            "switch/super-mario-odyssey/main",
-            "switch/super-mario-odyssey/device"
+            "switch/supermarioodyssey/main",
+            "switch/supermarioodyssey/device"
         ]
     );
     let main = &found[0];

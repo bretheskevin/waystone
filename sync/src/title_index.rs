@@ -84,7 +84,7 @@ mod tests {
     }
 
     fn publish(vault: &Vault, dav: &MemoryDav, device: &str, pairs: &[(&str, &str)]) {
-        let body = encode(vault, device, &titles(pairs)).unwrap();
+        let body = encode(vault, device, titles(pairs)).unwrap();
         dav.put(&index_path(vault, SystemId::Switch, device), body)
             .unwrap();
     }

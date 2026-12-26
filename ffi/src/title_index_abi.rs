@@ -1,17 +1,9 @@
+use crate::adapter_abi::{cstr_arg, parse_system_ptr};
 use crate::buffer::{WsBuf, owned_c_string};
 use crate::crypto_abi::WsVault;
 use crate::error::{catch_and_set_error, set_last_error};
-use alloc::boxed::Box;
-use alloc::format;
-use core::ffi::{CStr, c_char};
-use waystone_core::model::SystemId;
+use core::ffi::c_char;
 use waystone_core::title_index;
-
-fn c_str<'a>(ptr: *const c_char) -> Result<&'a str, Box<dyn core::error::Error>> {
-    unsafe { CStr::from_ptr(ptr) }
-        .to_str()
-        .map_err(|e| Box::new(e) as Box<dyn core::error::Error>)
-}
 
 /// Seals a title index from `lines` (UTF-8, one `"<TID>\t<name>\n"` per title).
 /// Returns a null buffer (last error set) on a null pointer, bad UTF-8 or a crypto failure.
@@ -21,15 +13,16 @@ pub unsafe extern "C" fn ws_title_index_encode(
     device_id: *const c_char,
     lines: *const c_char,
 ) -> WsBuf {
-    if vault.is_null() || device_id.is_null() || lines.is_null() {
+    if vault.is_null() {
         set_last_error("null pointer argument");
         return WsBuf::null();
     }
     catch_and_set_error(|| {
+        // SAFETY: non-null (checked); a live vault per FFI contract.
         let vault = unsafe { &*vault };
-        let device_id = c_str(device_id)?;
-        let titles = title_index::parse_title_lines(c_str(lines)?);
-        let bytes = title_index::encode(vault, device_id, &titles)?;
+        let device_id = unsafe { cstr_arg(device_id)? };
+        let titles = title_index::parse_title_lines(unsafe { cstr_arg(lines)? });
+        let bytes = title_index::encode(vault, device_id, titles)?;
         Ok(WsBuf::from_vec(bytes))
     })
     .unwrap_or_else(WsBuf::null)
@@ -43,16 +36,17 @@ pub unsafe extern "C" fn ws_title_index_path(
     system: *const c_char,
     device_id: *const c_char,
 ) -> *mut c_char {
-    if vault.is_null() || system.is_null() || device_id.is_null() {
+    if vault.is_null() {
         set_last_error("null pointer argument");
         return core::ptr::null_mut();
     }
+    let Some(system) = parse_system_ptr(system) else {
+        return core::ptr::null_mut();
+    };
     catch_and_set_error(|| {
+        // SAFETY: non-null (checked); a live vault per FFI contract.
         let vault = unsafe { &*vault };
-        let system_str = c_str(system)?;
-        let system =
-            SystemId::parse(system_str).ok_or_else(|| format!("unknown system: {system_str}"))?;
-        let device_id = c_str(device_id)?;
+        let device_id = unsafe { cstr_arg(device_id)? };
         Ok(owned_c_string(title_index::index_path(
             vault, system, device_id,
         )))

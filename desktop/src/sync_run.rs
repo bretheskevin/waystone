@@ -2,11 +2,11 @@ use crate::config::SyncTarget;
 use crate::helpers;
 use crate::save_io::DesktopSaveIo;
 use anyhow::Result;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::crypto::Vault;
-use waystone_core::model::{NormalizedSave, SystemId, normalize_game_name};
+use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_sync::WebDav;
 use waystone_sync::engine::{
     self, MAX_ERROR_MESSAGES, PlanEntry, SyncPhase, SyncProgressSink, SyncSummary,
@@ -100,15 +100,15 @@ fn remote_only_for(
 fn remote_only_lichii(
     target: &SyncTarget,
     local: &[NormalizedSave],
+    title_cache: &BTreeMap<String, String>,
     vault: &Vault,
     dav: &dyn WebDav,
 ) -> Vec<NormalizedSave> {
-    let refs: Vec<TitleRef> = helpers::lichii_titles(target, &helpers::cached_titles())
+    let refs: Vec<TitleRef> = helpers::lichii_titles(target, title_cache)
         .into_iter()
-        .map(|(title_id, name)| TitleRef {
-            key: normalize_game_name(&name),
-            display_name: name,
+        .map(|(title_id, display_name)| TitleRef {
             title_id,
+            display_name,
         })
         .collect();
     let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
@@ -126,12 +126,37 @@ pub fn collect_saves(
     sel: &Selection,
     remote: Option<(&Vault, &dyn WebDav)>,
 ) -> Result<Collected> {
+    let lichii_selected = selected_targets(sel, targets.len()).into_iter().any(|i| {
+        targets
+            .get(i)
+            .is_some_and(|t| helpers::is_lichii(&t.adapter))
+    });
+    let title_cache = if lichii_selected {
+        helpers::cached_titles()
+    } else {
+        BTreeMap::new()
+    };
+    collect_saves_with(targets, sel, remote, &title_cache)
+}
+
+/// `collect_saves` with the Switch title cache given (read once per run, not per target).
+pub fn collect_saves_with(
+    targets: &[SyncTarget],
+    sel: &Selection,
+    remote: Option<(&Vault, &dyn WebDav)>,
+    title_cache: &BTreeMap<String, String>,
+) -> Result<Collected> {
     let mut out = Collected::default();
     for idx in selected_targets(sel, targets.len()) {
         let target = targets
             .get(idx)
             .ok_or_else(|| anyhow::anyhow!("no target at index {idx}"))?;
-        let mut saves = match helpers::load_target_saves(target) {
+        let loaded = if helpers::is_lichii(&target.adapter) {
+            helpers::load_lichii_saves(target, title_cache)
+        } else {
+            helpers::load_target_saves(target)
+        };
+        let mut saves = match loaded {
             Ok(s) => s,
             Err(e) if matches!(sel, Selection::Save { .. }) => return Err(e),
             Err(e) => {
@@ -143,8 +168,8 @@ pub fn collect_saves(
         if let Some((vault, dav)) = remote {
             let extra = if helpers::is_rom_keyed(&target.adapter) {
                 remote_only_for(target, &saves, vault, dav)
-            } else if target.adapter == "lichii" {
-                remote_only_lichii(target, &saves, vault, dav)
+            } else if helpers::is_lichii(&target.adapter) {
+                remote_only_lichii(target, &saves, title_cache, vault, dav)
             } else {
                 Vec::new()
             };
@@ -204,7 +229,7 @@ pub fn plan_run(
 
 /// Fetches the Switch title index into the local cache when a `lichii` target needs it.
 pub fn refresh_titles_for(targets: &[SyncTarget], vault: &Vault, dav: &dyn WebDav) {
-    if !targets.iter().any(|t| t.adapter == "lichii") {
+    if !targets.iter().any(|t| helpers::is_lichii(&t.adapter)) {
         return;
     }
     match helpers::title_cache_path() {
@@ -531,21 +556,7 @@ mod tests {
         );
     }
 
-    const SMO: &str = "0100000000010000";
-
-    fn lichii_data_dir() -> tempfile::TempDir {
-        let data = tempfile::tempdir().unwrap();
-        let mut dat = vec![0u8; 0x650];
-        dat[0x10..0x20].copy_from_slice(&[
-            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
-            0xee, 0xff,
-        ]);
-        dat[0x10 + 0x28..0x10 + 0x2D].copy_from_slice(b"kevin");
-        let p = data.path().join(helpers::LICHII_PROFILES_PATH);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, dat).unwrap();
-        data
-    }
+    use crate::helpers::tests::{LICHII_LEGACY, SMO, lichii_data_dir, lichii_target};
 
     fn console_save(slot: &str, content: &[u8]) -> NormalizedSave {
         use waystone_core::model::*;
@@ -577,13 +588,11 @@ mod tests {
         waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
             .unwrap();
         let data = lichii_data_dir();
-        let mut lichii = SyncTarget::plain("Lichii", data.path(), "lichii", "switch");
-        lichii
-            .titles
-            .insert(SMO.into(), "Super Mario Odyssey".into());
-        let targets = [lichii];
+        let targets = [lichii_target(data.path())];
+        let cache = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
 
-        let collected = collect_saves(&targets, &Selection::All, Some((&v, &dav))).unwrap();
+        let collected =
+            collect_saves_with(&targets, &Selection::All, Some((&v, &dav)), &cache).unwrap();
         assert_eq!(collected.saves.len(), 1);
         let planned = plan_run(
             &v,
@@ -606,10 +615,10 @@ mod tests {
         );
         assert_eq!((s.pulled, s.errors), (1, 0), "{s:?}");
         let written = data.path().join(helpers::LICHII_SAVE_ROOT).join(format!(
-            "0000000000000000/FFEEDDCCBBAA99887766554433221100/{SMO}/progress/save.bin"
+            "0000000000000000/{LICHII_LEGACY}/{SMO}/progress/save.bin"
         ));
         assert_eq!(std::fs::read(written).unwrap(), b"from-switch");
-        let again = collect_saves(&targets, &Selection::All, None).unwrap();
+        let again = collect_saves_with(&targets, &Selection::All, None, &cache).unwrap();
         assert_eq!(again.saves[0].1.group_key, "switch/supermarioodyssey/main");
     }
 
@@ -636,9 +645,8 @@ mod tests {
     #[test]
     fn refresh_title_index_writes_the_cache_and_keeps_it_when_offline() {
         let (v, dav) = (vault(), MemoryDav::new());
-        let mut titles = std::collections::BTreeMap::new();
-        titles.insert(SMO.to_string(), "Super Mario Odyssey".to_string());
-        let body = waystone_core::title_index::encode(&v, "switch-1", &titles).unwrap();
+        let titles = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
+        let body = waystone_core::title_index::encode(&v, "switch-1", titles.clone()).unwrap();
         dav.put(
             &waystone_core::title_index::index_path(
                 &v,

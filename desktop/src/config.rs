@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use waystone_core::adapters::lichii::ADAPTER_ID as LICHII_ADAPTER;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::rom_flavor::SaveFlavor;
 
@@ -51,7 +52,7 @@ const KNOWN_ADAPTERS: &[&str] = &[
     "rom_keyed",
     "twilight",
     "checkpoint",
-    "lichii",
+    LICHII_ADAPTER,
 ];
 const KNOWN_SYSTEMS: &[&str] = &[
     "switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp",
@@ -75,7 +76,7 @@ pub fn validate_sync_target(t: &SyncTarget) -> Result<()> {
             KNOWN_SYSTEMS.join(", ")
         );
     }
-    if t.adapter == "lichii" && t.system != "switch" {
+    if crate::helpers::is_lichii(&t.adapter) && t.system != "switch" {
         anyhow::bail!(
             "adapter 'lichii' syncs Switch saves; system must be 'switch', not '{}'",
             t.system

@@ -6,6 +6,7 @@ use crate::adapters::Adapter;
 use crate::model::*;
 use crate::title_index::is_title_id;
 
+pub const ADAPTER_ID: &str = "lichii";
 pub const SAVE_ROOT: &str = "nand/user/save";
 pub const PROFILES_PATH: &str = "nand/system/save/8000000000000010/su/avators/profiles.dat";
 pub const SIZE_FILE: &str = ".yuzu_save_size";
@@ -14,6 +15,7 @@ const LEGACY_ROOT: &str = "0000000000000000";
 const DEVICE_USER: &str = "00000000000000000000000000000000";
 const SLOT_MAIN: &str = "main";
 const SLOT_DEVICE: &str = "device";
+pub const SLOTS: [&str; 2] = [SLOT_MAIN, SLOT_DEVICE];
 const PROFILES_OFFSET: usize = 0x10;
 const PROFILE_SIZE: usize = 0xC8;
 const MAX_PROFILES: usize = 8;
@@ -81,6 +83,46 @@ fn account_dir_title_id(title_id: &str) -> String {
     }
 }
 
+fn future_keys<'l, 'a: 'l>(
+    located: impl IntoIterator<Item = &'l Located<'a>>,
+) -> BTreeSet<(String, &'static str)> {
+    located
+        .into_iter()
+        .filter(|l| l.layout == Layout::Future)
+        .map(|l| (l.title_id.clone(), l.slot))
+        .collect()
+}
+
+/// The `lichii` save of `title_id`'s `slot`, keyed by its game name like the console's saves.
+pub fn title_save(
+    title_id: &str,
+    name: &str,
+    slot: &str,
+    files: Vec<(String, Vec<u8>)>,
+) -> NormalizedSave {
+    let key = normalize_game_name(name);
+    NormalizedSave {
+        id: SaveId {
+            source: ADAPTER_ID.into(),
+            system: SystemId::Switch,
+            game: GameRef {
+                key: key.clone(),
+                display_name: name.into(),
+                confidence: Confidence::Strong,
+                title_id: Some(title_id.into()),
+                serial: None,
+                rom_crc: None,
+            },
+            slot: slot.into(),
+            kind: SaveKind::Native,
+        },
+        group_key: build_group_key(SystemId::Switch, &key, slot),
+        portable: true,
+        mtime: String::new(),
+        files,
+    }
+}
+
 pub struct LichiiAdapter {
     profile_legacy: String,
     profile_raw: String,
@@ -103,13 +145,12 @@ impl LichiiAdapter {
                 .collect(),
             future: BTreeSet::new(),
         };
-        adapter.future = existing
+        let located: Vec<Located> = existing
             .files
             .iter()
             .filter_map(|f| adapter.locate(&f.path))
-            .filter(|l| l.layout == Layout::Future)
-            .map(|l| (l.title_id, l.slot))
             .collect();
+        adapter.future = future_keys(&located);
         adapter
     }
 
@@ -153,14 +194,12 @@ impl LichiiAdapter {
         })
     }
 
+    /// `title_id` must already be uppercase.
     fn future_key(title_id: &str, slot: &str) -> (String, &'static str) {
         if slot == SLOT_DEVICE {
-            (title_id.to_ascii_uppercase(), SLOT_DEVICE)
+            (title_id.to_string(), SLOT_DEVICE)
         } else {
-            (
-                account_dir_title_id(&title_id.to_ascii_uppercase()),
-                SLOT_MAIN,
-            )
+            (account_dir_title_id(title_id), SLOT_MAIN)
         }
     }
 
@@ -190,7 +229,7 @@ impl LichiiAdapter {
 
 impl Adapter for LichiiAdapter {
     fn id(&self) -> &str {
-        "lichii"
+        ADAPTER_ID
     }
 
     fn systems(&self) -> &[SystemId] {
@@ -204,11 +243,7 @@ impl Adapter for LichiiAdapter {
             .iter()
             .filter_map(|f| self.locate(&f.path).map(|l| (l, f)))
             .collect();
-        let future: BTreeSet<(String, &'static str)> = located
-            .iter()
-            .filter(|(l, _)| l.layout == Layout::Future)
-            .map(|(l, _)| (l.title_id.clone(), l.slot))
-            .collect();
+        let future = future_keys(located.iter().map(|(l, _)| l));
 
         let mut groups: BTreeMap<(String, &'static str), SaveFiles> = BTreeMap::new();
         for (l, file) in located {
@@ -229,28 +264,8 @@ impl Adapter for LichiiAdapter {
             .into_iter()
             .filter_map(|((title_id, slot), mut files)| {
                 let name = self.titles.get(&title_id)?;
-                let key = normalize_game_name(name);
                 files.sort_by(|a, b| a.0.cmp(&b.0));
-                Some(NormalizedSave {
-                    id: SaveId {
-                        source: "lichii".into(),
-                        system: SystemId::Switch,
-                        game: GameRef {
-                            key: key.clone(),
-                            display_name: name.clone(),
-                            confidence: Confidence::Strong,
-                            title_id: Some(title_id),
-                            serial: None,
-                            rom_crc: None,
-                        },
-                        slot: slot.into(),
-                        kind: SaveKind::Native,
-                    },
-                    group_key: build_group_key(SystemId::Switch, &key, slot),
-                    portable: true,
-                    mtime: String::new(),
-                    files,
-                })
+                Some(title_save(&title_id, name, slot, files))
             })
             .collect();
         saves.sort_by(|a, b| a.group_key.cmp(&b.group_key));
@@ -343,7 +358,7 @@ mod tests {
                 file(&format!("account/{RAW}/{ZELDA}/0/{SIZE_FILE}"), &[7]),
                 file(&format!("0000000000000000/{LEGACY}/{UNKNOWN}/x.bin"), &[4]),
                 file(
-                    &format!("0000000000000000/4242424242424242424242424242424242/{SMO}/o.bin"),
+                    &format!("0000000000000000/42424242424242424242424242424242/{SMO}/o.bin"),
                     &[5],
                 ),
                 file(

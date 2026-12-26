@@ -75,12 +75,12 @@ pub fn parse_title_lines(text: &str) -> BTreeMap<String, String> {
 pub fn encode(
     vault: &Vault,
     device_id: &str,
-    titles: &BTreeMap<String, String>,
+    titles: BTreeMap<String, String>,
 ) -> Result<Vec<u8>, TitleIndexError> {
     let index = TitleIndex {
         version: VERSION,
         device_id: String::from(device_id),
-        titles: titles.clone(),
+        titles,
     };
     let json = serde_json::to_vec(&index)?;
     Ok(vault.encrypt_titles(&json)?)
@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn encode_decode_round_trips_in_plain_vault() {
         let vault = Vault::plain();
-        let bytes = encode(&vault, "dev1", &sample_titles()).unwrap();
+        let bytes = encode(&vault, "dev1", sample_titles()).unwrap();
         let index = decode(&vault, &bytes).unwrap();
         assert_eq!(
             index,
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn plain_body_is_the_documented_json() {
-        let bytes = encode(&Vault::plain(), "dev1", &sample_titles()).unwrap();
+        let bytes = encode(&Vault::plain(), "dev1", sample_titles()).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["version"], 1);
         assert_eq!(value["device_id"], "dev1");
@@ -185,8 +185,8 @@ mod tests {
     #[test]
     fn encode_decode_round_trips_in_encrypted_vault() {
         let vault = encrypted_vault();
-        let bytes = encode(&vault, "dev1", &sample_titles()).unwrap();
-        let plain = encode(&Vault::plain(), "dev1", &sample_titles()).unwrap();
+        let bytes = encode(&vault, "dev1", sample_titles()).unwrap();
+        let plain = encode(&Vault::plain(), "dev1", sample_titles()).unwrap();
         assert_ne!(bytes, plain);
         let index = decode(&vault, &bytes).unwrap();
         assert_eq!(index.titles, sample_titles());
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn decode_with_another_vault_fails() {
-        let bytes = encode(&encrypted_vault(), "dev1", &sample_titles()).unwrap();
+        let bytes = encode(&encrypted_vault(), "dev1", sample_titles()).unwrap();
         let other = Vault::from_mdk([9u8; 32]);
         assert!(matches!(
             decode(&other, &bytes),

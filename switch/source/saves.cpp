@@ -143,18 +143,11 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
                 free(ctrl);
             }
 
+            char tid[17];
+            snprintf(tid, sizeof(tid), "%016lX", info.title_id);
             // Fallback: uppercase 16-char hex TID
-            if (info.name.empty()) {
-                char hex[17];
-                snprintf(hex, sizeof(hex), "%016lX", info.title_id);
-                info.name = hex;
-            }
-
-            {
-                char tid[17];
-                snprintf(tid, sizeof(tid), "%016lX", info.title_id);
-                index_titles.push_back(std::make_pair(std::string(tid), info.name));
-            }
+            if (info.name.empty()) info.name = tid;
+            index_titles.push_back(std::make_pair(std::string(tid), info.name));
 
             if (filter_active) info.has_remote = is_in_remote_set(vault, info.name, remote_games);
             bool has_local = !local_ok || local_ids.count(info.title_id) > 0;
