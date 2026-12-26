@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use waystone_core::adapters::lichii::ADAPTER_ID as LICHII_ADAPTER;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::rom_flavor::SaveFlavor;
 
@@ -14,6 +16,9 @@ pub struct SyncTarget {
     pub save_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
+    /// `lichii` only: title id -> game name, overriding the Switch title index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<String, String>,
 }
 
 impl SyncTarget {
@@ -25,6 +30,7 @@ impl SyncTarget {
             system: system.into(),
             save_dir: None,
             preset: None,
+            titles: BTreeMap::new(),
         }
     }
 
@@ -40,7 +46,14 @@ impl SyncTarget {
     }
 }
 
-const KNOWN_ADAPTERS: &[&str] = &["jksv", "mgba", "rom_keyed", "twilight", "checkpoint"];
+const KNOWN_ADAPTERS: &[&str] = &[
+    "jksv",
+    "mgba",
+    "rom_keyed",
+    "twilight",
+    "checkpoint",
+    LICHII_ADAPTER,
+];
 const KNOWN_SYSTEMS: &[&str] = &[
     "switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp",
 ];
@@ -61,6 +74,12 @@ pub fn validate_sync_target(t: &SyncTarget) -> Result<()> {
             "unknown system '{}'; expected one of: {}",
             t.system,
             KNOWN_SYSTEMS.join(", ")
+        );
+    }
+    if crate::helpers::is_lichii(&t.adapter) && t.system != "switch" {
+        anyhow::bail!(
+            "adapter 'lichii' syncs Switch saves; system must be 'switch', not '{}'",
+            t.system
         );
     }
     if let Some(id) = t.preset.as_deref() {
@@ -184,6 +203,30 @@ mod tests {
         assert_eq!(t.save_dir, None);
         assert_eq!(t.preset, None);
         assert!(!serde_json::to_string(&t).unwrap().contains("save_dir"));
+    }
+
+    #[test]
+    fn target_without_titles_omits_them_and_with_titles_round_trips() {
+        let json = r#"{"name":"n","path":"/p","adapter":"jksv","system":"switch"}"#;
+        let t: SyncTarget = serde_json::from_str(json).unwrap();
+        assert!(t.titles.is_empty());
+        assert!(!serde_json::to_string(&t).unwrap().contains("titles"));
+        let mut lichii = SyncTarget::plain("L", std::path::Path::new("/l"), "lichii", "switch");
+        lichii
+            .titles
+            .insert("0100000000010000".into(), "Super Mario Odyssey".into());
+        let json = serde_json::to_string(&lichii).unwrap();
+        assert!(json.contains(r#""titles":{"0100000000010000":"Super Mario Odyssey"}"#));
+        assert_eq!(serde_json::from_str::<SyncTarget>(&json).unwrap(), lichii);
+    }
+
+    #[test]
+    fn lichii_target_requires_switch() {
+        let ok = SyncTarget::plain("L", std::path::Path::new("/l"), "lichii", "switch");
+        validate_sync_target(&ok).unwrap();
+        let gba = SyncTarget::plain("L", std::path::Path::new("/l"), "lichii", "gba");
+        let err = validate_sync_target(&gba).unwrap_err().to_string();
+        assert!(err.contains("switch"), "{err}");
     }
 
     #[test]

@@ -367,6 +367,14 @@ impl Vault {
         self.open_sealed(b"heads", data)
     }
 
+    pub fn encrypt_titles(&self, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.seal(b"titles", data)
+    }
+
+    pub fn decrypt_titles(&self, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.open_sealed(b"titles", data)
+    }
+
     pub fn blob_name(&self, hash: &str) -> String {
         match self.mdk() {
             Some(mdk) => hmac_name(mdk, b"blob-name", hash),
@@ -651,6 +659,8 @@ mod tests {
         assert_eq!(v.decrypt_blob(b"abc").unwrap(), b"abc");
         assert_eq!(v.encrypt_heads(b"{}").unwrap(), b"{}");
         assert_eq!(v.decrypt_heads(b"{}").unwrap(), b"{}");
+        assert_eq!(v.encrypt_titles(b"{}").unwrap(), b"{}");
+        assert_eq!(v.decrypt_titles(b"{}").unwrap(), b"{}");
         assert_eq!(v.blob_name("abc"), "abc");
         assert_eq!(v.keys_json().unwrap(), PLAIN_KEYS_JSON);
     }
@@ -713,5 +723,15 @@ mod tests {
         assert_eq!(v.path_segment(&at_limit), at_limit);
         let n = "a".repeat(300);
         assert_eq!(v.path_segment(&n), format!("{at_limit}-{}", h8(&n)));
+    }
+
+    #[test]
+    fn titles_are_sealed_with_their_own_purpose_key() {
+        let vault = Vault::from_mdk([3u8; 32]);
+        let body = b"{\"titles\":{}}";
+        let sealed = vault.encrypt_titles(body).unwrap();
+        assert_ne!(sealed, body);
+        assert_eq!(vault.decrypt_titles(&sealed).unwrap(), body);
+        assert!(vault.decrypt_heads(&sealed).is_err());
     }
 }

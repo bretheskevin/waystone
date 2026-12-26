@@ -18,5 +18,6 @@ pub mod rom_flavor;
 pub mod rom_id;
 pub mod rom_pair;
 pub mod rom_systems;
+pub mod title_index;
 pub mod url;
 pub mod version;

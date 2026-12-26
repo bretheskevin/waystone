@@ -6,20 +6,11 @@ use waystone_ffi::url_abi::ws_redact_url;
 use waystone_ffi::version_abi::ws_version_newer;
 use waystone_ffi::wire::{decode_file_tree, decode_save_list, encode_file_tree};
 
+mod common;
+use common::{take_buf, take_str};
+
 fn c(s: &str) -> CString {
     CString::new(s).unwrap()
-}
-
-unsafe fn take_buf(buf: WsBuf) -> Vec<u8> {
-    let v = unsafe { std::slice::from_raw_parts(buf.ptr, buf.len) }.to_vec();
-    unsafe { ws_buf_free(buf) };
-    v
-}
-
-unsafe fn take_str(p: *mut std::ffi::c_char) -> String {
-    let s = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
-    unsafe { ws_string_free(p) };
-    s
 }
 
 #[test]

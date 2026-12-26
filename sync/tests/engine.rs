@@ -6,7 +6,7 @@ use waystone_core::model::*;
 use waystone_sync::engine::{
     self, PlanAction, RestoreError, SaveIo, SyncPhase, SyncProgressSink, SyncSummary,
 };
-use waystone_sync::remote_only::{RomRef, remote_only_saves};
+use waystone_sync::remote_only::{RomRef, TitleRef, remote_only_saves, remote_only_titles};
 use waystone_sync::testing::MemoryDav;
 use waystone_sync::{
     Result as SyncResult, SyncError, WebDav, orchestration::remote_path, push_one,
@@ -462,6 +462,52 @@ fn remote_only_lists_server_slots_missing_locally() {
     assert_eq!(found[0].group_key, "nds/AMCE-1A2B/slot-1");
     assert!(found[0].files.is_empty());
     assert_eq!(found[0].id.game.display_name, "Mario Kart DS");
+}
+
+#[test]
+fn remote_only_titles_lists_server_slots_missing_locally() {
+    let v = vault();
+    let dav = MemoryDav::new();
+    let mk = |key: &str, slot: &str| {
+        let mut s = save(key, "native", T1);
+        s.id.slot = slot.into();
+        s.group_key = build_group_key(SystemId::Switch, key, slot);
+        s
+    };
+    push_one(&v, &mk("supermarioodyssey", "main"), "switch-1", &dav).unwrap();
+    push_one(&v, &mk("supermarioodyssey", "device"), "switch-1", &dav).unwrap();
+    push_one(&v, &mk("zelda", "main"), "switch-1", &dav).unwrap();
+    let titles = [
+        TitleRef {
+            title_id: "0100000000010000".into(),
+            display_name: "Super Mario Odyssey".into(),
+        },
+        TitleRef {
+            title_id: "01007EF00011E000".into(),
+            display_name: "Zelda".into(),
+        },
+        TitleRef {
+            title_id: "0100000000099000".into(),
+            display_name: "Never Pushed".into(),
+        },
+    ];
+    let local: std::collections::BTreeSet<String> = ["switch/zelda/main".to_string()].into();
+    let found = remote_only_titles(&v, &titles, &local, &dav);
+    let keys: Vec<&str> = found.iter().map(|s| s.group_key.as_str()).collect();
+    assert_eq!(
+        keys,
+        vec![
+            "switch/supermarioodyssey/main",
+            "switch/supermarioodyssey/device"
+        ]
+    );
+    let main = &found[0];
+    assert!(main.files.is_empty() && main.mtime.is_empty());
+    assert_eq!(main.id.source, "lichii");
+    assert_eq!(main.id.kind, SaveKind::Native);
+    assert_eq!(main.id.game.title_id.as_deref(), Some("0100000000010000"));
+    assert_eq!(main.id.game.display_name, "Super Mario Odyssey");
+    assert!(engine::is_remote_only(main));
 }
 
 #[test]

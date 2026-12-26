@@ -1890,6 +1890,14 @@ fn handle_form_key(app: &mut App, key: KeyEvent) -> Vec<Cmd> {
                 system: system.clone(),
                 save_dir: (!save_dir.trim().is_empty()).then(|| save_dir.trim().into()),
                 preset: preset_at(*preset).map(|p| p.id.to_string()),
+                titles: match mode {
+                    FormMode::Edit(idx) => app
+                        .targets
+                        .get(idx)
+                        .map(|t| t.titles.clone())
+                        .unwrap_or_default(),
+                    FormMode::Add => Default::default(),
+                },
             };
             match crate::config::validate_sync_target(&target) {
                 Err(e) => {

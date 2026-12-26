@@ -2,6 +2,7 @@ pub mod engine;
 pub mod orchestration;
 pub mod remote_only;
 pub mod testing;
+pub mod title_index;
 
 use std::fmt;
 

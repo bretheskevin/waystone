@@ -1,0 +1,3 @@
+# shell-common host tests
+
+`shell-common/tests/test_*.cpp` are standalone host programs (plain `assert`, FFI and `net.h` calls stubbed inside the test file; the counted FFI allocation stubs `dup_c` / `dup_buf` / `ws_*_free` / `g_live` live in `shell-common/tests/fake_ffi_alloc.h`, shared). The FFI Rust integration tests share `take_buf` / `take_str` / `last_error_string` through `ffi/tests/common/mod.rs`. No CI job runs them: each file's header comment holds its exact `g++ -std=c++11 -fno-exceptions -fno-rtti ...` build line; run it in a throwaway `gcc` container. Keep shell-common code C++11 (the 3DS Makefile builds it with `-std=c++11`; Switch uses c++17).

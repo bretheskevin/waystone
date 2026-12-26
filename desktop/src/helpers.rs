@@ -1,8 +1,14 @@
 use crate::config::SyncTarget;
 use anyhow::{Context, Result};
 use chrono::Utc;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::Adapter;
+pub use waystone_core::adapters::lichii::{
+    ADAPTER_ID as LICHII_ADAPTER, PROFILES_PATH as LICHII_PROFILES_PATH,
+    SAVE_ROOT as LICHII_SAVE_ROOT, SIZE_FILE as LICHII_SIZE_FILE,
+};
+use waystone_core::adapters::lichii::{LichiiAdapter, LichiiProfile, parse_profiles};
 use waystone_core::adapters::rom_keyed::{RomKeyedAdapter, rom_keyed_to_native_flavored};
 use waystone_core::crc32::Crc32;
 use waystone_core::model::{NormalizedSave, RawFile, RawTree, SystemId};
@@ -11,9 +17,14 @@ use waystone_core::rom_flavor::SaveFlavor;
 use waystone_core::rom_id::{ROM_HEADER_LEN, display_name, needs_full_hash, rom_identity};
 use waystone_core::rom_pair::pair_roms_external;
 use waystone_core::rom_systems::base_name;
+use waystone_core::title_index::is_title_id;
 
 pub fn is_rom_keyed(adapter: &str) -> bool {
     matches!(adapter, "rom_keyed" | "twilight")
+}
+
+pub fn is_lichii(adapter: &str) -> bool {
+    adapter == LICHII_ADAPTER
 }
 
 pub fn parse_system(s: &str) -> Result<SystemId> {
@@ -30,6 +41,11 @@ pub fn make_adapter(name: &str, system: SystemId) -> Result<Box<dyn Adapter>> {
         ))),
         name if is_rom_keyed(name) => {
             anyhow::bail!("[roms] '{name}' is per-ROM; use load_rom_keyed_saves / restore_target")
+        }
+        LICHII_ADAPTER => {
+            anyhow::bail!(
+                "[saves] 'lichii' needs its data dir and title map; use load_target_saves"
+            )
         }
         "checkpoint" => Ok(Box::new(
             waystone_core::adapters::checkpoint::CheckpointAdapter::new(system),
@@ -257,12 +273,222 @@ pub fn load_target_saves(target: &SyncTarget) -> Result<Vec<NormalizedSave>> {
     if is_rom_keyed(&target.adapter) {
         return load_rom_saves(target);
     }
+    if is_lichii(&target.adapter) {
+        return load_lichii_saves(target, &lichii_titles(target, &cached_titles()));
+    }
     let system = parse_system(&target.system)?;
     let adapter = make_adapter(&target.adapter, system)?;
     let (raw, times) = read_source_tree_timed(&target.path)?;
     let mut saves = adapter.normalize(&raw);
     stamp_folder_mtimes(&mut saves, &raw, &times);
     Ok(saves)
+}
+
+/// The save of `target` whose group key is `group_key`.
+pub fn find_target_save(target: &SyncTarget, group_key: &str) -> Result<NormalizedSave> {
+    load_target_saves(target)?
+        .into_iter()
+        .find(|s| s.group_key == group_key)
+        .ok_or_else(|| anyhow::anyhow!("save '{group_key}' not found in target"))
+}
+
+const TITLE_CACHE_FILE: &str = "switch.json";
+
+/// Local copy of the merged Switch title index (`{TID: name}`), refreshed by each run with a
+/// session; `None` (logged) when the config dir is unknown.
+pub fn title_cache_path() -> Option<PathBuf> {
+    crate::config::WaystoneConfig::config_dir()
+        .map(|dir| dir.join("titles").join(TITLE_CACHE_FILE))
+        .inspect_err(|e| log::warn!("[titles] no title cache path: {e:#}"))
+        .ok()
+}
+
+/// A missing or unreadable cache is an empty map (logged): syncing then relies on `titles` overrides.
+pub fn read_title_cache(path: &Path) -> BTreeMap<String, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            log::info!("[titles] no title cache at {} yet", path.display());
+            return BTreeMap::new();
+        }
+        Err(e) => {
+            log::warn!("[titles] read title cache {} failed: {e}", path.display());
+            return BTreeMap::new();
+        }
+    };
+    match serde_json::from_slice::<BTreeMap<String, String>>(&bytes) {
+        Ok(map) => {
+            log::info!(
+                "[titles] title cache {}: {} title(s)",
+                path.display(),
+                map.len()
+            );
+            map
+        }
+        Err(e) => {
+            log::warn!("[titles] title cache {} unreadable: {e}", path.display());
+            BTreeMap::new()
+        }
+    }
+}
+
+pub fn cached_titles() -> BTreeMap<String, String> {
+    title_cache_path()
+        .map(|p| read_title_cache(&p))
+        .unwrap_or_default()
+}
+
+/// Title id -> name for a `lichii` target: the cached index, overridden by the target's `titles`.
+/// Keys that are not 16-hex title ids are dropped: they become save dir paths.
+pub fn lichii_titles(
+    target: &SyncTarget,
+    cache: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    cache
+        .iter()
+        .chain(&target.titles)
+        .filter_map(|(tid, name)| {
+            if is_title_id(tid) {
+                return Some((tid.to_ascii_uppercase(), name.clone()));
+            }
+            log::warn!(
+                "[titles] {}: ignoring invalid title id {tid:?}",
+                target.name
+            );
+            None
+        })
+        .collect()
+}
+
+fn first_lichii_profile(data_dir: &Path) -> Result<LichiiProfile> {
+    let path = data_dir.join(LICHII_PROFILES_PATH);
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            log::warn!("[saves] lichii: no profiles.dat at {}", path.display());
+            anyhow::bail!(
+                "[saves] lichii: no profiles.dat at {} -- launch Lichii once",
+                path.display()
+            );
+        }
+        Err(e) => {
+            log::warn!("[saves] lichii: read {} failed: {e}", path.display());
+            return Err(e).with_context(|| format!("[saves] lichii: read {}", path.display()));
+        }
+    };
+    let mut profiles = parse_profiles(&bytes).into_iter();
+    let Some(profile) = profiles.next() else {
+        log::warn!("[saves] lichii: no user profile in {}", path.display());
+        anyhow::bail!(
+            "[saves] lichii: no user profile in {} -- create one in Lichii",
+            path.display()
+        );
+    };
+    log::info!(
+        "[saves] lichii profile '{}' ({})",
+        profile.username,
+        profile.raw_id()
+    );
+    let others: Vec<String> = profiles.map(|p| p.username).collect();
+    if !others.is_empty() {
+        log::info!(
+            "[saves] lichii: {} other profile(s) ignored: {}",
+            others.len(),
+            others.join(", ")
+        );
+    }
+    Ok(profile)
+}
+
+/// The adapter of a `lichii` target (first profile of `profiles.dat`) with the save tree it read
+/// under `SAVE_ROOT` and each file's mtime; a missing save root is an empty tree.
+fn make_lichii_adapter(
+    target: &SyncTarget,
+    titles: &BTreeMap<String, String>,
+) -> Result<(LichiiAdapter, RawTree, Vec<Option<std::time::SystemTime>>)> {
+    let profile = first_lichii_profile(&target.path)?;
+    let root = target.path.join(LICHII_SAVE_ROOT);
+    let (raw, times) = read_source_tree_timed(&root)
+        .inspect_err(|e| log::warn!("[saves] lichii: read {} failed: {e:#}", root.display()))?;
+    log::info!(
+        "[saves] lichii: {} file(s) under {}",
+        raw.files.len(),
+        root.display()
+    );
+    let paths = raw.files.iter().map(|f| f.path.as_str());
+    let adapter = LichiiAdapter::new(profile, titles.clone(), paths);
+    Ok((adapter, raw, times))
+}
+
+/// The saves of a `lichii` target named through `titles` (its `lichii_titles`).
+pub fn load_lichii_saves(
+    target: &SyncTarget,
+    titles: &BTreeMap<String, String>,
+) -> Result<Vec<NormalizedSave>> {
+    let (adapter, raw, times) = make_lichii_adapter(target, titles)?;
+    let mut saves = adapter.normalize(&raw);
+    stamp_folder_mtimes(&mut saves, &raw, &times);
+    drop_shared_group_keys(&mut saves);
+    for tid in adapter.unmapped_title_ids(&raw) {
+        log::warn!(
+            "[titles] lichii {tid}: no game name known -- run the Switch app once or add it to the target's \"titles\""
+        );
+    }
+    log::info!("[saves] lichii {}: {} save(s)", target.name, saves.len());
+    Ok(saves)
+}
+
+/// Drops every local save whose group key another one shares: two titles whose names normalize
+/// alike (e.g. names without any ASCII letter or digit) would push over each other, and a pull
+/// would replace one game's save dir with the other game's save.
+fn drop_shared_group_keys(saves: &mut Vec<NormalizedSave>) {
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for s in saves.iter() {
+        *count.entry(s.group_key.clone()).or_default() += 1;
+    }
+    saves.retain(|s| {
+        let shared = count[&s.group_key] > 1;
+        if shared {
+            log::warn!(
+                "[titles] lichii {} ('{}'): group key {} is shared by another local title -- not synced",
+                s.id.game.title_id.as_deref().unwrap_or_default(),
+                s.id.game.display_name,
+                s.group_key
+            );
+        }
+        !shared
+    });
+}
+
+/// Where a `lichii` save lives: its own save dir under `SAVE_ROOT` (layout chosen from what exists).
+fn lichii_restore_target(target: &SyncTarget, save: &NormalizedSave) -> Result<RestoreTarget> {
+    let Some(tid) = save.id.game.title_id.as_deref() else {
+        anyhow::bail!(
+            "[saves] lichii: {} has no title id; cannot restore",
+            save.group_key
+        );
+    };
+    let profile = first_lichii_profile(&target.path)?;
+    let root = target.path.join(LICHII_SAVE_ROOT);
+    let listing = rel_listing(&root)?;
+    let adapter = LichiiAdapter::new(profile, BTreeMap::new(), listing.iter().map(String::as_str));
+    let Some(rel) = adapter.save_dir_rel(tid, &save.id.slot) else {
+        log::warn!(
+            "[saves] lichii: {} has an invalid title id {tid:?} or slot {:?}",
+            save.group_key,
+            save.id.slot
+        );
+        anyhow::bail!(
+            "[saves] lichii: {} has an invalid title id or slot; cannot restore",
+            save.group_key
+        );
+    };
+    let dir = root.join(rel);
+    log::info!("[saves] lichii {} -> {}", save.group_key, dir.display());
+    Ok(RestoreTarget {
+        replace: true,
+        ..RestoreTarget::dir(&dir)
+    })
 }
 
 pub fn walkdir(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -332,6 +558,9 @@ pub struct RestoreTarget {
     pub guard_files: Option<Vec<PathBuf>>,
     pub rom_file_name: Option<String>,
     pub flavor: SaveFlavor,
+    /// `dir` is one lichii save dir, replaced whole by a restore (stale files would survive an
+    /// overwrite-merge); its root `LICHII_SIZE_FILE` is kept.
+    pub replace: bool,
 }
 
 impl RestoreTarget {
@@ -341,12 +570,18 @@ impl RestoreTarget {
             guard_files: None,
             rom_file_name: None,
             flavor: SaveFlavor::Native,
+            replace: false,
         }
     }
 }
 
-/// Where a restore writes: the target root for folder adapters, the matching ROM's save dir for rom_keyed.
-pub fn restore_target_for(target: &SyncTarget, group_key: &str) -> Result<RestoreTarget> {
+/// Where a restore writes: the target root for folder adapters, the matching ROM's save dir for
+/// rom_keyed, the title's save dir for lichii.
+pub fn restore_target_for(target: &SyncTarget, save: &NormalizedSave) -> Result<RestoreTarget> {
+    let group_key = save.group_key.as_str();
+    if is_lichii(&target.adapter) {
+        return lichii_restore_target(target, save);
+    }
     if !is_rom_keyed(&target.adapter) {
         return Ok(RestoreTarget::dir(&target.path));
     }
@@ -369,6 +604,7 @@ pub fn restore_target_for(target: &SyncTarget, group_key: &str) -> Result<Restor
         guard_files: Some(rom.save_paths),
         rom_file_name: Some(rom.rom_file_name),
         flavor: rom.flavor,
+        replace: false,
     })
 }
 
@@ -586,6 +822,9 @@ pub fn restore_from_snapshot_in(
         anyhow::bail!("snapshot '{}' not found for {}", timestamp, group_key);
     }
     let guard = safety_snapshot(target, group_key, safety_backup, backups_root)?;
+    if target.replace {
+        clear_lichii_save_dir(&target.dir, group_key)?;
+    }
     copy_tree(&snap_dir, &target.dir)?;
     Ok(guard)
 }
@@ -603,6 +842,61 @@ pub fn restore_from_snapshot(
         target,
         safety_backup,
     )
+}
+
+/// Removes every file of a lichii save dir but the emulator's root `SIZE_FILE`, then empty subdirs.
+fn clear_lichii_save_dir(dir: &Path, group_key: &str) -> Result<usize> {
+    let cleared = remove_all_but(dir, &dir.join(LICHII_SIZE_FILE)).inspect_err(|e| {
+        log::warn!(
+            "[saves] lichii clear {} for {group_key} failed: {e:#}",
+            dir.display()
+        )
+    })?;
+    log::info!(
+        "[saves] lichii cleared {cleared} stale file(s) of {group_key} in {}",
+        dir.display()
+    );
+    Ok(cleared)
+}
+
+/// Removes every file under `dir` but `keep`, then the subdirs left empty. A symlink is removed,
+/// never followed: the files of a linked dir outside the save dir are never deleted.
+fn remove_all_but(dir: &Path, keep: &Path) -> Result<usize> {
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut cleared = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            cleared += remove_all_but(&path, keep)?;
+            if std::fs::read_dir(&path)?.next().is_none() {
+                std::fs::remove_dir(&path)
+                    .with_context(|| format!("[saves] lichii: remove dir {}", path.display()))?;
+            }
+        } else if path != keep {
+            std::fs::remove_file(&path)
+                .with_context(|| format!("[saves] lichii: remove {}", path.display()))?;
+            cleared += 1;
+        }
+    }
+    Ok(cleared)
+}
+
+/// `rel` as a path that stays under the dir it is joined to: a restored blob comes from the
+/// server, and an absolute path or a `..` in it would write outside the save dir.
+fn contained_rel(rel: &str) -> Result<&Path> {
+    use std::path::Component;
+    let path = Path::new(rel);
+    if path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Ok(path);
+    }
+    log::warn!("[saves] refusing a restored file outside its save dir: {rel:?}");
+    anyhow::bail!("[saves] restored file {rel:?} escapes its save dir");
 }
 
 /// Converts restored canonical `files` to the native layout and writes them under `target.dir`.
@@ -642,6 +936,7 @@ pub fn write_save_files(
             }
             native
         }
+        None if is_lichii(adapter_name) => files.to_vec(),
         None => {
             let adapter = make_adapter(adapter_name, parse_system(system_name)?)?;
             let mut restored = save.clone();
@@ -654,13 +949,19 @@ pub fn write_save_files(
                 .collect()
         }
     };
-    for (rel, content) in &native {
-        let path = target.dir.join(rel);
+    let paths = native
+        .iter()
+        .map(|(rel, _)| Ok(target.dir.join(contained_rel(rel)?)))
+        .collect::<Result<Vec<PathBuf>>>()?;
+    if target.replace {
+        clear_lichii_save_dir(&target.dir, &save.group_key)?;
+    }
+    for (path, (_, content)) in paths.iter().zip(&native) {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, content)
-            .with_context(|| format!("[roms] write {}", path.display()))?;
+        std::fs::write(path, content)
+            .with_context(|| format!("[saves] write {}", path.display()))?;
     }
     log::info!(
         "[saves] wrote {} file(s) for {} -> {}",
@@ -672,7 +973,7 @@ pub fn write_save_files(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use waystone_core::model::{Confidence, GameRef, NormalizedSave, SaveId, SaveKind, SystemId};
 
@@ -681,7 +982,9 @@ mod tests {
     }
 
     fn restore_target(adapter: &str, dest: &Path, group_key: &str) -> Result<RestoreTarget> {
-        restore_target_for(&SyncTarget::plain("", dest, adapter, ""), group_key)
+        let mut save = make_test_save();
+        save.group_key = group_key.into();
+        restore_target_for(&SyncTarget::plain("", dest, adapter, ""), &save)
     }
 
     fn restore_save_from_blob(
@@ -1163,7 +1466,7 @@ mod tests {
 
         let (_, zip) = waystone_core::packaging::package(&saves[0]);
         std::fs::write(saves_dir.path().join("Zelda.srm"), b"old").unwrap();
-        let rt = restore_target_for(&target, &saves[0].group_key).unwrap();
+        let rt = restore_target_for(&target, &saves[0]).unwrap();
         assert_eq!(rt.flavor, SaveFlavor::RetroArch);
         restore_save_from_blob(&zip, &saves[0], &rt, "rom_keyed", "").unwrap();
         assert_eq!(
@@ -1192,7 +1495,8 @@ mod tests {
                 }],
             });
         let (_, zip) = waystone_core::packaging::package(&remote[0]);
-        let rt = restore_target_for(&target, &key).unwrap();
+        assert_eq!(remote[0].group_key, key);
+        let rt = restore_target_for(&target, &remote[0]).unwrap();
         restore_save_from_blob(&zip, &remote[0], &rt, "rom_keyed", "").unwrap();
         assert_eq!(
             std::fs::read(saves_dir.path().join("Zelda.srm")).unwrap(),
@@ -1326,5 +1630,257 @@ mod tests {
     #[test]
     fn newest_mtime_of_nothing_is_empty() {
         assert_eq!(newest_mtime(std::iter::empty()), "");
+    }
+
+    const LICHII_UUID: [u8; 16] = [
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
+        0xff,
+    ];
+    pub(crate) const LICHII_LEGACY: &str = "FFEEDDCCBBAA99887766554433221100";
+    pub(crate) const SMO: &str = "0100000000010000";
+    const ZELDA: &str = "01007EF00011E000";
+
+    fn profiles_dat(users: &[([u8; 16], &str)]) -> Vec<u8> {
+        let mut buf = vec![0u8; 0x650];
+        for (i, (uuid, name)) in users.iter().enumerate() {
+            let base = 0x10 + i * 0xC8;
+            buf[base..base + 0x10].copy_from_slice(uuid);
+            buf[base + 0x28..base + 0x28 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        buf
+    }
+
+    pub(crate) fn lichii_data_dir() -> tempfile::TempDir {
+        let data = tempfile::tempdir().unwrap();
+        write(
+            &data.path().join(LICHII_PROFILES_PATH),
+            &profiles_dat(&[(LICHII_UUID, "kevin"), ([0x42; 16], "guest")]),
+        );
+        data
+    }
+
+    fn lichii_save_dir(data: &Path, rel: &str) -> PathBuf {
+        data.join(LICHII_SAVE_ROOT).join(rel)
+    }
+
+    pub(crate) fn lichii_target(data: &Path) -> SyncTarget {
+        SyncTarget::plain("Lichii", data, LICHII_ADAPTER, "switch")
+    }
+
+    fn smo_main_save() -> NormalizedSave {
+        waystone_core::adapters::lichii::title_save(SMO, "Super Mario Odyssey", "main", Vec::new())
+    }
+
+    fn smo_legacy_dir_with_stale_file(data: &Path) -> PathBuf {
+        let dir = lichii_save_dir(data, &format!("0000000000000000/{LICHII_LEGACY}/{SMO}"));
+        write(&dir.join("stale/old.bin"), b"stale");
+        write(&dir.join(LICHII_SIZE_FILE), b"size");
+        dir
+    }
+
+    #[test]
+    fn lichii_titles_override_the_cache_and_drop_invalid_title_ids() {
+        let mut cache = BTreeMap::new();
+        cache.insert(SMO.to_ascii_lowercase(), "Cached".to_string());
+        cache.insert("../../etc".to_string(), "Escape".to_string());
+        let mut target = lichii_target(Path::new("/l"));
+        target.titles.insert(SMO.into(), "Override".into());
+        target.titles.insert("not-a-title".into(), "Bad".into());
+        let titles = lichii_titles(&target, &cache);
+        assert_eq!(
+            titles,
+            BTreeMap::from([(SMO.to_string(), "Override".to_string())])
+        );
+    }
+
+    #[test]
+    fn lichii_snapshot_restore_replaces_the_save_dir() {
+        let data = lichii_data_dir();
+        let dir = smo_legacy_dir_with_stale_file(data.path());
+        let save = smo_main_save();
+        let rt = restore_target_for(&lichii_target(data.path()), &save).unwrap();
+        let backups = tempfile::tempdir().unwrap();
+        let ts = "20260907T143100.000Z";
+        let snap = backups
+            .path()
+            .join(sanitize_group_key(&save.group_key))
+            .join(ts);
+        write(&snap.join("save.bin"), b"snap");
+        write(&snap.join(LICHII_SIZE_FILE), b"snap-size");
+
+        restore_from_snapshot_in(backups.path(), &save.group_key, ts, &rt, false).unwrap();
+
+        assert!(!dir.join("stale").exists());
+        assert_eq!(std::fs::read(dir.join("save.bin")).unwrap(), b"snap");
+        assert_eq!(
+            std::fs::read(dir.join(LICHII_SIZE_FILE)).unwrap(),
+            b"snap-size"
+        );
+    }
+
+    #[test]
+    fn lichii_load_maps_first_profile_saves_through_cache_and_overrides() {
+        let data = lichii_data_dir();
+        let legacy = lichii_save_dir(
+            data.path(),
+            &format!("0000000000000000/{LICHII_LEGACY}/{SMO}"),
+        );
+        write(&legacy.join("save.bin"), b"smo");
+        write(&legacy.join(LICHII_SIZE_FILE), b"size");
+        write(
+            &lichii_save_dir(data.path(), &format!("device/{ZELDA}/0/progress.sav")),
+            b"zelda",
+        );
+        write(
+            &lichii_save_dir(
+                data.path(),
+                "0000000000000000/0000000000000000AAAAAAAAAAAAAAAA/0100000000099000/x.bin",
+            ),
+            b"other-profile",
+        );
+        write(
+            &lichii_save_dir(
+                data.path(),
+                &format!("0000000000000000/{LICHII_LEGACY}/0100000000099000/u.bin"),
+            ),
+            b"unmapped",
+        );
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cache = cache_dir.path().join("switch.json");
+        std::fs::write(
+            &cache,
+            format!(r#"{{"{SMO}":"Super Mario Odyssey","{ZELDA}":"Old Name"}}"#),
+        )
+        .unwrap();
+        let mut target = lichii_target(data.path());
+        target
+            .titles
+            .insert(ZELDA.to_ascii_lowercase(), "Zelda BOTW".into());
+
+        let titles = lichii_titles(&target, &read_title_cache(&cache));
+        let saves = load_lichii_saves(&target, &titles).unwrap();
+        let keys: Vec<&str> = saves.iter().map(|s| s.group_key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["switch/supermarioodyssey/main", "switch/zeldabotw/device"]
+        );
+        assert_eq!(
+            saves[0].files,
+            vec![("save.bin".to_string(), b"smo".to_vec())]
+        );
+        assert!(saves.iter().all(|s| !s.mtime.is_empty()));
+    }
+
+    #[test]
+    fn lichii_load_skips_titles_sharing_a_group_key() {
+        let data = lichii_data_dir();
+        let titles = BTreeMap::from([
+            (SMO.to_string(), "Super Mario Odyssey".to_string()),
+            (ZELDA.to_string(), "ゼルダの伝説".to_string()),
+            ("0100000000099000".to_string(), "ポケモン".to_string()),
+        ]);
+        for tid in titles.keys() {
+            write(
+                &lichii_save_dir(
+                    data.path(),
+                    &format!("0000000000000000/{LICHII_LEGACY}/{tid}/save.bin"),
+                ),
+                tid.as_bytes(),
+            );
+        }
+
+        let saves = load_lichii_saves(&lichii_target(data.path()), &titles).unwrap();
+
+        let keys: Vec<&str> = saves.iter().map(|s| s.group_key.as_str()).collect();
+        assert_eq!(keys, vec!["switch/supermarioodyssey/main"]);
+    }
+
+    #[test]
+    fn lichii_without_profiles_dat_errors() {
+        let data = tempfile::tempdir().unwrap();
+        let err = load_lichii_saves(&lichii_target(data.path()), &Default::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("[saves] lichii: no profiles.dat at"), "{err}");
+        assert!(err.contains("launch Lichii once"), "{err}");
+    }
+
+    #[test]
+    fn lichii_restore_clears_stale_files_and_keeps_size_file() {
+        let data = lichii_data_dir();
+        let dir = smo_legacy_dir_with_stale_file(data.path());
+        let target = lichii_target(data.path());
+        let save = smo_main_save();
+
+        let rt = restore_target_for(&target, &save).unwrap();
+        assert_eq!(rt.dir, dir);
+        let backups = tempfile::tempdir().unwrap();
+        let snap = safety_snapshot(&rt, &save.group_key, true, backups.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(snap.join("stale/old.bin")).unwrap(), b"stale");
+        let files = vec![("save.bin".to_string(), b"new".to_vec())];
+        write_save_files(&files, &save, &rt, LICHII_ADAPTER, "switch").unwrap();
+
+        assert!(!dir.join("stale").exists());
+        assert_eq!(std::fs::read(dir.join(LICHII_SIZE_FILE)).unwrap(), b"size");
+        assert_eq!(std::fs::read(dir.join("save.bin")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn lichii_restore_without_title_id_errors() {
+        let data = lichii_data_dir();
+        let mut save = make_test_save();
+        save.id.game.title_id = None;
+        assert!(restore_target_for(&lichii_target(data.path()), &save).is_err());
+    }
+
+    #[test]
+    fn lichii_restore_with_a_path_title_id_errors() {
+        let data = lichii_data_dir();
+        let mut save = smo_main_save();
+        save.id.game.title_id = Some("../../../../etc".into());
+        let err = restore_target_for(&lichii_target(data.path()), &save).unwrap_err();
+        assert!(err.to_string().contains("invalid title id"), "{err}");
+    }
+
+    #[test]
+    fn restore_refuses_a_file_escaping_the_save_dir_before_clearing_it() {
+        let data = lichii_data_dir();
+        let dir = smo_legacy_dir_with_stale_file(data.path());
+        let save = smo_main_save();
+        let rt = restore_target_for(&lichii_target(data.path()), &save).unwrap();
+        let outside = data.path().join("outside.bin");
+        for rel in ["../../../../../../outside.bin", outside.to_str().unwrap()] {
+            let files = vec![
+                ("save.bin".to_string(), b"new".to_vec()),
+                (rel.to_string(), b"evil".to_vec()),
+            ];
+            let err = write_save_files(&files, &save, &rt, LICHII_ADAPTER, "switch").unwrap_err();
+            assert!(err.to_string().contains("escapes its save dir"), "{err}");
+        }
+        assert!(!outside.exists());
+        assert_eq!(std::fs::read(dir.join("stale/old.bin")).unwrap(), b"stale");
+        assert!(!dir.join("save.bin").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lichii_clear_removes_a_symlink_without_following_it() {
+        let data = lichii_data_dir();
+        let dir = smo_legacy_dir_with_stale_file(data.path());
+        let elsewhere = tempfile::tempdir().unwrap();
+        write(&elsewhere.path().join("keep.bin"), b"keep");
+        std::os::unix::fs::symlink(elsewhere.path(), dir.join("link")).unwrap();
+
+        clear_lichii_save_dir(&dir, "switch/supermarioodyssey/main").unwrap();
+
+        assert_eq!(
+            std::fs::read(elsewhere.path().join("keep.bin")).unwrap(),
+            b"keep"
+        );
+        assert!(std::fs::symlink_metadata(dir.join("link")).is_err());
+        assert!(!dir.join("stale").exists());
+        assert_eq!(std::fs::read(dir.join(LICHII_SIZE_FILE)).unwrap(), b"size");
     }
 }

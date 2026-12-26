@@ -282,6 +282,18 @@ char *ws_rom_psx_identity(WsReadAtFn read_cb,
                           uint32_t sample_crc32);
 
 /**
+ * Seals a title index from `lines` (UTF-8, one `"<TID>\t<name>\n"` per title).
+ * Returns a null buffer (last error set) on a null pointer, bad UTF-8 or a crypto failure.
+ */
+ struct WsBuf ws_title_index_encode(const WsVault *vault, const char *device_id, const char *lines);
+
+/**
+ * Remote path of `device_id`'s title index for `system`. Free with `ws_string_free`.
+ * Returns null (last error set) on a null pointer, bad UTF-8 or an unknown system.
+ */
+ char *ws_title_index_path(const WsVault *vault, const char *system, const char *device_id);
+
+/**
  * `url` with any `user:pass@` replaced by `***@`, for log lines; free with `ws_string_free`.
  * NULL or non-UTF-8 input returns NULL.
  */

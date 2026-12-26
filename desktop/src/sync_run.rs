@@ -2,16 +2,17 @@ use crate::config::SyncTarget;
 use crate::helpers;
 use crate::save_io::DesktopSaveIo;
 use anyhow::Result;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::crypto::Vault;
-use waystone_core::model::NormalizedSave;
+use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_sync::WebDav;
 use waystone_sync::engine::{
     self, MAX_ERROR_MESSAGES, PlanEntry, SyncPhase, SyncProgressSink, SyncSummary,
 };
-use waystone_sync::remote_only::{RomRef, remote_only_saves};
+use waystone_sync::remote_only::{RomRef, TitleRef, remote_only_saves, remote_only_titles};
+use waystone_sync::title_index::fetch_title_index;
 
 pub fn phase_label(phase: SyncPhase) -> &'static str {
     match phase {
@@ -46,7 +47,7 @@ pub enum RunMode {
 }
 
 /// Remote-only ROM slots can only be pulled, so a forced push never probes for them.
-pub fn wants_remote_only(mode: RunMode) -> bool {
+fn wants_remote_only(mode: RunMode) -> bool {
     mode != RunMode::Push
 }
 
@@ -96,18 +97,88 @@ fn remote_only_for(
     remote_only_saves(vault, &refs, &keys, dav)
 }
 
-/// Local saves (+ remote-only ROM slots when `remote` is given) per selected target.
+fn remote_only_lichii(
+    target: &SyncTarget,
+    local: &[NormalizedSave],
+    titles: &BTreeMap<String, String>,
+    vault: &Vault,
+    dav: &dyn WebDav,
+) -> Vec<NormalizedSave> {
+    let refs: Vec<TitleRef> = titles
+        .iter()
+        .map(|(title_id, display_name)| TitleRef {
+            title_id: title_id.clone(),
+            display_name: display_name.clone(),
+        })
+        .collect();
+    let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
+    log::info!(
+        "[titles] {}: probing {} mapped title(s) for remote-only saves",
+        target.name,
+        refs.len()
+    );
+    remote_only_titles(vault, &refs, &keys, dav)
+}
+
+fn lichii_selected(targets: &[SyncTarget], sel: &Selection) -> bool {
+    selected_targets(sel, targets.len()).into_iter().any(|i| {
+        targets
+            .get(i)
+            .is_some_and(|t| helpers::is_lichii(&t.adapter))
+    })
+}
+
+/// `collect_saves` for a run with a session: refreshes the Switch title cache first when a
+/// selected target is `lichii`, and probes remote-only slots unless `mode` is a forced push.
+pub fn collect_saves_online(
+    targets: &[SyncTarget],
+    sel: &Selection,
+    mode: RunMode,
+    vault: &Vault,
+    dav: &dyn WebDav,
+) -> Result<Collected> {
+    if lichii_selected(targets, sel)
+        && let Some(cache) = helpers::title_cache_path()
+    {
+        refresh_title_index_at(vault, dav, &cache);
+    }
+    let remote = wants_remote_only(mode).then_some((vault, dav));
+    collect_saves(targets, sel, remote)
+}
+
+/// Local saves (+ remote-only ROM / lichii title slots when `remote` is given) per selected target.
 pub fn collect_saves(
     targets: &[SyncTarget],
     sel: &Selection,
     remote: Option<(&Vault, &dyn WebDav)>,
+) -> Result<Collected> {
+    let title_cache = if lichii_selected(targets, sel) {
+        helpers::cached_titles()
+    } else {
+        BTreeMap::new()
+    };
+    collect_saves_with(targets, sel, remote, &title_cache)
+}
+
+/// `collect_saves` with the Switch title cache given (read once per run, not per target).
+pub fn collect_saves_with(
+    targets: &[SyncTarget],
+    sel: &Selection,
+    remote: Option<(&Vault, &dyn WebDav)>,
+    title_cache: &BTreeMap<String, String>,
 ) -> Result<Collected> {
     let mut out = Collected::default();
     for idx in selected_targets(sel, targets.len()) {
         let target = targets
             .get(idx)
             .ok_or_else(|| anyhow::anyhow!("no target at index {idx}"))?;
-        let mut saves = match helpers::load_target_saves(target) {
+        let lichii_titles = helpers::is_lichii(&target.adapter)
+            .then(|| helpers::lichii_titles(target, title_cache));
+        let loaded = match &lichii_titles {
+            Some(titles) => helpers::load_lichii_saves(target, titles),
+            None => helpers::load_target_saves(target),
+        };
+        let mut saves = match loaded {
             Ok(s) => s,
             Err(e) if matches!(sel, Selection::Save { .. }) => return Err(e),
             Err(e) => {
@@ -116,8 +187,14 @@ pub fn collect_saves(
                 continue;
             }
         };
-        if let (Some((vault, dav)), true) = (remote, helpers::is_rom_keyed(&target.adapter)) {
-            let extra = remote_only_for(target, &saves, vault, dav);
+        if let Some((vault, dav)) = remote {
+            let extra = match &lichii_titles {
+                Some(titles) => remote_only_lichii(target, &saves, titles, vault, dav),
+                None if helpers::is_rom_keyed(&target.adapter) => {
+                    remote_only_for(target, &saves, vault, dav)
+                }
+                None => Vec::new(),
+            };
             saves.extend(extra);
         }
         if let Selection::Save { group_key, .. } = sel {
@@ -172,6 +249,47 @@ pub fn plan_run(
     }
 }
 
+/// Merges the Switch title index into the `cache` file (server names win); a failed or empty
+/// fetch keeps it. Cached names the server dropped stay: a game deleted from the console after
+/// its save moved to Lichii keeps its name.
+fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
+    log::info!("[titles] refreshing title index -> {}", cache.display());
+    let fetched = match fetch_title_index(vault, dav, SystemId::Switch) {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("[titles] title index fetch failed: {e}; keeping the cached one");
+            return;
+        }
+    };
+    if fetched.is_empty() {
+        log::info!("[titles] server has no title names; keeping the cached index");
+        return;
+    }
+    let from_server = fetched.len();
+    let mut titles = helpers::read_title_cache(cache);
+    titles.extend(fetched);
+    let write = || -> Result<()> {
+        if let Some(dir) = cache.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = cache.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&titles)?)?;
+        std::fs::rename(&tmp, cache)?;
+        Ok(())
+    };
+    match write() {
+        Ok(()) => log::info!(
+            "[titles] cached {} title(s) ({from_server} from the server) at {}",
+            titles.len(),
+            cache.display()
+        ),
+        Err(e) => log::warn!(
+            "[titles] write title cache {} failed: {e:#}",
+            cache.display()
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn execute_run(
     vault: &Vault,
@@ -202,7 +320,6 @@ pub fn execute_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use waystone_sync::testing::MemoryDav;
 
     fn vault() -> Vault {
@@ -452,6 +569,145 @@ mod tests {
         assert_eq!(
             decide(1_700_000_000, "2030-01-01T00:00:00Z"),
             engine::PlanAction::Pull
+        );
+    }
+
+    use crate::helpers::tests::{LICHII_LEGACY, SMO, lichii_data_dir, lichii_target};
+
+    fn console_save(slot: &str, content: &[u8]) -> NormalizedSave {
+        use waystone_core::model::*;
+        NormalizedSave {
+            id: SaveId {
+                source: "jksv".into(),
+                system: SystemId::Switch,
+                game: GameRef {
+                    key: "supermarioodyssey".into(),
+                    display_name: "Super Mario Odyssey".into(),
+                    confidence: Confidence::Strong,
+                    title_id: None,
+                    serial: None,
+                    rom_crc: None,
+                },
+                slot: slot.into(),
+                kind: SaveKind::Native,
+            },
+            group_key: format!("switch/supermarioodyssey/{slot}"),
+            portable: true,
+            mtime: "2030-01-01T00:00:00Z".into(),
+            files: vec![("progress/save.bin".into(), content.to_vec())],
+        }
+    }
+
+    #[test]
+    fn pull_creates_the_lichii_save_dir_of_a_remote_only_title() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
+            .unwrap();
+        let data = lichii_data_dir();
+        let targets = [lichii_target(data.path())];
+        let cache = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
+
+        let collected =
+            collect_saves_with(&targets, &Selection::All, Some((&v, &dav)), &cache).unwrap();
+        assert_eq!(collected.saves.len(), 1);
+        let planned = plan_run(
+            &v,
+            collected,
+            "lichii-host",
+            ConflictPolicy::NewestWins,
+            RunMode::Pull,
+            &dav,
+        );
+        let backups = tempfile::tempdir().unwrap();
+        let s = execute_run(
+            &v,
+            &planned,
+            &targets,
+            "lichii-host",
+            true,
+            backups.path().to_path_buf(),
+            &dav,
+            &NoProgress,
+        );
+        assert_eq!((s.pulled, s.errors), (1, 0), "{s:?}");
+        let written = data.path().join(helpers::LICHII_SAVE_ROOT).join(format!(
+            "0000000000000000/{LICHII_LEGACY}/{SMO}/progress/save.bin"
+        ));
+        assert_eq!(std::fs::read(written).unwrap(), b"from-switch");
+        let again = collect_saves_with(&targets, &Selection::All, None, &cache).unwrap();
+        assert_eq!(again.saves[0].1.group_key, "switch/supermarioodyssey/main");
+    }
+
+    struct DownDav;
+
+    impl WebDav for DownDav {
+        fn get(&self, _: &str) -> waystone_sync::Result<Option<Vec<u8>>> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn put(&self, _: &str, _: Vec<u8>) -> waystone_sync::Result<()> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn exists(&self, _: &str) -> waystone_sync::Result<bool> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn propfind(&self, _: &str) -> waystone_sync::Result<Vec<String>> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+        fn mkdir_p(&self, _: &str) -> waystone_sync::Result<()> {
+            Err(waystone_sync::SyncError::WebDav("down".into()))
+        }
+    }
+
+    fn publish_titles(v: &Vault, dav: &MemoryDav, titles: &BTreeMap<String, String>) {
+        let body = waystone_core::title_index::encode(v, "switch-1", titles.clone()).unwrap();
+        let path = waystone_core::title_index::index_path(v, SystemId::Switch, "switch-1");
+        dav.put(&path, body).unwrap();
+    }
+
+    #[test]
+    fn refresh_title_index_writes_the_cache_and_keeps_it_when_offline() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        let titles = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
+        publish_titles(&v, &dav, &titles);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("titles").join("switch.json");
+
+        refresh_title_index_at(&v, &dav, &cache);
+        assert_eq!(helpers::read_title_cache(&cache), titles);
+
+        refresh_title_index_at(&v, &DownDav, &cache);
+        assert_eq!(helpers::read_title_cache(&cache), titles);
+    }
+
+    #[test]
+    fn refresh_title_index_keeps_names_the_server_dropped_and_takes_its_renames() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("titles").join("switch.json");
+        const DELETED: &str = "0100000000099000";
+        publish_titles(
+            &v,
+            &dav,
+            &BTreeMap::from([
+                (SMO.to_string(), "Old Name".to_string()),
+                (DELETED.to_string(), "Deleted Game".to_string()),
+            ]),
+        );
+        refresh_title_index_at(&v, &dav, &cache);
+
+        publish_titles(
+            &v,
+            &dav,
+            &BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]),
+        );
+        refresh_title_index_at(&v, &dav, &cache);
+
+        assert_eq!(
+            helpers::read_title_cache(&cache),
+            BTreeMap::from([
+                (SMO.to_string(), "Super Mario Odyssey".to_string()),
+                (DELETED.to_string(), "Deleted Game".to_string()),
+            ])
         );
     }
 }

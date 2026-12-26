@@ -51,7 +51,7 @@ enum Commands {
         /// Path to the save source directory (e.g., JKSV folder)
         #[arg(long)]
         source: PathBuf,
-        /// Adapter to use: jksv | mgba
+        /// Adapter to use: jksv | mgba | lichii (path = Lichii data dir, system switch)
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | gba | gbc | gb
@@ -66,7 +66,7 @@ enum Commands {
         /// Path to write restored saves
         #[arg(long)]
         dest: PathBuf,
-        /// Adapter: jksv | mgba
+        /// Adapter: jksv | mgba | lichii (path = Lichii data dir, system switch)
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | gba | gbc | gb
@@ -100,7 +100,7 @@ enum Commands {
         /// Path to the save source directory
         #[arg(long)]
         source: PathBuf,
-        /// Adapter: jksv | mgba
+        /// Adapter: jksv | mgba | lichii (path = Lichii data dir, system switch)
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | gba | gbc | gb
@@ -129,7 +129,7 @@ enum HistoryCommands {
         /// Path to the save source directory
         #[arg(long)]
         source: PathBuf,
-        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint
+        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint | lichii
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | nds | gba | gbc | gb
@@ -144,7 +144,7 @@ enum HistoryCommands {
         /// Path to write restored saves
         #[arg(long)]
         dest: PathBuf,
-        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint
+        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint | lichii
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | nds | gba | gbc | gb
@@ -168,7 +168,7 @@ enum SnapshotCommands {
         /// Path to the save source directory
         #[arg(long)]
         source: PathBuf,
-        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint
+        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint | lichii
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | nds | gba | gbc | gb
@@ -180,7 +180,7 @@ enum SnapshotCommands {
         /// Path to write restored saves
         #[arg(long)]
         dest: PathBuf,
-        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint
+        /// Adapter: jksv | mgba | rom_keyed (alias: twilight; path = ROM root, system ignored) | checkpoint | lichii
         #[arg(long)]
         adapter: String,
         /// System: switch | 3ds | nds | gba | gbc | gb
@@ -370,7 +370,7 @@ async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
 }
 
 /// Plan + (unless `dry_run`) execute through the shared engine; exits 1 when any item failed.
-/// Remote-only ROM slots are discovered for sync and pull (`sync_run::wants_remote_only`), as in the TUI.
+/// Remote-only ROM slots are discovered for sync and pull (`sync_run::collect_saves_online`), as in the TUI.
 async fn run_planned(
     cfg: config::WaystoneConfig,
     targets: Vec<SyncTarget>,
@@ -384,8 +384,7 @@ async fn run_planned(
     log::info!("[sync] cli run start: {sel:?} {mode:?} dry_run={dry_run}");
     let summary = tokio::task::spawn_blocking(move || -> Result<Option<SyncSummary>> {
         let dav: &dyn waystone_sync::WebDav = session.blocking.as_ref();
-        let remote = sync_run::wants_remote_only(mode).then_some((session.vault.as_ref(), dav));
-        let collected = sync_run::collect_saves(&targets, &sel, remote)?;
+        let collected = sync_run::collect_saves_online(&targets, &sel, mode, &session.vault, dav)?;
         let planned = sync_run::plan_run(
             &session.vault,
             collected,
@@ -780,7 +779,7 @@ async fn run() -> Result<()> {
                             "Restoring: {} / {} <- snapshot {}",
                             save.id.game.display_name, save.id.slot, entry.timestamp
                         );
-                        let restore = helpers::restore_target_for(&target, &save.group_key)?;
+                        let restore = helpers::restore_target_for(&target, save)?;
                         if let Some(p) = helpers::restore_from_snapshot(
                             &save.group_key,
                             &entry.timestamp,

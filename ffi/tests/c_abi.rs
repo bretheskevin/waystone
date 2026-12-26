@@ -10,6 +10,9 @@ use waystone_ffi::packaging_abi::*;
 use waystone_ffi::rom_abi::*;
 use waystone_ffi::wire::{SaveList, decode_file_tree, decode_save_list, encode_file_tree};
 
+mod common;
+use common::last_error_string;
+
 // ── Buffer tests ─────────────────────────────────────────────────────────────
 
 #[test]
@@ -417,12 +420,6 @@ fn vault_export_mdk_null_vault_returns_null() {
     let buf = unsafe { ws_vault_export_mdk(std::ptr::null()) };
     assert!(buf.ptr.is_null());
     assert_eq!(buf.len, 0);
-}
-
-fn last_error_string() -> String {
-    let err = unsafe { ws_last_error() };
-    assert!(!err.is_null());
-    unsafe { CStr::from_ptr(err) }.to_str().unwrap().to_string()
 }
 
 fn init_encrypted_vault(pass: &str) -> (*mut WsVault, Vec<u8>) {
