@@ -5,6 +5,7 @@ import { errorMessage } from "@/lib/errors";
 import { useCatalog, useDetected } from "@/lib/queries";
 import type { DetectedSource, SourceCatalog, Target } from "@/lib/types";
 import { DetectedList } from "./DetectedList";
+import { EmulatorAppPicker } from "./EmulatorAppPicker";
 import { SourceForm } from "./SourceForm";
 
 type Props = { open: boolean; target: Target | null; onOpenChange: (open: boolean) => void };
@@ -57,7 +58,8 @@ function AddSource({ catalog, onDone }: { catalog: SourceCatalog; onDone: () => 
         onPick={choose}
         onRescan={rescan}
       />
-      <SourceForm key={seed} catalog={catalog} target={null} initial={initial} onDetected={choose} onDone={onDone} />
+      <EmulatorAppPicker onDetected={choose} />
+      <SourceForm key={seed} catalog={catalog} target={null} initial={initial} onDone={onDone} />
     </>
   );
 }

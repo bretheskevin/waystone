@@ -13,14 +13,15 @@ use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig, validate_sync_target};
+use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{
     ConflictEntry, DetectedSource, HistoryView, SetupOutcome, SnapshotView, SourceCatalog,
-    TargetScan,
+    TargetInput, TargetScan, target_from_input,
 };
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
 use waystone_desktop::sync_run::{RunMode, Selection};
-use waystone_desktop::{SessionCreds, actions, cli_session, helpers, keychain, vault_ops};
+use waystone_desktop::{SessionCreds, actions, cli_session, keychain, vault_ops};
 use zeroize::Zeroize;
 
 type CmdResult<T> = Result<T, CmdError>;
@@ -82,17 +83,6 @@ pub struct UnlockInfo {
 #[serde(rename_all = "camelCase")]
 pub struct TargetView {
     pub id: usize,
-    pub name: String,
-    pub path: String,
-    pub adapter: String,
-    pub system: String,
-    pub preset: Option<String>,
-    pub save_dir: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TargetInput {
     pub name: String,
     pub path: String,
     pub adapter: String,
@@ -240,28 +230,6 @@ pub fn target_views(targets: &[SyncTarget]) -> Vec<TargetView> {
         .collect()
 }
 
-/// The target `input` describes; an edit keeps the per-target data the form does not show
-/// (`titles`).
-/// ROM-keyed adapters have no system (the form sends ""); an adapter tied to one system gets it.
-pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> SyncTarget {
-    let system = if helpers::is_rom_keyed(&input.adapter) {
-        String::new()
-    } else if let Some(fixed) = helpers::fixed_system(&input.adapter) {
-        fixed.to_string()
-    } else {
-        input.system
-    };
-    SyncTarget {
-        name: input.name.trim().to_string(),
-        path: PathBuf::from(input.path),
-        adapter: input.adapter,
-        system,
-        save_dir: non_empty(input.save_dir).map(PathBuf::from),
-        preset: non_empty(input.preset),
-        titles: existing.map(|t| t.titles.clone()).unwrap_or_default(),
-    }
-}
-
 fn no_source(id: usize) -> CmdError {
     CmdError::not_found(format!("No source #{id}."))
 }
@@ -354,10 +322,6 @@ pub fn truncate_chars(message: &str, max: usize) -> &str {
         Some((cut, _)) => &message[..cut],
         None => message,
     }
-}
-
-fn non_empty(s: Option<String>) -> Option<String> {
-    s.filter(|v| !v.is_empty())
 }
 
 // ---------- logging helpers ----------
@@ -1266,55 +1230,6 @@ mod tests {
         let v = serde_json::to_value(target_view(0, &plain)).unwrap();
         assert_eq!(v["preset"], serde_json::Value::Null);
         assert_eq!(v["saveDir"], serde_json::Value::Null);
-    }
-
-    #[test]
-    fn target_input_builds_a_target_and_keeps_titles_on_edit() {
-        let input: TargetInput = serde_json::from_value(json!({
-            "name": "Lichii", "path": "/l", "adapter": "lichii", "system": "switch",
-            "preset": null, "saveDir": ""
-        }))
-        .unwrap();
-        let fresh = target_from_input(input.clone(), None);
-        assert_eq!(
-            fresh,
-            SyncTarget::plain("Lichii", Path::new("/l"), "lichii", "switch")
-        );
-        let mut old = fresh.clone();
-        old.titles.insert("0100".into(), "Game".into());
-        let edited = target_from_input(input, Some(&old));
-        assert_eq!(edited.titles.get("0100").map(String::as_str), Some("Game"));
-
-        let with_dir: TargetInput = serde_json::from_value(json!({
-            "name": "R", "path": "/r", "adapter": "rom_keyed", "system": "",
-            "preset": "retroarch", "saveDir": "/s"
-        }))
-        .unwrap();
-        let t = target_from_input(with_dir, None);
-        assert_eq!(t.save_dir.as_deref(), Some(Path::new("/s")));
-        assert_eq!(t.preset.as_deref(), Some("retroarch"));
-    }
-
-    #[test]
-    fn rom_keyed_adapters_ignore_the_submitted_system_and_validate() {
-        for adapter in ["rom_keyed", "twilight"] {
-            let input: TargetInput = serde_json::from_value(json!({
-                "name": "Roms", "path": "/roms", "adapter": adapter, "system": "gba",
-                "preset": null, "saveDir": null
-            }))
-            .unwrap();
-            let t = target_from_input(input, None);
-            assert_eq!(t.system, "", "{adapter}");
-            validate_sync_target(&t).unwrap();
-        }
-        let lichii: TargetInput = serde_json::from_value(json!({
-            "name": "L", "path": "/l", "adapter": "lichii", "system": "",
-            "preset": null, "saveDir": null
-        }))
-        .unwrap();
-        let t = target_from_input(lichii, None);
-        assert_eq!(t.system, "switch");
-        validate_sync_target(&t).unwrap();
     }
 
     #[test]

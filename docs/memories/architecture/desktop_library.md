@@ -34,7 +34,9 @@
   submits. `useDetected` has `staleTime: Infinity` (one scan per app start, "Detect again"
   refetches). Adding or removing a source calls `refreshDetected`, since `alreadyAdded` follows the
   source list; `useDetected` selects only the not-yet-added ones. An unknown picked app is
-  `NotAnEmulator` → `invalid`, shown in the form.
+  `NotAnEmulator` → `invalid`, shown under `EmulatorAppPicker` (above the form). The form's
+  fields are `waystone_desktop::model::TargetInput` both ways: what `upsert_target` takes and what
+  a detection proposes (`target_from_input` builds the `SyncTarget`).
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).

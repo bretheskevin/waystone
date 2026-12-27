@@ -5,7 +5,7 @@
 
 use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
-use crate::model::{DetectedSource, ProposedTarget};
+use crate::model::{DetectedSource, TargetInput, target_from_input};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -78,10 +78,21 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
     log::info!("[detect] scan start os={:?}", env.os);
     let mut found: Vec<DetectedSource> = Vec::new();
     for kind in EmulatorKind::ALL {
+        let mut read_origins: Vec<Origin> = Vec::new();
         for cand in install_candidates(kind, env) {
+            if cand.origin != Origin::InstallDir && read_origins.contains(&cand.origin) {
+                log::info!(
+                    "[detect] {} candidate {} {}: skipped, the emulator reads an earlier one",
+                    kind.id(),
+                    cand.origin.id(),
+                    cand.path
+                );
+                continue;
+            }
             if !candidate_exists(&cand) {
                 continue;
             }
+            read_origins.push(cand.origin);
             match propose(&cand, env, config) {
                 Ok(d) => {
                     if found.iter().any(|f| same_folders(&f.target, &d.target)) {
@@ -102,9 +113,11 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
     found
 }
 
-/// Two proposals that would sync the same folders with the same layout.
-fn same_folders(a: &ProposedTarget, b: &ProposedTarget) -> bool {
-    (&a.adapter, &a.path, &a.save_dir) == (&b.adapter, &b.path, &b.save_dir)
+/// Two proposals that would sync the same folders with the same layout (two installs that
+/// point at no folder yet are not the same).
+fn same_folders(a: &TargetInput, b: &TargetInput) -> bool {
+    (!a.path.is_empty() || a.save_dir.is_some())
+        && (&a.adapter, &a.path, &a.save_dir) == (&b.adapter, &b.path, &b.save_dir)
 }
 
 /// The emulator `path` is (an executable, a `.app` bundle, an AppImage…) and where it saves.
@@ -283,13 +296,13 @@ fn no_rom_folder_note(from: &str) -> String {
 
 /// What one emulator's files yield, in core's path form.
 struct Found {
-    target: ProposedTarget,
+    target: TargetInput,
     rom_folders: Vec<String>,
     notes: Vec<String>,
 }
 
-fn rom_keyed(name: String, path: String, preset: &str, save_dir: Option<String>) -> ProposedTarget {
-    ProposedTarget {
+fn rom_keyed(name: String, path: String, preset: &str, save_dir: Option<String>) -> TargetInput {
+    TargetInput {
         name,
         path,
         adapter: "rom_keyed".into(),
@@ -299,8 +312,8 @@ fn rom_keyed(name: String, path: String, preset: &str, save_dir: Option<String>)
     }
 }
 
-fn mgba_target(name: String, path: String, system: SystemId) -> ProposedTarget {
-    ProposedTarget {
+fn mgba_target(name: String, path: String, system: SystemId) -> TargetInput {
+    TargetInput {
         name,
         path,
         adapter: "mgba".into(),
@@ -310,8 +323,8 @@ fn mgba_target(name: String, path: String, system: SystemId) -> ProposedTarget {
     }
 }
 
-fn lichii_target(name: String, data_dir: String) -> ProposedTarget {
-    ProposedTarget {
+fn lichii_target(name: String, data_dir: String) -> TargetInput {
+    TargetInput {
         name,
         path: data_dir,
         adapter: helpers::LICHII_ADAPTER.into(),
@@ -358,8 +371,12 @@ fn playlist_content(dir: &str) -> (usize, Vec<String>) {
     let mut lists = 0;
     let mut out = Vec::new();
     for d in [PathBuf::from(dir), Path::new(dir).join("builtin")] {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
+        let rd = match std::fs::read_dir(&d) {
+            Ok(rd) => rd,
+            Err(e) => {
+                log::info!("[detect] list playlists in {} failed: {e}", d.display());
+                continue;
+            }
         };
         let mut files: Vec<PathBuf> = rd
             .flatten()
@@ -432,22 +449,20 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
     })
 }
 
-/// The handheld system most of `recent` ROMs belong to (GBA when none).
+/// The handheld system most of `recent` ROMs belong to (`.gbc` ROMs are Game Boy ones), GBA when
+/// none or on a tie.
 fn mgba_system(recent: &[String]) -> SystemId {
-    let order = [SystemId::Gba, SystemId::Gbc, SystemId::Gb];
     let count = |s: SystemId| {
         recent
             .iter()
             .filter(|r| rom_system_for_file(file_name(r)).is_some_and(|rs| rs.system == s))
             .count()
     };
-    order
-        .iter()
-        .copied()
-        .rev()
-        .max_by_key(|s| count(*s))
-        .filter(|s| count(*s) > 0)
-        .unwrap_or(SystemId::Gba)
+    if count(SystemId::Gb) > count(SystemId::Gba) {
+        SystemId::Gb
+    } else {
+        SystemId::Gba
+    }
 }
 
 fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
@@ -548,7 +563,7 @@ fn default_proposal(
         kind.id(),
         target.save_dir.as_deref().unwrap_or(&target.path)
     );
-    let mut d = finish(
+    finish(
         kind,
         Origin::Default,
         origin_label(kind, Origin::Default, ""),
@@ -559,17 +574,7 @@ fn default_proposal(
             notes,
         },
         config,
-    );
-    d.save_count = None;
-    d
-}
-
-fn sync_target(t: &ProposedTarget) -> SyncTarget {
-    SyncTarget {
-        save_dir: t.save_dir.as_ref().map(PathBuf::from),
-        preset: t.preset.clone(),
-        ..SyncTarget::plain(&t.name, Path::new(&t.path), &t.adapter, &t.system)
-    }
+    )
 }
 
 /// Counts, flags and converts `found` to the DTO (display paths).
@@ -581,7 +586,7 @@ fn finish(
     found: Found,
     config: &WaystoneConfig,
 ) -> DetectedSource {
-    let t = sync_target(&found.target);
+    let t = target_from_input(found.target.clone(), None);
     let save_count = count_saves(kind, &t);
     let already_added = already_added(&t, config);
     let p = found.target;
@@ -591,7 +596,7 @@ fn finish(
         origin: origin.id().into(),
         origin_label,
         config_path: config_path.map(display),
-        target: ProposedTarget {
+        target: TargetInput {
             path: display(&p.path),
             save_dir: p.save_dir.as_deref().map(display),
             ..p
@@ -604,7 +609,12 @@ fn finish(
 }
 
 fn count_saves(kind: EmulatorKind, t: &SyncTarget) -> Option<usize> {
-    if t.path.as_os_str().is_empty() {
+    if !t.path.is_dir() {
+        log::info!(
+            "[detect] {} saves not counted: no folder at {:?}",
+            kind.id(),
+            t.path
+        );
         return None;
     }
     let counted = if helpers::is_rom_keyed(&t.adapter) {
@@ -715,7 +725,7 @@ mod tests {
 
     fn assert_valid(d: &DetectedSource) {
         assert!(!d.target.path.is_empty(), "{d:?}");
-        validate_sync_target(&sync_target(&d.target)).unwrap();
+        validate_sync_target(&target_from_input(d.target.clone(), None)).unwrap();
     }
 
     /// A Linux RetroArch whose cfg points at `~/.config/retroarch/{saves,playlists}`, with one GBA
@@ -1081,5 +1091,72 @@ mod tests {
         .unwrap();
         assert_eq!(d.emulator, "mgba");
         assert_eq!(d.origin, "default");
+    }
+
+    #[test]
+    fn only_the_config_file_an_install_reads_is_proposed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, old) = (tmp.path().join("ds"), tmp.path().join("old-ds"));
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        let cfg = tmp.path().join("home/.config/melonDS");
+        write(
+            &cfg.join("melonDS.toml"),
+            format!("LastROMFolder = \"{}\"\n", s(&new)).as_bytes(),
+        );
+        write(
+            &cfg.join("melonDS.ini"),
+            format!("LastROMFolder={}\n", s(&old)).as_bytes(),
+        );
+        write(
+            &tmp.path().join("home/.config/retroarch/retroarch.cfg"),
+            b"savefile_directory = \"/xdg-saves\"\n",
+        );
+        write(
+            &tmp.path().join("home/.retroarch.cfg"),
+            b"savefile_directory = \"/legacy-saves\"\n",
+        );
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        let configs: Vec<&str> = found
+            .iter()
+            .filter_map(|d| d.config_path.as_deref())
+            .collect();
+        assert_eq!(
+            configs,
+            [
+                s(&tmp.path().join("home/.config/retroarch/retroarch.cfg")),
+                s(&cfg.join("melonDS.toml"))
+            ]
+        );
+        assert_eq!(found[1].target.path, s(&new));
+    }
+
+    #[test]
+    fn two_installs_without_any_folder_are_both_proposed() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("home/.config/mgba/config.ini"), b"");
+        write(
+            &tmp.path()
+                .join("home/.var/app/io.mgba.mGBA/config/mgba/config.ini"),
+            b"",
+        );
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        let names: Vec<&str> = found.iter().map(|d| d.target.name.as_str()).collect();
+        assert_eq!(names, ["mGBA", "mGBA (Flatpak)"]);
+    }
+
+    #[test]
+    fn mgba_system_follows_most_recent_roms_and_prefers_gba_on_a_tie() {
+        let v = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(mgba_system(&[]), SystemId::Gba);
+        assert_eq!(
+            mgba_system(&v(&["/r/a.gb", "/r/b.gb", "/r/c.gba"])),
+            SystemId::Gb
+        );
+        assert_eq!(
+            mgba_system(&v(&["/r/a.gbc", "/r/b.gbc", "/r/c.gba"])),
+            SystemId::Gb
+        );
+        assert_eq!(mgba_system(&v(&["/r/a.gba", "/r/b.gbc"])), SystemId::Gba);
     }
 }

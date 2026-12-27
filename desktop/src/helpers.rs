@@ -34,6 +34,11 @@ pub fn is_lichii(adapter: &str) -> bool {
     adapter == LICHII_ADAPTER
 }
 
+/// `s` unless it is empty.
+pub fn non_empty(s: Option<String>) -> Option<String> {
+    s.filter(|v| !v.is_empty())
+}
+
 /// `a` and `b` are the same path as given, or resolve to the same existing path.
 pub fn same_path(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)

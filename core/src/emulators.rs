@@ -269,7 +269,10 @@ impl Candidates {
 
 /// Where `kind` keeps its config (or Lichii its data) on `env.os` when no executable was picked:
 /// the native per-user location first, then Flatpak and Snap (Linux), then the usual Windows
-/// install dirs (RetroArch, which reads `retroarch.cfg` next to its executable first).
+/// install dirs (RetroArch, which reads `retroarch.cfg` next to its executable first). Within
+/// one origin but [`Origin::InstallDir`] (each its own install), the emulator reads the first
+/// that exists: `melonDS.ini` only without `melonDS.toml`, `~/.retroarch.cfg` only without the
+/// XDG one.
 pub fn install_candidates(kind: EmulatorKind, env: &HostEnv) -> Vec<Candidate> {
     use EmulatorKind::*;
     use HostOs::*;

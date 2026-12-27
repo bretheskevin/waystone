@@ -104,7 +104,7 @@ const DETECTED: DetectedSource[] = [
     romFolders: ["/home/player/roms", "/home/player/Games/gba"],
     saveCount: 4,
     alreadyAdded: false,
-    notes: ["ROM folder taken from RetroArch's playlists."],
+    notes: [],
   },
   {
     emulator: "melonds",
@@ -116,7 +116,7 @@ const DETECTED: DetectedSource[] = [
     romFolders: [],
     saveCount: null,
     alreadyAdded: false,
-    notes: ["No ROM folder found: choose the folder with your .nds files."],
+    notes: ["No ROM folder in melonDS's recent games: choose the folder holding your ROMs."],
   },
 ];
 

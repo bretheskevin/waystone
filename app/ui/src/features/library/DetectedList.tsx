@@ -30,7 +30,7 @@ export function DetectedList({ items, rescanning, error, onPick, onRescan }: Pro
       ) : (
         <ul className="flex flex-col gap-1">
           {items.map((d) => (
-            <li key={`${d.emulator}/${d.origin}/${d.target.saveDir ?? d.target.path}`}>
+            <li key={`${d.emulator}/${d.configPath ?? d.origin}`}>
               <button
                 type="button"
                 onClick={() => onPick(d)}

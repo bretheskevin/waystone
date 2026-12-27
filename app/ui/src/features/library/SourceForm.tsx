@@ -9,7 +9,6 @@ import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
-import { reportFailure } from "@/lib/notify";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
 import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
@@ -24,12 +23,10 @@ type Props = {
   target: Target | null;
   // A detection that seeds a new source; the form is remounted to apply another one.
   initial?: DetectedSource;
-  // Set when adding: offers to recognize an emulator from its app.
-  onDetected?: (d: DetectedSource) => void;
   onDone: () => void;
 };
 
-export function SourceForm({ catalog, target, initial, onDetected, onDone }: Props) {
+export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const qc = useQueryClient();
   const id = useId();
   const seed = initial?.target ?? target;
@@ -41,7 +38,6 @@ export function SourceForm({ catalog, target, initial, onDetected, onDone }: Pro
   const [preset, setPreset] = useState(seed?.preset ?? NO_PRESET);
   const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
 
   const info = catalog.adapters.find((a) => a.id === adapter);
   const usesPresets = !!info?.usesPresets;
@@ -73,30 +69,6 @@ export function SourceForm({ catalog, target, initial, onDetected, onDone }: Pro
     },
   });
 
-  const pickApp = async () => {
-    if (!onDetected) return;
-    setInvalid(null);
-    setPicking(true);
-    try {
-      const app = await api.pickEmulatorApp();
-      if (!app) {
-        logUi("info", "detect: emulator app picker closed");
-        return;
-      }
-      onDetected(await api.detectFromExecutable(app));
-    } catch (err) {
-      const e = toCommandError(err);
-      if (e.code === "invalid") {
-        logUi("warn", `detect: executable not recognized: ${e.message}`);
-        setInvalid(errorMessage(e));
-      } else {
-        reportFailure("emulator app detection", e);
-      }
-    } finally {
-      setPicking(false);
-    }
-  };
-
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setInvalid(null);
@@ -112,14 +84,6 @@ export function SourceForm({ catalog, target, initial, onDetected, onDone }: Pro
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      {onDetected && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-caption text-muted-foreground">Not listed? Point to the emulator itself.</span>
-          <Button type="button" variant="outline" size="sm" onClick={pickApp} disabled={picking}>
-            Choose emulator app…
-          </Button>
-        </div>
-      )}
       {initial && <DetectedNote source={initial} />}
       <Field id={`${id}-name`} label="Name">
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
@@ -127,7 +91,7 @@ export function SourceForm({ catalog, target, initial, onDetected, onDone }: Pro
       <FolderField id={`${id}-path`} label="Folder" value={path} onChange={setPath} />
       {initial && initial.romFolders.length > 1 && (
         <div className="-mt-2 flex flex-col gap-1">
-          <span className="text-caption text-muted-foreground">Other ROM folders found</span>
+          <span className="text-caption text-muted-foreground">ROM folders found</span>
           <div className="flex flex-wrap gap-1">
             {initial.romFolders.map((f) => (
               <Button
