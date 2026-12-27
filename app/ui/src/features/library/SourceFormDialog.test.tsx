@@ -132,6 +132,21 @@ describe("SourceFormDialog", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
   });
 
+  it("clears a rejected app's error once a found emulator is picked", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([detected()]);
+    mockApi.pickEmulatorApp.mockResolvedValue("C:\\Windows\\notepad.exe");
+    mockApi.detectFromExecutable.mockRejectedValue({ code: "invalid", message: "notepad.exe is not an emulator." });
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Choose emulator app…" }));
+    await within(dialog).findByRole("alert");
+    await user.click(within(dialog).getByRole("button", { name: /RetroArch/ }));
+
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Folder")).toHaveValue("/home/player/roms");
+  });
+
   it("keeps an optional save folder empty for melonDS", async () => {
     const user = userEvent.setup();
     mockApi.sourceCatalog.mockResolvedValue(melonCatalog);

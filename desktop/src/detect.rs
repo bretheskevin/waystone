@@ -97,7 +97,7 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
             let Ok(d) = proposed else {
                 continue;
             };
-            if found.iter().any(|f| same_proposal(&f.target, &d.target)) {
+            if found.iter().any(|f| same_install(f, &d)) {
                 log::info!(
                     "[detect] {} via {} duplicates an earlier source: skipped",
                     kind.id(),
@@ -112,13 +112,14 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
     found
 }
 
-/// Two proposals that would sync the same folders (two installs that point at no folder yet are
-/// not the same).
-fn same_proposal(a: &TargetInput, b: &TargetInput) -> bool {
-    (!a.path.is_empty() || a.save_dir.is_some())
+/// Two installs of one emulator that would sync the same folders (two that point at no folder yet
+/// are not the same; two emulators sharing a ROM folder are both offered).
+fn same_install(a: &DetectedSource, b: &DetectedSource) -> bool {
+    a.emulator == b.emulator
+        && (!a.target.path.is_empty() || a.target.save_dir.is_some())
         && same_folders(
-            &target_from_input(a.clone(), None),
-            &target_from_input(b.clone(), None),
+            &target_from_input(a.target.clone(), None),
+            &target_from_input(b.target.clone(), None),
         )
 }
 
@@ -164,7 +165,11 @@ fn detect_from_executable_in(
             .map_or_else(|| path_str.clone(), |n| n.to_string_lossy().into_owned());
         return Err(NotAnEmulator::new(name).into());
     };
-    log::info!("[detect] executable {path_str}: recognized {}", kind.id());
+    log::info!(
+        "[detect] executable {path_str}: recognized {} (siblings={})",
+        kind.id(),
+        siblings.len()
+    );
     let mut notes = Vec::new();
     let candidates = executable_candidates(kind, &path_str, &siblings, env);
     for cand in &candidates {
@@ -1448,6 +1453,41 @@ mod tests {
         let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
         let names: Vec<&str> = found.iter().map(|d| d.target.name.as_str()).collect();
         assert_eq!(names, ["mGBA"]);
+    }
+
+    #[test]
+    fn two_emulators_on_one_rom_folder_are_both_proposed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nds = tmp.path().join("roms/nds");
+        write(&nds.join("a.nds"), b"rom");
+        write(
+            &tmp.path().join("home/.config/retroarch/retroarch.cfg"),
+            format!(
+                "savefile_directory = \":/saves\"\nrgui_browser_directory = \"{}\"\n",
+                s(&nds)
+            )
+            .as_bytes(),
+        );
+        write(
+            &tmp.path().join("home/.config/melonDS/melonDS.toml"),
+            format!("LastROMFolder = \"{}\"\n", s(&nds)).as_bytes(),
+        );
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        let proposed: Vec<(&str, &str, Option<&str>)> = found
+            .iter()
+            .map(|d| {
+                let t = &d.target;
+                (d.emulator.as_str(), t.path.as_str(), t.save_dir.as_deref())
+            })
+            .collect();
+        let nds = s(&nds);
+        assert_eq!(
+            proposed,
+            [
+                ("retroarch", nds.as_str(), None),
+                ("melonds", nds.as_str(), None)
+            ]
+        );
     }
 
     #[test]

@@ -35,8 +35,9 @@ export function AddSource({ catalog, onDone }: Props) {
         onPick={choose}
         onRescan={rescan}
       />
-      <EmulatorAppPicker onDetected={choose} />
-      <SourceForm key={seed} catalog={catalog} target={null} initial={initial} onDone={onDone} />
+      {/* Remounted with the form: a rejected app's error never outlives the next pick. */}
+      <EmulatorAppPicker key={`picker-${seed}`} onDetected={choose} />
+      <SourceForm key={`form-${seed}`} catalog={catalog} target={null} initial={initial} onDone={onDone} />
     </>
   );
 }
