@@ -33,7 +33,8 @@
   UI pre-fills `SourceForm` (remounted with a `key` + `initial`), nothing is added until the user
   submits. `useDetected` has `staleTime: Infinity` (one scan per app start, "Detect again"
   refetches). Adding or removing a source calls `refreshDetected`, since `alreadyAdded` follows the
-  source list; `useDetected` selects only the not-yet-added ones. An unknown picked app is
+  source list; `useDetected` selects only the not-yet-added ones. The banner's "Dismiss" lives in
+  `features/library/detectedBannerStore.ts` so it survives screen changes (reset in `renderWithClient`). An unknown picked app is
   `NotAnEmulator` → `invalid`, shown under `EmulatorAppPicker` (above the form). The form's
   fields are `waystone_desktop::model::TargetInput` both ways: what `upsert_target` takes and what
   a detection proposes (`target_from_input` builds the `SyncTarget`).

@@ -14,6 +14,9 @@ type Props = {
 
 // Emulators found on this PC; picking one only pre-fills the form below.
 export function DetectedList({ items, rescanning, error, onPick, onRescan }: Props) {
+  const emptyText = rescanning
+    ? "Looking for emulators"
+    : "No other emulator found. Pick a folder or the emulator's app below.";
   return (
     <section aria-label="Found on this PC" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
@@ -24,9 +27,7 @@ export function DetectedList({ items, rescanning, error, onPick, onRescan }: Pro
       </div>
       {error && <p className="text-caption text-destructive">Looking for emulators failed. {error}</p>}
       {items.length === 0 ? (
-        <p className="text-caption text-muted-foreground">
-          {rescanning ? "Looking for emulators" : "No other emulator found. Pick a folder or the emulator's app below."}
-        </p>
+        <p className="text-caption text-muted-foreground">{emptyText}</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {items.map((d) => (

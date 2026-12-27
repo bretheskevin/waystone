@@ -13,6 +13,15 @@ type Props = { open: boolean; target: Target | null; onOpenChange: (open: boolea
 export function SourceFormDialog({ open, target, onOpenChange }: Props) {
   const catalog = useCatalog();
   const onDone = () => onOpenChange(false);
+
+  const body = () => {
+    if (!catalog.data) {
+      return <p className="text-muted-foreground">{catalog.isError ? errorMessage(catalog.error) : "Loading"}</p>;
+    }
+    if (target) return <SourceForm key={target.id} catalog={catalog.data} target={target} onDone={onDone} />;
+    return <AddSource catalog={catalog.data} onDone={onDone} />;
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[520px]">
@@ -20,13 +29,7 @@ export function SourceFormDialog({ open, target, onOpenChange }: Props) {
           <DialogTitle>{target ? `Edit ${target.name}` : "Add source"}</DialogTitle>
           <DialogDescription>A source is a folder on this PC where a console tool or emulator keeps its saves.</DialogDescription>
         </DialogHeader>
-        {!catalog.data ? (
-          <p className="text-muted-foreground">{catalog.isError ? errorMessage(catalog.error) : "Loading"}</p>
-        ) : target ? (
-          <SourceForm key={target.id} catalog={catalog.data} target={target} onDone={onDone} />
-        ) : (
-          <AddSource catalog={catalog.data} onDone={onDone} />
-        )}
+        {body()}
       </DialogContent>
     </Dialog>
   );

@@ -1,13 +1,14 @@
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { logUi } from "@/lib/api";
 import { countOf } from "@/lib/format";
 import { useDetected } from "@/lib/queries";
+import { useDetectedBanner } from "./detectedBannerStore";
 
 // Suggests the emulators found on this PC that are no source yet; it never adds one itself.
 export function DetectedBanner({ onReview }: { onReview: () => void }) {
   const detected = useDetected();
-  const [dismissed, setDismissed] = useState(false);
+  const dismissed = useDetectedBanner((s) => s.dismissed);
+  const hide = useDetectedBanner((s) => s.dismiss);
   const found = detected.data?.length ?? 0;
   if (found === 0 || dismissed) return null;
 
@@ -18,7 +19,7 @@ export function DetectedBanner({ onReview }: { onReview: () => void }) {
 
   const dismiss = () => {
     logUi("info", "detect: banner dismissed");
-    setDismissed(true);
+    hide();
   };
 
   return (

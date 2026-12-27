@@ -49,6 +49,16 @@ describe("SourceFormDialog", () => {
     await waitFor(() => expect(mockApi.detectSources).toHaveBeenCalledTimes(2));
   });
 
+  it("says when looking for emulators failed and still offers the form", async () => {
+    mockApi.detectSources.mockRejectedValue({ code: "failed", message: "emulator detection: task panicked" });
+    const dialog = await renderAdd();
+
+    expect(
+      await within(dialog).findByText("Looking for emulators failed. emulator detection: task panicked"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Add source" })).toBeInTheDocument();
+  });
+
   it("offers the other ROM folders found", async () => {
     const user = userEvent.setup();
     mockApi.detectSources.mockResolvedValue([detected({ romFolders: ["/home/player/roms", "/media/games/gba"] })]);

@@ -95,7 +95,7 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
             read_origins.push(cand.origin);
             match propose(&cand, env, config) {
                 Ok(d) => {
-                    if found.iter().any(|f| same_folders(&f.target, &d.target)) {
+                    if found.iter().any(|f| same_proposal(&f.target, &d.target)) {
                         log::info!(
                             "[detect] {} via {} duplicates an earlier source: skipped",
                             kind.id(),
@@ -113,11 +113,27 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
     found
 }
 
-/// Two proposals that would sync the same folders with the same layout (two installs that
-/// point at no folder yet are not the same).
-fn same_folders(a: &TargetInput, b: &TargetInput) -> bool {
+/// Two proposals that would sync the same folders (two installs that point at no folder yet are
+/// not the same).
+fn same_proposal(a: &TargetInput, b: &TargetInput) -> bool {
     (!a.path.is_empty() || a.save_dir.is_some())
-        && (&a.adapter, &a.path, &a.save_dir) == (&b.adapter, &b.path, &b.save_dir)
+        && same_folders(
+            &target_from_input(a.clone(), None),
+            &target_from_input(b.clone(), None),
+        )
+}
+
+/// `a` and `b` sync the same folders with the same layout (a save dir only counts for a
+/// rom-keyed source).
+fn same_folders(a: &SyncTarget, b: &SyncTarget) -> bool {
+    a.adapter == b.adapter
+        && helpers::same_path(&a.path, &b.path)
+        && (!helpers::is_rom_keyed(&a.adapter)
+            || match (&a.save_dir, &b.save_dir) {
+                (None, None) => true,
+                (Some(x), Some(y)) => helpers::same_path(x, y),
+                _ => false,
+            })
 }
 
 /// The emulator `path` is (an executable, a `.app` bundle, an AppImage…) and where it saves.
@@ -671,16 +687,7 @@ fn lichii_title_count(data_dir: &Path) -> Result<usize> {
 
 /// A configured target syncs the same folders already.
 fn already_added(t: &SyncTarget, config: &WaystoneConfig) -> bool {
-    config.targets.iter().any(|c| {
-        c.adapter == t.adapter
-            && helpers::same_path(&c.path, &t.path)
-            && (!helpers::is_rom_keyed(&t.adapter)
-                || match (&c.save_dir, &t.save_dir) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) => helpers::same_path(a, b),
-                    _ => false,
-                })
-    })
+    config.targets.iter().any(|c| same_folders(c, t))
 }
 
 #[cfg(test)]
@@ -1143,6 +1150,28 @@ mod tests {
         let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
         let names: Vec<&str> = found.iter().map(|d| d.target.name.as_str()).collect();
         assert_eq!(names, ["mGBA", "mGBA (Flatpak)"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_install_on_the_same_folders_is_proposed_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saves = tmp.path().join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let link = tmp.path().join("saves-link");
+        std::os::unix::fs::symlink(&saves, &link).unwrap();
+        write(
+            &tmp.path().join("home/.config/mgba/config.ini"),
+            format!("[ports.qt]\nsavegamePath={}\n", s(&saves)).as_bytes(),
+        );
+        write(
+            &tmp.path()
+                .join("home/.var/app/io.mgba.mGBA/config/mgba/config.ini"),
+            format!("[ports.qt]\nsavegamePath={}\n", s(&link)).as_bytes(),
+        );
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        let names: Vec<&str> = found.iter().map(|d| d.target.name.as_str()).collect();
+        assert_eq!(names, ["mGBA"]);
     }
 
     #[test]

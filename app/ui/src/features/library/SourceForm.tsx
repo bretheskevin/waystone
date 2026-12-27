@@ -14,6 +14,7 @@ import { systemLabel } from "@/lib/systems";
 import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
 import { DetectedNote } from "./DetectedNote";
 import { FolderField } from "./FolderField";
+import { RomFolderChoices } from "./RomFolderChoices";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
@@ -89,26 +90,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <FolderField id={`${id}-path`} label="Folder" value={path} onChange={setPath} />
-      {initial && initial.romFolders.length > 1 && (
-        <div className="-mt-2 flex flex-col gap-1">
-          <span className="text-caption text-muted-foreground">ROM folders found</span>
-          <div className="flex flex-wrap gap-1">
-            {initial.romFolders.map((f) => (
-              <Button
-                key={f}
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-pressed={f === path}
-                className="font-mono"
-                onClick={() => setPath(f)}
-              >
-                {f}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
+      {initial && <RomFolderChoices folders={initial.romFolders} selected={path} onSelect={setPath} />}
       <Field id={`${id}-adapter`} label="Save layout">
         <OptionSelect id={`${id}-adapter`} value={adapter} onChange={setAdapter} options={adapterOptions} />
       </Field>
