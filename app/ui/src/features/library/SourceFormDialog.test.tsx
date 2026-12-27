@@ -1,0 +1,197 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { catalog, detected, mockApi, resetApi, target } from "@/test/api-mock";
+import { renderWithClient } from "@/test/render";
+import type { SourceCatalog } from "@/lib/types";
+import { SourceFormDialog } from "./SourceFormDialog";
+
+vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule);
+
+beforeEach(() => resetApi());
+
+const melonCatalog: SourceCatalog = {
+  ...catalog,
+  presets: [...catalog.presets, { id: "melonds", label: "melonDS", needsSaveDir: false }],
+};
+
+const melonDS = detected(
+  { emulator: "melonds", emulatorLabel: "melonDS", origin: "default", originLabel: "Default location", configPath: null },
+  { name: "melonDS", path: "/home/player/roms/nds", preset: "melonds", saveDir: null },
+);
+
+function renderAdd() {
+  renderWithClient(<SourceFormDialog open target={null} onOpenChange={() => {}} />);
+  return screen.findByRole("dialog");
+}
+
+describe("SourceFormDialog", () => {
+  it("lists what was found with its save count", async () => {
+    mockApi.detectSources.mockResolvedValue([
+      detected({ saveCount: 1 }),
+      detected({ emulator: "mgba", emulatorLabel: "mGBA", saveCount: null }, { name: "mGBA", path: "" }),
+      detected({ emulator: "lichii", emulatorLabel: "Lichii", alreadyAdded: true }),
+      detected({ emulator: "melonds", emulatorLabel: "melonDS", saveCount: null }, { name: "melonDS", path: "/nds" }),
+    ]);
+    const dialog = await renderAdd();
+
+    expect(await within(dialog).findByRole("button", { name: /RetroArch.*1 save$/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /mGBA.*Choose a ROM folder/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /melonDS.*Saves not counted/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /Lichii/ })).not.toBeInTheDocument();
+  });
+
+  it("detects again on demand", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([detected()]);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Detect again" }));
+
+    await waitFor(() => expect(mockApi.detectSources).toHaveBeenCalledTimes(2));
+  });
+
+  it("says when looking for emulators failed and still offers the form", async () => {
+    mockApi.detectSources.mockRejectedValue({ code: "failed", message: "emulator detection: task panicked" });
+    const dialog = await renderAdd();
+
+    expect(
+      await within(dialog).findByText("Looking for emulators failed. emulator detection: task panicked"),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/No other emulator found/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Add source" })).toBeInTheDocument();
+  });
+
+  it("says when a picked emulator app is synced by a source already", async () => {
+    const user = userEvent.setup();
+    mockApi.pickEmulatorApp.mockResolvedValue("/opt/retroarch");
+    mockApi.detectFromExecutable.mockResolvedValue(detected({ alreadyAdded: true }));
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Choose emulator app…" }));
+
+    expect(await within(dialog).findByText("One of your sources already syncs these saves.")).toBeInTheDocument();
+  });
+
+  it("offers the other ROM folders found", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([detected({ romFolders: ["/home/player/roms", "/media/games/gba"] })]);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: /RetroArch/ }));
+    await user.click(within(dialog).getByRole("button", { name: "/media/games/gba" }));
+
+    expect(within(dialog).getByLabelText("Folder")).toHaveValue("/media/games/gba");
+    expect(within(dialog).getByRole("button", { name: "/media/games/gba" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByLabelText("Emulator save folder")).toHaveValue("/home/player/.config/retroarch/saves");
+  });
+
+  it("moves a save folder that is the ROM folder along with it", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([
+      detected({ romFolders: ["/home/player/roms", "/media/games/gba"] }, { saveDir: "/home/player/roms" }),
+    ]);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: /RetroArch/ }));
+    await user.click(within(dialog).getByRole("button", { name: "/media/games/gba" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+    await waitFor(() =>
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ path: "/media/games/gba", saveDir: "/media/games/gba" }),
+      ),
+    );
+  });
+
+  it("recognizes a picked emulator app and fills the form", async () => {
+    const user = userEvent.setup();
+    mockApi.sourceCatalog.mockResolvedValue(melonCatalog);
+    mockApi.pickEmulatorApp.mockResolvedValue("/opt/melonDS/melonDS");
+    mockApi.detectFromExecutable.mockResolvedValue(melonDS);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Choose emulator app…" }));
+
+    expect(mockApi.detectFromExecutable).toHaveBeenCalledWith("/opt/melonDS/melonDS");
+    expect(await within(dialog).findByText("Found melonDS: Default location")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("melonDS");
+    expect(within(dialog).getByLabelText("Folder")).toHaveValue("/home/player/roms/nds");
+  });
+
+  it("says when the picked app is not an emulator Waystone knows", async () => {
+    const user = userEvent.setup();
+    const message = "notepad.exe is not an emulator Waystone knows. Supported: RetroArch, mGBA, melonDS, Lichii.";
+    mockApi.pickEmulatorApp.mockResolvedValue("C:\\Windows\\notepad.exe");
+    mockApi.detectFromExecutable.mockRejectedValue({ code: "invalid", message });
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Choose emulator app…" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
+  });
+
+  it("clears a rejected app's error once a found emulator is picked", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([detected()]);
+    mockApi.pickEmulatorApp.mockResolvedValue("C:\\Windows\\notepad.exe");
+    mockApi.detectFromExecutable.mockRejectedValue({ code: "invalid", message: "notepad.exe is not an emulator." });
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Choose emulator app…" }));
+    await within(dialog).findByRole("alert");
+    await user.click(within(dialog).getByRole("button", { name: /RetroArch/ }));
+
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Folder")).toHaveValue("/home/player/roms");
+  });
+
+  it("keeps an optional save folder empty for melonDS", async () => {
+    const user = userEvent.setup();
+    mockApi.sourceCatalog.mockResolvedValue(melonCatalog);
+    mockApi.detectSources.mockResolvedValue([melonDS]);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: /melonDS/ }));
+    expect(
+      within(dialog).getByLabelText("Emulator save folder (optional, empty = next to the ROMs)"),
+    ).toHaveValue("");
+    await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+    await waitFor(() =>
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(null, expect.objectContaining({ preset: "melonds", saveDir: null })),
+    );
+  });
+
+  it("sends an optional save folder that was filled in", async () => {
+    const user = userEvent.setup();
+    mockApi.sourceCatalog.mockResolvedValue(melonCatalog);
+    mockApi.detectSources.mockResolvedValue([melonDS]);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: /melonDS/ }));
+    await user.type(
+      within(dialog).getByLabelText("Emulator save folder (optional, empty = next to the ROMs)"),
+      "/home/player/melon-saves",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+    await waitFor(() =>
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ preset: "melonds", saveDir: "/home/player/melon-saves" }),
+      ),
+    );
+  });
+
+  it("offers no detection when a source is edited", async () => {
+    mockApi.detectSources.mockResolvedValue([detected()]);
+    renderWithClient(<SourceFormDialog open target={target()} onOpenChange={() => {}} />);
+    const dialog = await screen.findByRole("dialog");
+
+    await within(dialog).findByRole("button", { name: "Save source" });
+    expect(within(dialog).queryByText("Found on this PC")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Choose emulator app…" })).not.toBeInTheDocument();
+  });
+});

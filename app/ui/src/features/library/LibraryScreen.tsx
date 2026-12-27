@@ -13,6 +13,7 @@ import { refreshLibrary, useScans, useTargets } from "@/lib/queries";
 import { findTarget, scanRows } from "@/lib/scans";
 import type { SaveRow, Target } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DetectedBanner } from "./DetectedBanner";
 import { DetailPanel } from "./DetailPanel";
 import { GameTile } from "./GameTile";
 import { primaryAction } from "./primaryAction";
@@ -111,8 +112,9 @@ export function LibraryScreen({ onNavigate }: Props) {
   const sourcesKnown = targets.isSuccess;
   const noSources = sourcesKnown && targetList.length === 0;
   const loading = sourcesKnown && !noSources && scans.isPending;
+  const openAdd = () => setForm({ open: true, target: null });
   const addSourceButton = (
-    <Button variant="outline" onClick={() => setForm({ open: true, target: null })}>
+    <Button variant="outline" onClick={openAdd}>
       Add source
     </Button>
   );
@@ -186,6 +188,7 @@ export function LibraryScreen({ onNavigate }: Props) {
 
       <div className="flex min-h-0 flex-1">
         <section aria-label="Games" className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
+          <DetectedBanner onReview={openAdd} />
           {scanErrors.map((s) => (
             <p key={s.targetId} className="mb-4 text-caption text-destructive">
               {findTarget(targetList, s.targetId)?.name ?? "A source"} could not be scanned: {s.error}

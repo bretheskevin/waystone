@@ -1,5 +1,14 @@
 import { vi } from "vitest";
-import type { AppInfo, SaveRow, Settings, SourceCatalog, Target, TargetScan } from "@/lib/types";
+import type {
+  AppInfo,
+  DetectedSource,
+  SaveRow,
+  Settings,
+  SourceCatalog,
+  Target,
+  TargetInput,
+  TargetScan,
+} from "@/lib/types";
 
 export const appInfo = (over: Partial<AppInfo> = {}): AppInfo => ({
   version: "0.8.0",
@@ -20,6 +29,28 @@ export const target = (over: Partial<Target> = {}): Target => ({
   system: "gba",
   preset: "retroarch",
   saveDir: "/saves",
+  ...over,
+});
+
+export const detected = (over: Partial<DetectedSource> = {}, targetOver: Partial<TargetInput> = {}): DetectedSource => ({
+  emulator: "retroarch",
+  emulatorLabel: "RetroArch",
+  origin: "config",
+  originLabel: "RetroArch's settings (retroarch.cfg)",
+  configPath: "/home/player/.config/retroarch/retroarch.cfg",
+  target: {
+    name: "RetroArch",
+    path: "/home/player/roms",
+    adapter: "rom_keyed",
+    system: "",
+    preset: "retroarch",
+    saveDir: "/home/player/.config/retroarch/saves",
+    ...targetOver,
+  },
+  romFolders: ["/home/player/roms"],
+  saveCount: 3,
+  alreadyAdded: false,
+  notes: [],
   ...over,
 });
 
@@ -92,6 +123,9 @@ export function makeApi() {
     gameArt: vi.fn().mockResolvedValue(null),
     openPath: vi.fn().mockResolvedValue(undefined),
     pickFolder: vi.fn().mockResolvedValue(null),
+    detectSources: vi.fn().mockResolvedValue([] as DetectedSource[]),
+    pickEmulatorApp: vi.fn().mockResolvedValue(null as string | null),
+    detectFromExecutable: vi.fn().mockResolvedValue(detected()),
     logUi: vi.fn().mockResolvedValue(undefined),
     listen: vi.fn().mockResolvedValue(() => {}),
     checkUpdate: vi.fn().mockResolvedValue({ available: false, currentVersion: "0.8.0" }),

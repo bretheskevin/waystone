@@ -14,7 +14,7 @@ import { useSelection } from "@/features/shell/selection";
 import { SYNC_MODES, useSyncStore, useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { reportFailure } from "@/lib/notify";
-import { keys, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
+import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { conflictsWithoutTarget, scansWithoutTarget, shiftedTargetId } from "@/lib/scans";
 import type { ConflictScan, SaveRow, Target, TargetScan } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -52,6 +52,7 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
       qc.setQueryData<ConflictScan>(keys.conflicts, (old) => old && { ...old, conflicts: conflictsWithoutTarget(old.conflicts, t.id) });
       running.forEach((queryKey) => qc.invalidateQueries({ queryKey }));
       resetPerTargetCaches(qc);
+      refreshDetected(qc);
       useSelection.getState().targetRemoved(t.id);
       if (active !== "all") onChange(shiftedTargetId(active, t.id) ?? "all");
       toast.success(`Removed ${t.name}.`);

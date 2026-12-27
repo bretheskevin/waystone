@@ -44,8 +44,11 @@ impl CmdError {
 impl From<anyhow::Error> for CmdError {
     fn from(e: anyhow::Error) -> Self {
         use waystone_desktop::cli_session::Offline;
+        use waystone_desktop::detect::NotAnEmulator;
         use waystone_desktop::vault_ops::{PASSPHRASE_REQUIRED, VaultExists};
-        let code = if e.downcast_ref::<VaultExists>().is_some() {
+        let code = if e.downcast_ref::<NotAnEmulator>().is_some() {
+            ErrorCode::Invalid
+        } else if e.downcast_ref::<VaultExists>().is_some() {
             ErrorCode::VaultExists
         } else if e.chain().any(|c| c.to_string() == PASSPHRASE_REQUIRED) {
             ErrorCode::PassphraseRequired
@@ -70,6 +73,7 @@ mod tests {
     use anyhow::Context;
     use serde_json::json;
     use waystone_desktop::cli_session::Offline;
+    use waystone_desktop::detect::NotAnEmulator;
     use waystone_desktop::net_status::NoInternetReason;
     use waystone_desktop::vault_ops::{PASSPHRASE_REQUIRED, VAULT_EXISTS, VaultExists};
 
@@ -97,6 +101,14 @@ mod tests {
         let c = CmdError::from(e);
         assert_eq!(c.code, ErrorCode::Offline);
         assert!(c.message.contains("Can't reach your Waystone server."));
+    }
+
+    #[test]
+    fn an_unknown_executable_maps_to_invalid_with_its_message() {
+        let e = anyhow::Error::from(NotAnEmulator::new("notepad.exe"));
+        let message = e.to_string();
+        let c = CmdError::from(e);
+        assert_eq!(c, CmdError::invalid(message));
     }
 
     #[test]

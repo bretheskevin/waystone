@@ -36,6 +36,11 @@ export function formatBytes(bytes: number): string {
   return `${v.toFixed(1)} ${units[i]}`;
 }
 
+// "1 save", "3 saves": `word` takes an "s" for any count but one.
+export function countOf(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
 export function shortHash(hash: string): string {
   return hash.slice(0, 8);
 }

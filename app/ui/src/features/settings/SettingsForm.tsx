@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { api, logUi } from "@/lib/api";
-import { errorMessage, toCommandError } from "@/lib/errors";
 import { NO_SIGN_IN_HINT } from "@/lib/hints";
+import { reportRejection } from "@/lib/notify";
 import { keys } from "@/lib/queries";
 import type { Settings, SettingsEffect } from "@/lib/types";
 
@@ -53,12 +53,7 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
         toast.success(EFFECT_TOAST[effect]);
       }
     },
-    onError: (err) => {
-      const e = toCommandError(err);
-      logUi("warn", `settings save failed (code=${e.code}): ${e.message}`);
-      if (e.code === "invalid") setInvalid(errorMessage(e));
-      else toast.error(errorMessage(e));
-    },
+    onError: (err) => reportRejection("settings save failed", err, setInvalid),
   });
 
   const submit = (e: FormEvent) => {

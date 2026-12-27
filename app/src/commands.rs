@@ -13,13 +13,15 @@ use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig, validate_sync_target};
+use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{
-    ConflictEntry, HistoryView, SetupOutcome, SnapshotView, SourceCatalog, TargetScan,
+    ConflictEntry, DetectedSource, HistoryView, SetupOutcome, SnapshotView, SourceCatalog,
+    TargetInput, TargetScan, target_from_input,
 };
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
 use waystone_desktop::sync_run::{RunMode, Selection};
-use waystone_desktop::{SessionCreds, actions, cli_session, helpers, keychain, vault_ops};
+use waystone_desktop::{SessionCreds, actions, cli_session, keychain, vault_ops};
 use zeroize::Zeroize;
 
 type CmdResult<T> = Result<T, CmdError>;
@@ -81,17 +83,6 @@ pub struct UnlockInfo {
 #[serde(rename_all = "camelCase")]
 pub struct TargetView {
     pub id: usize,
-    pub name: String,
-    pub path: String,
-    pub adapter: String,
-    pub system: String,
-    pub preset: Option<String>,
-    pub save_dir: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TargetInput {
     pub name: String,
     pub path: String,
     pub adapter: String,
@@ -239,28 +230,6 @@ pub fn target_views(targets: &[SyncTarget]) -> Vec<TargetView> {
         .collect()
 }
 
-/// The target `input` describes; an edit keeps the per-target data the form does not show
-/// (`titles`).
-/// ROM-keyed adapters have no system (the form sends ""); an adapter tied to one system gets it.
-pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> SyncTarget {
-    let system = if helpers::is_rom_keyed(&input.adapter) {
-        String::new()
-    } else if let Some(fixed) = helpers::fixed_system(&input.adapter) {
-        fixed.to_string()
-    } else {
-        input.system
-    };
-    SyncTarget {
-        name: input.name.trim().to_string(),
-        path: PathBuf::from(input.path),
-        adapter: input.adapter,
-        system,
-        save_dir: non_empty(input.save_dir).map(PathBuf::from),
-        preset: non_empty(input.preset),
-        titles: existing.map(|t| t.titles.clone()).unwrap_or_default(),
-    }
-}
-
 fn no_source(id: usize) -> CmdError {
     CmdError::not_found(format!("No source #{id}."))
 }
@@ -355,10 +324,6 @@ pub fn truncate_chars(message: &str, max: usize) -> &str {
     }
 }
 
-fn non_empty(s: Option<String>) -> Option<String> {
-    s.filter(|v| !v.is_empty())
-}
-
 // ---------- logging helpers ----------
 
 fn done<T>(cmd: &str, result: CmdResult<T>, detail: impl FnOnce(&T) -> String) -> CmdResult<T> {
@@ -371,6 +336,27 @@ fn done<T>(cmd: &str, result: CmdResult<T>, detail: impl FnOnce(&T) -> String) -
 
 fn ok_unit(_: &()) -> String {
     "ok".into()
+}
+
+/// `f` on a blocking thread; a task that panicked or was cancelled fails as `what`.
+async fn run_blocking<T: Send + 'static>(
+    what: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> CmdResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| CmdError::from(anyhow::anyhow!("{what}: {e}")))
+}
+
+/// A dialog's pick as a local path; one that is not (a mobile content URI) is logged and dropped.
+fn picked_path(picked: Option<tauri_plugin_dialog::FilePath>, what: &str) -> Option<String> {
+    picked
+        .and_then(|p| {
+            p.into_path()
+                .inspect_err(|e| log::warn!("[ui] picked {what} is not a local path: {e}"))
+                .ok()
+        })
+        .map(|p: PathBuf| p.display().to_string())
 }
 
 async fn require_session(state: &AppState) -> CmdResult<HeldSession> {
@@ -1015,10 +1001,10 @@ pub async fn game_art(
             return Ok(hit);
         }
         let (blocking_target, key) = (target.clone(), group_key.clone());
-        let png =
-            tokio::task::spawn_blocking(move || actions::nds_icon_png(&blocking_target, &key))
-                .await
-                .map_err(|e| CmdError::from(anyhow::anyhow!("icon task: {e}")))??;
+        let png = run_blocking("icon task", move || {
+            actions::nds_icon_png(&blocking_target, &key)
+        })
+        .await??;
         let url = png.as_deref().map(png_data_url);
         state.cache_art(&target, &group_key, url.clone());
         Ok(url)
@@ -1052,20 +1038,62 @@ pub fn check_folder(path: &str) -> CmdResult<()> {
 pub async fn pick_folder(app: AppHandle) -> CmdResult<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     log::info!("[ui] cmd pick_folder");
-    let result = tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .blocking_pick_folder()
-            .and_then(|p| {
-                p.into_path()
-                    .inspect_err(|e| log::warn!("[ui] picked folder is not a local path: {e}"))
-                    .ok()
-            })
-            .map(|p: PathBuf| p.display().to_string())
+    let result = run_blocking("folder picker", move || {
+        picked_path(app.dialog().file().blocking_pick_folder(), "folder")
+    })
+    .await;
+    done("pick_folder", result, |p| format!("picked={}", p.is_some()))
+}
+
+#[tauri::command]
+pub async fn detect_sources(state: State<'_, AppState>) -> CmdResult<Vec<DetectedSource>> {
+    log::info!("[ui] cmd detect_sources");
+    let config = state.config.lock().await.clone();
+    let result = run_blocking("emulator detection", move || {
+        waystone_desktop::detect_installed(&config)
+    })
+    .await;
+    done("detect_sources", result, |found| {
+        let fresh = found.iter().filter(|d| !d.already_added).count();
+        format!("found={}, new={fresh}", found.len())
+    })
+}
+
+#[tauri::command]
+pub async fn pick_emulator_app(app: AppHandle) -> CmdResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    log::info!("[ui] cmd pick_emulator_app");
+    let result = run_blocking("emulator app picker", move || {
+        let mut dialog = app.dialog().file();
+        if cfg!(windows) {
+            dialog = dialog.add_filter("Applications", &["exe"]);
+        }
+        picked_path(dialog.blocking_pick_file(), "app")
+    })
+    .await;
+    done("pick_emulator_app", result, |p| {
+        format!("picked={}", p.is_some())
+    })
+}
+
+#[tauri::command]
+pub async fn detect_from_executable(
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<DetectedSource> {
+    log::info!("[ui] cmd detect_from_executable path={path}");
+    let config = state.config.lock().await.clone();
+    let result = run_blocking("emulator detection", move || {
+        waystone_desktop::detect_from_executable(std::path::Path::new(&path), &config)
     })
     .await
-    .map_err(|e| CmdError::from(anyhow::anyhow!("folder picker: {e}")));
-    done("pick_folder", result, |p| format!("picked={}", p.is_some()))
+    .and_then(|r| r.map_err(CmdError::from));
+    done("detect_from_executable", result, |d| {
+        format!(
+            "emulator={} origin={} saves={:?}",
+            d.emulator, d.origin, d.save_count
+        )
+    })
 }
 
 #[tauri::command]
@@ -1202,55 +1230,6 @@ mod tests {
         let v = serde_json::to_value(target_view(0, &plain)).unwrap();
         assert_eq!(v["preset"], serde_json::Value::Null);
         assert_eq!(v["saveDir"], serde_json::Value::Null);
-    }
-
-    #[test]
-    fn target_input_builds_a_target_and_keeps_titles_on_edit() {
-        let input: TargetInput = serde_json::from_value(json!({
-            "name": "Lichii", "path": "/l", "adapter": "lichii", "system": "switch",
-            "preset": null, "saveDir": ""
-        }))
-        .unwrap();
-        let fresh = target_from_input(input.clone(), None);
-        assert_eq!(
-            fresh,
-            SyncTarget::plain("Lichii", Path::new("/l"), "lichii", "switch")
-        );
-        let mut old = fresh.clone();
-        old.titles.insert("0100".into(), "Game".into());
-        let edited = target_from_input(input, Some(&old));
-        assert_eq!(edited.titles.get("0100").map(String::as_str), Some("Game"));
-
-        let with_dir: TargetInput = serde_json::from_value(json!({
-            "name": "R", "path": "/r", "adapter": "rom_keyed", "system": "",
-            "preset": "retroarch", "saveDir": "/s"
-        }))
-        .unwrap();
-        let t = target_from_input(with_dir, None);
-        assert_eq!(t.save_dir.as_deref(), Some(Path::new("/s")));
-        assert_eq!(t.preset.as_deref(), Some("retroarch"));
-    }
-
-    #[test]
-    fn rom_keyed_adapters_ignore_the_submitted_system_and_validate() {
-        for adapter in ["rom_keyed", "twilight"] {
-            let input: TargetInput = serde_json::from_value(json!({
-                "name": "Roms", "path": "/roms", "adapter": adapter, "system": "gba",
-                "preset": null, "saveDir": null
-            }))
-            .unwrap();
-            let t = target_from_input(input, None);
-            assert_eq!(t.system, "", "{adapter}");
-            validate_sync_target(&t).unwrap();
-        }
-        let lichii: TargetInput = serde_json::from_value(json!({
-            "name": "L", "path": "/l", "adapter": "lichii", "system": "",
-            "preset": null, "saveDir": null
-        }))
-        .unwrap();
-        let t = target_from_input(lichii, None);
-        assert_eq!(t.system, "switch");
-        validate_sync_target(&t).unwrap();
     }
 
     #[test]

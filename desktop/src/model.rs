@@ -1,9 +1,10 @@
 //! Serializable views the GUI renders (camelCase JSON); built by `crate::actions`.
 
-use crate::config::{KNOWN_ADAPTERS, KNOWN_SYSTEMS};
+use crate::config::{KNOWN_ADAPTERS, KNOWN_SYSTEMS, SyncTarget};
 use crate::helpers;
 use crate::presets::PRESETS;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use zeroize::Zeroize;
 
 /// Sync state of one save or target, as `{"kind": ..., "message"?: ...}`.
@@ -143,6 +144,60 @@ pub struct SourceCatalog {
     pub adapters: Vec<AdapterInfo>,
     pub systems: Vec<String>,
     pub presets: Vec<PresetInfo>,
+}
+
+/// A source's editable fields: what the source form sends, and what a detected emulator
+/// proposes to pre-fill it (`path` `""` when no ROM folder was found).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInput {
+    pub name: String,
+    pub path: String,
+    pub adapter: String,
+    pub system: String,
+    pub preset: Option<String>,
+    pub save_dir: Option<String>,
+}
+
+/// The target `input` describes; an edit keeps the per-target data the form does not show
+/// (`titles`).
+/// ROM-keyed adapters have no system (the form sends ""); an adapter tied to one system gets it.
+pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> SyncTarget {
+    let system = if helpers::is_rom_keyed(&input.adapter) {
+        String::new()
+    } else if let Some(fixed) = helpers::fixed_system(&input.adapter) {
+        fixed.to_string()
+    } else {
+        input.system
+    };
+    SyncTarget {
+        name: input.name.trim().to_string(),
+        path: PathBuf::from(input.path),
+        adapter: input.adapter,
+        system,
+        save_dir: helpers::non_empty(input.save_dir).map(PathBuf::from),
+        preset: helpers::non_empty(input.preset),
+        titles: existing.map(|t| t.titles.clone()).unwrap_or_default(),
+    }
+}
+
+/// An emulator found on this PC (`crate::detect`), offered as a source to confirm or edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedSource {
+    pub emulator: String,
+    pub emulator_label: String,
+    pub origin: String,
+    pub origin_label: String,
+    /// The config file or data dir it was read from.
+    pub config_path: Option<String>,
+    pub target: TargetInput,
+    /// Existing ROM folder suggestions, best first.
+    pub rom_folders: Vec<String>,
+    /// None when it cannot be counted (no folder yet, or an unreadable one).
+    pub save_count: Option<usize>,
+    pub already_added: bool,
+    pub notes: Vec<String>,
 }
 
 /// Human label of an adapter id; an adapter without one shows its id.
@@ -340,8 +395,102 @@ mod tests {
     }
 
     #[test]
+    fn detected_source_serializes_camel_case() {
+        let d = DetectedSource {
+            emulator: "retroarch".into(),
+            emulator_label: "RetroArch".into(),
+            origin: "config".into(),
+            origin_label: "RetroArch's settings (retroarch.cfg)".into(),
+            config_path: Some("/h/.config/retroarch/retroarch.cfg".into()),
+            target: TargetInput {
+                name: "RetroArch".into(),
+                path: "/roms/gba".into(),
+                adapter: "rom_keyed".into(),
+                system: String::new(),
+                preset: Some("retroarch".into()),
+                save_dir: Some("/h/.config/retroarch/saves".into()),
+            },
+            rom_folders: vec!["/roms/gba".into()],
+            save_count: Some(1),
+            already_added: false,
+            notes: vec![],
+        };
+        assert_eq!(
+            serde_json::to_value(d).unwrap(),
+            json!({
+                "emulator": "retroarch",
+                "emulatorLabel": "RetroArch",
+                "origin": "config",
+                "originLabel": "RetroArch's settings (retroarch.cfg)",
+                "configPath": "/h/.config/retroarch/retroarch.cfg",
+                "target": {
+                    "name": "RetroArch",
+                    "path": "/roms/gba",
+                    "adapter": "rom_keyed",
+                    "system": "",
+                    "preset": "retroarch",
+                    "saveDir": "/h/.config/retroarch/saves"
+                },
+                "romFolders": ["/roms/gba"],
+                "saveCount": 1,
+                "alreadyAdded": false,
+                "notes": []
+            })
+        );
+    }
+
+    #[test]
     fn unknown_adapter_label_falls_back_to_its_id() {
         assert_eq!(adapter_label("brand_new"), "brand_new");
         assert_eq!(adapter_label("checkpoint"), "Checkpoint (3DS)");
+    }
+
+    #[test]
+    fn target_input_builds_a_target_and_keeps_titles_on_edit() {
+        let input: TargetInput = serde_json::from_value(json!({
+            "name": "Lichii", "path": "/l", "adapter": "lichii", "system": "switch",
+            "preset": null, "saveDir": ""
+        }))
+        .unwrap();
+        let fresh = target_from_input(input.clone(), None);
+        assert_eq!(
+            fresh,
+            SyncTarget::plain("Lichii", std::path::Path::new("/l"), "lichii", "switch")
+        );
+        let mut old = fresh.clone();
+        old.titles.insert("0100".into(), "Game".into());
+        let edited = target_from_input(input, Some(&old));
+        assert_eq!(edited.titles.get("0100").map(String::as_str), Some("Game"));
+
+        let with_dir: TargetInput = serde_json::from_value(json!({
+            "name": "R", "path": "/r", "adapter": "rom_keyed", "system": "",
+            "preset": "retroarch", "saveDir": "/s"
+        }))
+        .unwrap();
+        let t = target_from_input(with_dir, None);
+        assert_eq!(t.save_dir.as_deref(), Some(std::path::Path::new("/s")));
+        assert_eq!(t.preset.as_deref(), Some("retroarch"));
+    }
+
+    #[test]
+    fn rom_keyed_adapters_ignore_the_submitted_system_and_validate() {
+        for adapter in ["rom_keyed", "twilight"] {
+            let input: TargetInput = serde_json::from_value(json!({
+                "name": "Roms", "path": "/roms", "adapter": adapter, "system": "gba",
+                "preset": null, "saveDir": null
+            }))
+            .unwrap();
+            let t = target_from_input(input, None);
+            assert_eq!(t.system, "", "{adapter}");
+            crate::config::validate_sync_target(&t).unwrap();
+        }
+        let lichii: TargetInput = serde_json::from_value(json!({
+            "name": "L", "path": "/l", "adapter": "lichii", "system": "",
+            "preset": null, "saveDir": null
+        }))
+        .unwrap();
+        let t = target_from_input(lichii, None);
+        assert_eq!(t.system, "switch");
+        crate::config::validate_sync_target(&t).unwrap();
     }
 }

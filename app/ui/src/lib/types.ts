@@ -48,6 +48,19 @@ export type Target = {
 
 export type TargetInput = Omit<Target, "id">;
 
+export type DetectedSource = {
+  emulator: string;
+  emulatorLabel: string;
+  origin: string;
+  originLabel: string;
+  configPath: string | null;
+  target: TargetInput;
+  romFolders: string[];
+  saveCount: number | null;
+  alreadyAdded: boolean;
+  notes: string[];
+};
+
 export type AdapterInfo = {
   id: string;
   label: string;

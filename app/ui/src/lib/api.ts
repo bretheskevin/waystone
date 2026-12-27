@@ -4,6 +4,7 @@ import { toCommandError } from "./errors";
 import type {
   AppInfo,
   ConflictScan,
+  DetectedSource,
   HistoryView,
   LogLevel,
   ResolveArgs,
@@ -158,6 +159,9 @@ export const api = {
   gameArt: (id: number, groupKey: string) => call<string | null>("game_art", { id, groupKey }),
   openPath: (path: string) => call<void>("open_path", { path }),
   pickFolder: () => call<string | null>("pick_folder"),
+  detectSources: () => call<DetectedSource[]>("detect_sources"),
+  pickEmulatorApp: () => call<string | null>("pick_emulator_app"),
+  detectFromExecutable: (path: string) => call<DetectedSource>("detect_from_executable", { path }),
   logUi: (level: LogLevel, message: string) => call<void>("log_ui", { level, message }),
 
   listen: <K extends keyof SyncEvents>(event: K, cb: (payload: SyncEvents[K]) => void) =>

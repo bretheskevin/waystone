@@ -140,14 +140,11 @@ impl WaystoneConfig {
     /// explicit `--system` is never overridden), letting presets/save dir apply to CLI paths;
     /// else `plain` unchanged.
     pub fn resolve_target(&self, plain: SyncTarget) -> SyncTarget {
-        let same_path = |a: &std::path::Path, b: &std::path::Path| {
-            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
-        };
         let rom = crate::helpers::is_rom_keyed(&plain.adapter);
         match self.targets.iter().find(|t| {
             crate::helpers::is_rom_keyed(&t.adapter) == rom
                 && (rom || (t.adapter == plain.adapter && t.system == plain.system))
-                && same_path(&t.path, &plain.path)
+                && crate::helpers::same_path(&t.path, &plain.path)
         }) {
             Some(t) => {
                 log::info!(
