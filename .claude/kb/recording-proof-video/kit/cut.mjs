@@ -26,7 +26,11 @@ for (const [a, b] of [...(tl.cuts || [])].sort((x, y) => x[0] - y[0])) {
 if (cursor < to) keep.push([cursor, to]);
 const expr = keep.map(([a, b]) => `between(t,${a.toFixed(3)},${b.toFixed(3)})`).join('+');
 console.log(`[proof] raw ${duration.toFixed(1)} s; keeping ${keep.map(([a, b]) => `${a.toFixed(1)}-${b.toFixed(1)}`).join(', ')}`);
+// `select` leaves no frame rate on the stream, so x264 guessed a huge one and wrote H.264 level 6.2
+// (8K): Safari, iOS and GitHub's mobile app refused to play PR #7's video. A fixed 30 fps and
+// level 4.0 play everywhere at 1280x800.
 execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-vf', `select='${expr}',setpts=N/FRAME_RATE/TB`,
-  '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: 'inherit' });
+  '-an', '-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '23', '-profile:v', 'high', '-level:v', '4.0',
+  '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: 'inherit' });
 const final = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out], { encoding: 'utf8' }));
 console.log(`## Video\n${out}\n## Duration\n${final.toFixed(1)} s`);
