@@ -2,7 +2,10 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::emulators::{HostOs, ini_entries, is_sep, join_path, last_value};
+use crate::emulators::{
+    HostEnv, HostOs, dir_name, ini_entries, is_legacy_retroarch_cfg, is_sep, join_path, last_value,
+    retroarch_xdg_dir,
+};
 use crate::model::SystemId;
 use crate::rom_systems::{base_name, parent_dir, rom_system};
 
@@ -320,19 +323,26 @@ pub fn parse_desktop_layout(cfg_text: &str, dirs: &DesktopDirs) -> DesktopRetroA
     }
 }
 
-/// Desktop RetroArch's default save and playlist dirs (`frontend/drivers/platform_win32.c`,
-/// `platform_unix.c`, `platform_darwin.m`): next to the executable on Windows, in the config
-/// dir (the one holding `retroarch.cfg`) on Linux, `~/Documents/RetroArch` on macOS.
+/// Desktop RetroArch's default save and playlist dirs for the cfg at `config_path`
+/// (`frontend/drivers/platform_win32.c`, `platform_unix.c`, `platform_darwin.m`): next to the
+/// executable on Windows, `~/Documents/RetroArch` on macOS, and on Linux the dir holding the cfg
+/// (`$XDG_CONFIG_HOME/retroarch`, or a Flatpak or Snap sandbox's own), but
+/// `$XDG_CONFIG_HOME/retroarch` still for the legacy `~/.retroarch.cfg`.
 pub fn desktop_default_dirs(
-    os: HostOs,
-    config_dir: &str,
-    home: Option<&str>,
+    config_path: &str,
+    env: &HostEnv,
     exe_dir: Option<&str>,
 ) -> (Option<String>, Option<String>) {
-    let base = match os {
+    let base = match env.os {
         HostOs::Windows => exe_dir.map(String::from),
-        HostOs::Linux => (!config_dir.is_empty()).then(|| config_dir.to_string()),
-        HostOs::MacOs => home.map(|h| join_path(h, "Documents/RetroArch")),
+        HostOs::Linux if is_legacy_retroarch_cfg(config_path) => retroarch_xdg_dir(env),
+        HostOs::Linux => Some(dir_name(config_path))
+            .filter(|d| !d.is_empty())
+            .map(String::from),
+        HostOs::MacOs => env
+            .home
+            .as_deref()
+            .map(|h| join_path(h, "Documents/RetroArch")),
     };
     match base {
         Some(base) => (
@@ -688,43 +698,63 @@ corename = "melonDS"
 
     #[test]
     fn desktop_default_dirs_per_os() {
-        assert_eq!(
-            desktop_default_dirs(
-                HostOs::Linux,
-                "/home/u/.config/retroarch",
-                Some("/home/u"),
-                None
-            ),
+        let env = |os: HostOs, home: Option<&str>| HostEnv {
+            os,
+            home: home.map(String::from),
+            ..HostEnv::default()
+        };
+        let pair = |base: &str| {
             (
-                Some("/home/u/.config/retroarch/saves".to_string()),
-                Some("/home/u/.config/retroarch/playlists".to_string())
+                Some(format!("{base}/saves")),
+                Some(format!("{base}/playlists")),
             )
+        };
+        let linux = env(HostOs::Linux, Some("/home/u"));
+        assert_eq!(
+            desktop_default_dirs("/home/u/.config/retroarch/retroarch.cfg", &linux, None),
+            pair("/home/u/.config/retroarch")
         );
         assert_eq!(
             desktop_default_dirs(
-                HostOs::MacOs,
-                "/Users/u/Library/Application Support/RetroArch/config",
-                Some("/Users/u"),
+                "/home/u/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg",
+                &linux,
                 None
             ),
-            (
-                Some("/Users/u/Documents/RetroArch/saves".to_string()),
-                Some("/Users/u/Documents/RetroArch/playlists".to_string())
-            )
+            pair("/home/u/.var/app/org.libretro.RetroArch/config/retroarch")
         );
         assert_eq!(
-            desktop_default_dirs(HostOs::Windows, "C:/RA", None, Some("C:/RA")),
-            (
-                Some("C:/RA/saves".to_string()),
-                Some("C:/RA/playlists".to_string())
-            )
+            desktop_default_dirs("/home/u/.retroarch.cfg", &linux, None),
+            pair("/home/u/.config/retroarch"),
+            "the legacy cfg keeps RetroArch's dirs under the XDG config dir"
+        );
+        let xdg = HostEnv {
+            xdg_config_home: Some("/xdg".into()),
+            ..linux.clone()
+        };
+        assert_eq!(
+            desktop_default_dirs("/home/u/.retroarch.cfg", &xdg, None),
+            pair("/xdg/retroarch")
+        );
+        assert_eq!(desktop_default_dirs("", &linux, None), (None, None));
+        assert_eq!(
+            desktop_default_dirs(
+                "/Users/u/Library/Application Support/RetroArch/config/retroarch.cfg",
+                &env(HostOs::MacOs, Some("/Users/u")),
+                None
+            ),
+            pair("/Users/u/Documents/RetroArch")
+        );
+        let windows = env(HostOs::Windows, None);
+        assert_eq!(
+            desktop_default_dirs("C:/RA/retroarch.cfg", &windows, Some("C:/RA")),
+            pair("C:/RA")
         );
         assert_eq!(
-            desktop_default_dirs(HostOs::Windows, "C:/x", None, None),
+            desktop_default_dirs("C:/x/retroarch.cfg", &windows, None),
             (None, None)
         );
         assert_eq!(
-            desktop_default_dirs(HostOs::MacOs, "/c", None, None),
+            desktop_default_dirs("/c/retroarch.cfg", &env(HostOs::MacOs, None), None),
             (None, None)
         );
     }

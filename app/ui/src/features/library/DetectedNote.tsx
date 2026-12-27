@@ -8,6 +8,7 @@ export function DetectedNote({ source }: { source: DetectedSource }) {
         Found {source.emulatorLabel}: {source.originLabel}
       </p>
       {source.configPath && <p className="font-mono break-all text-muted-foreground">{source.configPath}</p>}
+      {source.alreadyAdded && <p>One of your sources already syncs these saves.</p>}
       {source.notes.map((n) => (
         <p key={n} className="text-muted-foreground">
           {n}

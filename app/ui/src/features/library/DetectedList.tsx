@@ -20,6 +20,8 @@ export function DetectedList({ items, rescanning, error, onPick, onRescan }: Pro
   const emptyText = rescanning
     ? "Looking for emulators"
     : "No other emulator found. Pick a folder or the emulator's app below.";
+  // A failed scan found nothing to report: "No other emulator found" would contradict it.
+  const showEmpty = items.length === 0 && (rescanning || !error);
   return (
     <section aria-label="Found on this PC" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
@@ -29,9 +31,8 @@ export function DetectedList({ items, rescanning, error, onPick, onRescan }: Pro
         </Button>
       </div>
       {error && <p className="text-caption text-destructive">Looking for emulators failed. {error}</p>}
-      {items.length === 0 ? (
-        <p className="text-caption text-muted-foreground">{emptyText}</p>
-      ) : (
+      {showEmpty && <p className="text-caption text-muted-foreground">{emptyText}</p>}
+      {items.length > 0 && (
         <ul className="flex flex-col gap-1">
           {items.map((d) => (
             <li key={`${d.emulator}/${d.configPath ?? d.origin}`}>

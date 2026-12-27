@@ -58,7 +58,19 @@ describe("SourceFormDialog", () => {
     expect(
       await within(dialog).findByText("Looking for emulators failed. emulator detection: task panicked"),
     ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/No other emulator found/)).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Add source" })).toBeInTheDocument();
+  });
+
+  it("says when a picked emulator app is synced by a source already", async () => {
+    const user = userEvent.setup();
+    mockApi.pickEmulatorApp.mockResolvedValue("/opt/retroarch");
+    mockApi.detectFromExecutable.mockResolvedValue(detected({ alreadyAdded: true }));
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: "Choose emulator app…" }));
+
+    expect(await within(dialog).findByText("One of your sources already syncs these saves.")).toBeInTheDocument();
   });
 
   it("offers the other ROM folders found", async () => {

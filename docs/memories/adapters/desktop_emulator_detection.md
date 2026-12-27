@@ -8,6 +8,8 @@ User decision: emulator knowledge is pure in `core` (no I/O, no logging); probin
 - A Flatpak export or `/snap/bin/…` exe gets no portable candidates: the sandbox's candidates come first.
 - melonDS: `<exe dir>/portable/` on every OS, and next to the exe only on Windows (official Windows builds are portable).
 - `rom_folders` only counts files `rom_systems::rom_system_for_file` knows, so `.zip` playlist entries never yield a folder by themselves. `lpl_content_paths` cuts `#…` only after a `.zip`/`.7z` (RetroArch's archive entry syntax): `Best #1.gba` stays whole.
+- `retroarch::desktop_default_dirs` takes the cfg path: Linux defaults (`saves`, `playlists`) sit next to the cfg (a Flatpak/Snap sandbox's own), except the legacy `~/.retroarch.cfg`, whose defaults stay under `$XDG_CONFIG_HOME/retroarch` (`platform_unix.c` `base_path` ignores where the cfg was found).
+- File-name facts shared by recognition and candidates are consts in `emulators.rs` (`RETROARCH_CFG`, `MELONDS_CONFIGS`, `SIBLING_SUBDIRS`…); `detect::list_siblings` lists one level into `SIBLING_SUBDIRS`.
 - `retroarch::parse_desktop_layout`: a `:`-prefixed value with no exe dir gives `Dir("")` (unresolvable), not the default. It shares `save_layout` (root + sort flags) and `cfg_set` (missing/empty/`default` = unset) with the console `parse_save_layout`, whose results are unchanged.
 - One key=value parser for every emulator config: `emulators::ini_entries` + `last_value` (last occurrence wins, optional section filter) back RetroArch's `cfg_value`, mGBA's `config.ini` and melonDS's `melonDS.ini`.
 

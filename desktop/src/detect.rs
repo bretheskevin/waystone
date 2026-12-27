@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::lichii::LEGACY_ROOT as LICHII_LEGACY_ROOT;
 use waystone_core::emulators::{
-    Candidate, EmulatorKind, HostEnv, HostOs, Origin, bundle_root, dir_name, executable_candidates,
-    file_name, install_candidates, lpl_content_paths, parse_melonds_ini, parse_melonds_toml,
-    parse_mgba_config, recognize_executable, rom_folders,
+    Candidate, EmulatorKind, HostEnv, HostOs, MGBA_QT_INI, Origin, SIBLING_SUBDIRS, bundle_root,
+    dir_name, executable_candidates, file_name, install_candidates, lpl_content_paths,
+    parse_melonds_ini, parse_melonds_toml, parse_mgba_config, recognize_executable, rom_folders,
 };
 use waystone_core::model::{RawFile, RawTree, SaveKind, SystemId};
 use waystone_core::retroarch::{DesktopDirs, SaveRoot, desktop_default_dirs, parse_desktop_layout};
@@ -200,7 +200,7 @@ fn detect_from_executable_in(
     ))
 }
 
-/// Names in `dir` (dirs suffixed `/`), plus the entries of its `user/` and `portable/` dirs.
+/// Names in `dir` (dirs suffixed `/`), plus the entries of its [`SIBLING_SUBDIRS`].
 fn list_siblings(dir: &Path) -> Vec<String> {
     let entries = |d: &Path| -> Vec<(String, bool)> {
         match std::fs::read_dir(d) {
@@ -227,7 +227,7 @@ fn list_siblings(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     for (n, is_dir) in entries(dir) {
         out.push(name(&n, is_dir));
-        if is_dir && (n == "user" || n == "portable") {
+        if is_dir && SIBLING_SUBDIRS.contains(&n.as_str()) {
             out.extend(
                 entries(&dir.join(&n))
                     .into_iter()
@@ -440,8 +440,7 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
     let text = read(Path::new(&cand.path))?;
     let home = env.home.as_deref();
     let exe_dir = cand.exe_dir.as_deref();
-    let (def_save, def_playlist) =
-        desktop_default_dirs(env.os, dir_name(&cand.path), home, exe_dir);
+    let (def_save, def_playlist) = desktop_default_dirs(&cand.path, env, exe_dir);
     let ra = parse_desktop_layout(
         &text,
         &DesktopDirs {
@@ -504,7 +503,7 @@ fn mgba_system(recent: &[String]) -> SystemId {
 
 fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
     let config_ini = read(Path::new(&cand.path))?;
-    let qt_path = Path::new(dir_name(&cand.path)).join("qt.ini");
+    let qt_path = Path::new(dir_name(&cand.path)).join(MGBA_QT_INI);
     let qt_ini = if qt_path.is_file() {
         read(&qt_path)
             .inspect_err(|e| log::warn!("[detect] read {} failed: {e:#}", qt_path.display()))
@@ -581,8 +580,7 @@ fn default_proposal(
     let name = kind.label().to_string();
     let target = match kind {
         EmulatorKind::RetroArch => {
-            let (save, _) =
-                desktop_default_dirs(env.os, dir_name(&expected), env.home.as_deref(), exe_dir);
+            let (save, _) = desktop_default_dirs(&expected, env, exe_dir);
             rom_keyed(name, String::new(), "retroarch", save)
         }
         EmulatorKind::Mgba => mgba_target(name, String::new(), SystemId::Gba),
@@ -1315,6 +1313,21 @@ mod tests {
             ]
         );
         assert_eq!(found[1].target.path, s(&new));
+    }
+
+    #[test]
+    fn a_legacy_home_cfg_saves_under_the_xdg_retroarch_dir_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("home/.retroarch.cfg"), b"");
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        assert_eq!(
+            found[0].config_path.as_deref(),
+            Some(s(&tmp.path().join("home/.retroarch.cfg")).as_str())
+        );
+        assert_eq!(
+            found[0].target.save_dir.as_deref(),
+            Some(s(&tmp.path().join("home/.config/retroarch/saves")).as_str())
+        );
     }
 
     #[test]

@@ -99,6 +99,21 @@ pub struct Candidate {
 const FLATPAK_EXPORTS: &str = "/flatpak/exports/bin/";
 const SNAP_BIN: &str = "/snap/bin/";
 
+const RETROARCH_CFG: &str = "retroarch.cfg";
+/// Linux RetroArch's fallback cfg in the home dir, read only without the XDG one.
+const RETROARCH_LEGACY_CFG: &str = ".retroarch.cfg";
+/// melonDS's config files, in the order it reads them.
+const MELONDS_CONFIGS: [&str; 2] = ["melonDS.toml", "melonDS.ini"];
+const MELONDS_PORTABLE_DIR: &str = "portable";
+const MGBA_CONFIG: &str = "config.ini";
+/// mGBA Qt frontend's settings, next to `config.ini` (recent ROMs).
+pub const MGBA_QT_INI: &str = "qt.ini";
+/// The file that makes mGBA keep its config next to its executable.
+const MGBA_PORTABLE_MARKER: &str = "portable.ini";
+const LICHII_PORTABLE_DIR: &str = "user";
+/// The dirs next to an executable whose entries [`recognize_executable`] also looks at.
+pub const SIBLING_SUBDIRS: [&str; 2] = [LICHII_PORTABLE_DIR, MELONDS_PORTABLE_DIR];
+
 pub(crate) fn is_sep(c: char) -> bool {
     c == '/' || c == '\\'
 }
@@ -191,21 +206,16 @@ fn kind_from_plist(plist: &str) -> Option<EmulatorKind> {
 /// A renamed executable, told apart by the files its emulator keeps next to it.
 fn kind_from_siblings(siblings: &[String]) -> Option<EmulatorKind> {
     let has = |name: &str| has_entry(siblings, name);
-    if has("retroarch.cfg") {
+    if has(RETROARCH_CFG) {
         Some(EmulatorKind::RetroArch)
-    } else if [
-        "melonDS.toml",
-        "melonDS.ini",
-        "portable/melonDS.toml",
-        "portable/melonDS.ini",
-    ]
-    .iter()
-    .any(|n| has(n))
+    } else if MELONDS_CONFIGS
+        .iter()
+        .any(|n| has(n) || has(&join_path(MELONDS_PORTABLE_DIR, n)))
     {
         Some(EmulatorKind::MelonDs)
-    } else if has("portable.ini") && (has("qt.ini") || has("config.ini")) {
+    } else if has(MGBA_PORTABLE_MARKER) && (has(MGBA_QT_INI) || has(MGBA_CONFIG)) {
         Some(EmulatorKind::Mgba)
-    } else if has("user/nand/") {
+    } else if has(&join_path(LICHII_PORTABLE_DIR, "nand/")) {
         Some(EmulatorKind::Lichii)
     } else {
         None
@@ -214,7 +224,7 @@ fn kind_from_siblings(siblings: &[String]) -> Option<EmulatorKind> {
 
 /// Which emulator `path` is (an executable, a `.app` bundle or a path inside one, an AppImage, a
 /// Flatpak export): its name, then the bundle's `Info.plist`, then `siblings` (names in its dir,
-/// dirs suffixed `/`, plus entries one level into `user/` and `portable/`).
+/// dirs suffixed `/`, plus entries one level into the [`SIBLING_SUBDIRS`]).
 pub fn recognize_executable(
     path: &str,
     siblings: &[String],
@@ -235,6 +245,24 @@ pub fn xdg_dir(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<
 /// `$XDG_DATA_HOME`'s default, under the home dir.
 pub const XDG_DATA_FALLBACK: &str = ".local/share";
 
+fn config_home(env: &HostEnv) -> Option<String> {
+    xdg_dir(
+        env.xdg_config_home.as_deref(),
+        env.home.as_deref(),
+        ".config",
+    )
+}
+
+/// Linux RetroArch's own dir, `$XDG_CONFIG_HOME/retroarch`: its cfg and its default dirs.
+pub(crate) fn retroarch_xdg_dir(env: &HostEnv) -> Option<String> {
+    config_home(env).map(|d| join_path(&d, "retroarch"))
+}
+
+/// The cfg is the legacy `~/.retroarch.cfg`, which keeps none of RetroArch's dirs next to it.
+pub(crate) fn is_legacy_retroarch_cfg(path: &str) -> bool {
+    file_name(path) == RETROARCH_LEGACY_CFG
+}
+
 struct Candidates {
     kind: EmulatorKind,
     list: Vec<Candidate>,
@@ -254,8 +282,9 @@ impl Candidates {
 
     /// melonDS reads `melonDS.toml`, and the legacy `melonDS.ini` when there is none.
     fn add_melonds(&mut self, origin: Origin, dir: Option<&str>) {
-        self.add(origin, dir, "melonDS.toml");
-        self.add(origin, dir, "melonDS.ini");
+        for name in MELONDS_CONFIGS {
+            self.add(origin, dir, name);
+        }
     }
 
     fn add_install_dir(&mut self, base: Option<&str>, rel: &str) {
@@ -264,7 +293,7 @@ impl Candidates {
             self.list.push(Candidate {
                 kind: self.kind,
                 origin: Origin::InstallDir,
-                path: join_path(&dir, "retroarch.cfg"),
+                path: join_path(&dir, RETROARCH_CFG),
                 exe_dir: Some(dir),
             });
         }
@@ -281,7 +310,7 @@ pub fn install_candidates(kind: EmulatorKind, env: &HostEnv) -> Vec<Candidate> {
     use EmulatorKind::*;
     use HostOs::*;
     let home = env.home.as_deref();
-    let config_home = xdg_dir(env.xdg_config_home.as_deref(), home, ".config");
+    let config_home = config_home(env);
     let config_home = config_home.as_deref();
     let in_home = |rel: &str| home.map(|h| join_path(h, rel));
     let mut c = Candidates {
@@ -310,8 +339,9 @@ pub fn install_candidates(kind: EmulatorKind, env: &HostEnv) -> Vec<Candidate> {
             "Library/Application Support/RetroArch/config/retroarch.cfg",
         ),
         (RetroArch, Linux) => {
-            c.add(Origin::Config, config_home, "retroarch/retroarch.cfg");
-            c.add(Origin::Config, home, ".retroarch.cfg");
+            let own_dir = retroarch_xdg_dir(env);
+            c.add(Origin::Config, own_dir.as_deref(), RETROARCH_CFG);
+            c.add(Origin::Config, home, RETROARCH_LEGACY_CFG);
             c.add(
                 Origin::Flatpak,
                 home,
@@ -386,20 +416,20 @@ pub fn executable_candidates(
     };
     if sandbox.is_none() {
         match kind {
-            EmulatorKind::RetroArch => c.add(Origin::Portable, exe_dir, "retroarch.cfg"),
+            EmulatorKind::RetroArch => c.add(Origin::Portable, exe_dir, RETROARCH_CFG),
             EmulatorKind::Mgba => {
-                if has_entry(siblings, "portable.ini") {
-                    c.add(Origin::Portable, exe_dir, "config.ini");
+                if has_entry(siblings, MGBA_PORTABLE_MARKER) {
+                    c.add(Origin::Portable, exe_dir, MGBA_CONFIG);
                 }
             }
             EmulatorKind::MelonDs => {
-                let portable = exe_dir.map(|d| join_path(d, "portable"));
+                let portable = exe_dir.map(|d| join_path(d, MELONDS_PORTABLE_DIR));
                 c.add_melonds(Origin::Portable, portable.as_deref());
                 if env.os == HostOs::Windows {
                     c.add_melonds(Origin::Portable, exe_dir);
                 }
             }
-            EmulatorKind::Lichii => c.add(Origin::Portable, exe_dir, "user"),
+            EmulatorKind::Lichii => c.add(Origin::Portable, exe_dir, LICHII_PORTABLE_DIR),
         }
     }
     let installed = install_candidates(kind, env);
