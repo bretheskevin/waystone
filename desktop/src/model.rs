@@ -145,6 +145,38 @@ pub struct SourceCatalog {
     pub presets: Vec<PresetInfo>,
 }
 
+/// The source a detected emulator would add: pre-fills the "add source" form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedTarget {
+    pub name: String,
+    /// `""` when no ROM folder was found.
+    pub path: String,
+    pub adapter: String,
+    pub system: String,
+    pub preset: Option<String>,
+    pub save_dir: Option<String>,
+}
+
+/// An emulator found on this PC (`crate::detect`), offered as a source to confirm or edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedSource {
+    pub emulator: String,
+    pub emulator_label: String,
+    pub origin: String,
+    pub origin_label: String,
+    /// The config file or data dir it was read from.
+    pub config_path: Option<String>,
+    pub target: ProposedTarget,
+    /// Existing ROM folder suggestions, best first.
+    pub rom_folders: Vec<String>,
+    /// None when it cannot be counted (no ROM folder).
+    pub save_count: Option<usize>,
+    pub already_added: bool,
+    pub notes: Vec<String>,
+}
+
 /// Human label of an adapter id; an adapter without one shows its id.
 pub fn adapter_label(id: &str) -> &str {
     match id {
@@ -337,6 +369,51 @@ mod tests {
         assert!(v["adapters"][0].get("fixedSystem").is_some());
         assert_eq!(v["adapters"][0]["usesPresets"], false);
         assert!(v["presets"][0].get("needsSaveDir").is_some());
+    }
+
+    #[test]
+    fn detected_source_serializes_camel_case() {
+        let d = DetectedSource {
+            emulator: "retroarch".into(),
+            emulator_label: "RetroArch".into(),
+            origin: "config".into(),
+            origin_label: "RetroArch's settings (retroarch.cfg)".into(),
+            config_path: Some("/h/.config/retroarch/retroarch.cfg".into()),
+            target: ProposedTarget {
+                name: "RetroArch".into(),
+                path: "/roms/gba".into(),
+                adapter: "rom_keyed".into(),
+                system: String::new(),
+                preset: Some("retroarch".into()),
+                save_dir: Some("/h/.config/retroarch/saves".into()),
+            },
+            rom_folders: vec!["/roms/gba".into()],
+            save_count: Some(1),
+            already_added: false,
+            notes: vec![],
+        };
+        assert_eq!(
+            serde_json::to_value(d).unwrap(),
+            json!({
+                "emulator": "retroarch",
+                "emulatorLabel": "RetroArch",
+                "origin": "config",
+                "originLabel": "RetroArch's settings (retroarch.cfg)",
+                "configPath": "/h/.config/retroarch/retroarch.cfg",
+                "target": {
+                    "name": "RetroArch",
+                    "path": "/roms/gba",
+                    "adapter": "rom_keyed",
+                    "system": "",
+                    "preset": "retroarch",
+                    "saveDir": "/h/.config/retroarch/saves"
+                },
+                "romFolders": ["/roms/gba"],
+                "saveCount": 1,
+                "alreadyAdded": false,
+                "notes": []
+            })
+        );
     }
 
     #[test]

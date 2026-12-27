@@ -16,7 +16,7 @@ use waystone_core::model::{NormalizedSave, RawFile, RawTree, SystemId};
 pub use waystone_core::rom_flavor::EXTERNAL_SAVE_ROOT as EXTERNAL_PREFIX;
 use waystone_core::rom_flavor::SaveFlavor;
 use waystone_core::rom_id::{ROM_HEADER_LEN, display_name, needs_full_hash, rom_identity};
-use waystone_core::rom_pair::pair_roms_external;
+use waystone_core::rom_pair::{RomPairing, pair_roms_external};
 use waystone_core::rom_systems::base_name;
 use waystone_core::title_index::is_title_id;
 
@@ -146,25 +146,28 @@ pub fn scan_target_roms(target: &SyncTarget) -> Result<Vec<LocalRom>> {
     scan_target_roms_where(target, |_| true)
 }
 
+/// The ROMs of a rom-keyed `target` paired with their saves, by file name only (nothing read).
+pub fn rom_pairings(target: &SyncTarget) -> Result<Vec<RomPairing>> {
+    let root = target.path.as_path();
+    let mut rels = rel_listing(root).with_context(|| format!("[roms] walk {}", root.display()))?;
+    if let Some(dir) = target.save_dir.as_deref() {
+        rels.extend(
+            external_listing(dir)
+                .with_context(|| format!("[roms] walk save dir {}", dir.display()))?,
+        );
+    }
+    Ok(pair_roms_external(&rels, target.external_flavor()))
+}
+
 /// `scan_target_roms` limited to the systems `keep` accepts (others are neither read nor hashed).
 pub fn scan_target_roms_where(
     target: &SyncTarget,
     keep: impl Fn(SystemId) -> bool,
 ) -> Result<Vec<LocalRom>> {
     let root = target.path.as_path();
-    let mut rels = rel_listing(root).with_context(|| format!("[roms] walk {}", root.display()))?;
     let save_dir = target.save_dir.as_deref();
-    if let Some(dir) = save_dir {
-        rels.extend(
-            external_listing(dir)
-                .with_context(|| format!("[roms] walk save dir {}", dir.display()))?,
-        );
-    }
     let mut roms = Vec::new();
-    for pairing in pair_roms_external(&rels, target.external_flavor())
-        .into_iter()
-        .filter(|p| keep(p.system))
-    {
+    for pairing in rom_pairings(target)?.into_iter().filter(|p| keep(p.system)) {
         let rom_file_name = base_name(&pairing.rom_path).to_string();
         let rom_path = root.join(&pairing.rom_path);
         let (rom_id, header) = rom_identity_of_file(pairing.system, &rom_path)?;
