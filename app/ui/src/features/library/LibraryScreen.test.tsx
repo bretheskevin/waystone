@@ -314,6 +314,21 @@ describe("LibraryScreen", () => {
           saveDir: "/home/player/.config/retroarch/saves",
         }),
       );
+      await waitFor(() => expect(mockApi.detectSources).toHaveBeenCalledTimes(2));
+    });
+
+    it("looks again for which emulators are sources once one is removed", async () => {
+      const user = userEvent.setup();
+      mockApi.listTargets.mockResolvedValue([target({ id: 0, name: "RetroArch" })]);
+      mockApi.detectSources.mockResolvedValue([detected({ alreadyAdded: true })]);
+      renderLibrary();
+
+      await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+      mockApi.detectSources.mockResolvedValue([detected()]);
+      await user.click(await screen.findByRole("button", { name: "Remove source" }));
+
+      expect(await screen.findByText("1 emulator found on this PC")).toBeInTheDocument();
     });
   });
 });

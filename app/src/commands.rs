@@ -374,6 +374,27 @@ fn ok_unit(_: &()) -> String {
     "ok".into()
 }
 
+/// `f` on a blocking thread; a task that panicked or was cancelled fails as `what`.
+async fn run_blocking<T: Send + 'static>(
+    what: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> CmdResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| CmdError::from(anyhow::anyhow!("{what}: {e}")))
+}
+
+/// A dialog's pick as a local path; one that is not (a mobile content URI) is logged and dropped.
+fn picked_path(picked: Option<tauri_plugin_dialog::FilePath>, what: &str) -> Option<String> {
+    picked
+        .and_then(|p| {
+            p.into_path()
+                .inspect_err(|e| log::warn!("[ui] picked {what} is not a local path: {e}"))
+                .ok()
+        })
+        .map(|p: PathBuf| p.display().to_string())
+}
+
 async fn require_session(state: &AppState) -> CmdResult<HeldSession> {
     state.held_session().await.ok_or_else(CmdError::locked)
 }
@@ -1016,10 +1037,10 @@ pub async fn game_art(
             return Ok(hit);
         }
         let (blocking_target, key) = (target.clone(), group_key.clone());
-        let png =
-            tokio::task::spawn_blocking(move || actions::nds_icon_png(&blocking_target, &key))
-                .await
-                .map_err(|e| CmdError::from(anyhow::anyhow!("icon task: {e}")))??;
+        let png = run_blocking("icon task", move || {
+            actions::nds_icon_png(&blocking_target, &key)
+        })
+        .await??;
         let url = png.as_deref().map(png_data_url);
         state.cache_art(&target, &group_key, url.clone());
         Ok(url)
@@ -1053,19 +1074,10 @@ pub fn check_folder(path: &str) -> CmdResult<()> {
 pub async fn pick_folder(app: AppHandle) -> CmdResult<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     log::info!("[ui] cmd pick_folder");
-    let result = tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .blocking_pick_folder()
-            .and_then(|p| {
-                p.into_path()
-                    .inspect_err(|e| log::warn!("[ui] picked folder is not a local path: {e}"))
-                    .ok()
-            })
-            .map(|p: PathBuf| p.display().to_string())
+    let result = run_blocking("folder picker", move || {
+        picked_path(app.dialog().file().blocking_pick_folder(), "folder")
     })
-    .await
-    .map_err(|e| CmdError::from(anyhow::anyhow!("folder picker: {e}")));
+    .await;
     done("pick_folder", result, |p| format!("picked={}", p.is_some()))
 }
 
@@ -1073,9 +1085,10 @@ pub async fn pick_folder(app: AppHandle) -> CmdResult<Option<String>> {
 pub async fn detect_sources(state: State<'_, AppState>) -> CmdResult<Vec<DetectedSource>> {
     log::info!("[ui] cmd detect_sources");
     let config = state.config.lock().await.clone();
-    let result = tokio::task::spawn_blocking(move || waystone_desktop::detect_installed(&config))
-        .await
-        .map_err(|e| CmdError::from(anyhow::anyhow!("emulator detection: {e}")));
+    let result = run_blocking("emulator detection", move || {
+        waystone_desktop::detect_installed(&config)
+    })
+    .await;
     done("detect_sources", result, |found| {
         let fresh = found.iter().filter(|d| !d.already_added).count();
         format!("found={}, new={fresh}", found.len())
@@ -1086,22 +1099,14 @@ pub async fn detect_sources(state: State<'_, AppState>) -> CmdResult<Vec<Detecte
 pub async fn pick_emulator_app(app: AppHandle) -> CmdResult<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     log::info!("[ui] cmd pick_emulator_app");
-    let result = tokio::task::spawn_blocking(move || {
+    let result = run_blocking("emulator app picker", move || {
         let mut dialog = app.dialog().file();
         if cfg!(windows) {
             dialog = dialog.add_filter("Applications", &["exe"]);
         }
-        dialog
-            .blocking_pick_file()
-            .and_then(|p| {
-                p.into_path()
-                    .inspect_err(|e| log::warn!("[ui] picked app is not a local path: {e}"))
-                    .ok()
-            })
-            .map(|p: PathBuf| p.display().to_string())
+        picked_path(dialog.blocking_pick_file(), "app")
     })
-    .await
-    .map_err(|e| CmdError::from(anyhow::anyhow!("emulator app picker: {e}")));
+    .await;
     done("pick_emulator_app", result, |p| {
         format!("picked={}", p.is_some())
     })
@@ -1114,13 +1119,11 @@ pub async fn detect_from_executable(
 ) -> CmdResult<DetectedSource> {
     log::info!("[ui] cmd detect_from_executable path={path}");
     let config = state.config.lock().await.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let result = run_blocking("emulator detection", move || {
         waystone_desktop::detect_from_executable(std::path::Path::new(&path), &config)
-            .map_err(CmdError::from)
     })
     .await
-    .map_err(|e| CmdError::from(anyhow::anyhow!("emulator detection: {e}")))
-    .and_then(|r| r);
+    .and_then(|r| r.map_err(CmdError::from));
     done("detect_from_executable", result, |d| {
         format!(
             "emulator={} origin={} saves={:?}",

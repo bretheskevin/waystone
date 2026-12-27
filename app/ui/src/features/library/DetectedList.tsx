@@ -1,10 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { countOf } from "@/lib/format";
 import type { DetectedSource } from "@/lib/types";
 
-const saveCountLabel = (n: number | null) =>
-  n === null ? "Choose a ROM folder" : `${n} ${n === 1 ? "save" : "saves"}`;
+const saveCountLabel = (n: number | null) => (n === null ? "Choose a ROM folder" : countOf(n, "save"));
 
-type ListProps = {
+type Props = {
   items: DetectedSource[];
   rescanning: boolean;
   error: string | null;
@@ -13,7 +13,7 @@ type ListProps = {
 };
 
 // Emulators found on this PC; picking one only pre-fills the form below.
-export function DetectedList({ items, rescanning, error, onPick, onRescan }: ListProps) {
+export function DetectedList({ items, rescanning, error, onPick, onRescan }: Props) {
   return (
     <section aria-label="Found on this PC" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
@@ -48,22 +48,5 @@ export function DetectedList({ items, rescanning, error, onPick, onRescan }: Lis
         </ul>
       )}
     </section>
-  );
-}
-
-// What a detection found, shown above the form it pre-filled.
-export function DetectedNote({ source }: { source: DetectedSource }) {
-  return (
-    <div className="flex flex-col gap-1 rounded-md border border-border bg-panel px-3 py-2 text-caption">
-      <p>
-        Found {source.emulatorLabel}: {source.originLabel}
-      </p>
-      {source.configPath && <p className="font-mono break-all text-muted-foreground">{source.configPath}</p>}
-      {source.notes.map((n) => (
-        <p key={n} className="text-muted-foreground">
-          {n}
-        </p>
-      ))}
-    </div>
   );
 }

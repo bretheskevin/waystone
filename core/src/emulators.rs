@@ -98,7 +98,7 @@ pub struct Candidate {
 const FLATPAK_EXPORTS: &str = "/flatpak/exports/bin/";
 const SNAP_BIN: &str = "/snap/bin/";
 
-fn is_sep(c: char) -> bool {
+pub(crate) fn is_sep(c: char) -> bool {
     c == '/' || c == '\\'
 }
 
@@ -111,11 +111,13 @@ pub(crate) fn join_path(base: &str, rel: &str) -> String {
     format!("{base}/{rel}")
 }
 
-fn file_name(path: &str) -> &str {
+/// The last component of `path`, whatever its separators.
+pub fn file_name(path: &str) -> &str {
     path.rfind(is_sep).map_or(path, |i| &path[i + 1..])
 }
 
-fn dir_name(path: &str) -> &str {
+/// `path` without its last component (`""` when it has none), whatever its separators.
+pub fn dir_name(path: &str) -> &str {
     path.rfind(is_sep).map_or("", |i| &path[..i])
 }
 
@@ -223,7 +225,7 @@ pub fn recognize_executable(
 }
 
 /// An absolute XDG variable (relative ones are ignored, as the spec says), else `home/fallback`.
-fn xdg_dir(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<String> {
+pub fn xdg_dir(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<String> {
     var.filter(|v| v.starts_with('/'))
         .map(|v| v.trim_end_matches('/').to_string())
         .or_else(|| home.map(|h| join_path(h, fallback)))
@@ -636,6 +638,18 @@ pub fn parse_melonds_ini(text: &str) -> MelonDsConfig {
     }
 }
 
+/// `a.zip#inner.gba` → `a.zip` (RetroArch's archive entry syntax); a `#` that follows no archive
+/// is part of the file name (`Best #1.gba`).
+fn archive_of(path: &str) -> &str {
+    path.match_indices('#')
+        .map(|(i, _)| &path[..i])
+        .find(|prefix| {
+            let lower = prefix.to_ascii_lowercase();
+            lower.ends_with(".zip") || lower.ends_with(".7z")
+        })
+        .unwrap_or(path)
+}
+
 /// Content paths of a RetroArch playlist (`*.lpl`, JSON `{"items":[{"path":…}]}`); an archive
 /// entry `a.zip#inner.gba` gives `a.zip`. Anything unreadable gives nothing.
 pub fn lpl_content_paths(json: &str) -> Vec<String> {
@@ -649,7 +663,7 @@ pub fn lpl_content_paths(json: &str) -> Vec<String> {
             items
                 .iter()
                 .filter_map(|i| i.get("path")?.as_str())
-                .map(|p| p.split('#').next().unwrap_or(p))
+                .map(archive_of)
                 .filter(|p| !p.is_empty())
                 .map(String::from)
                 .collect()
@@ -689,7 +703,7 @@ fn holds(outer: &str, inner: &str) -> bool {
 pub fn rom_folders(rom_paths: &[String], extra_dirs: &[String]) -> Vec<String> {
     let mut folders: Vec<RomFolder<'_>> = Vec::new();
     for rom in rom_paths {
-        if rom_system_for_file(&rom.replace('\\', "/")).is_some() {
+        if rom_system_for_file(file_name(rom)).is_some() {
             add_folder(&mut folders, dir_name(rom), 1);
         }
     }
@@ -1186,11 +1200,18 @@ SaveFilePath = "/other"
             {"path":"/roms/a.zip#a.gba","label":"A"},
             {"path":"C:\\roms\\b.nds"},
             {"path":""},
-            {"label":"no path"}
+            {"label":"no path"},
+            {"path":"/roms/gba/Best #1.gba"},
+            {"path":"/roms/C.7Z#c.nds"}
         ]}"#;
         assert_eq!(
             lpl_content_paths(json),
-            s(&["/roms/a.zip", "C:\\roms\\b.nds"])
+            s(&[
+                "/roms/a.zip",
+                "C:\\roms\\b.nds",
+                "/roms/gba/Best #1.gba",
+                "/roms/C.7Z"
+            ])
         );
         assert!(lpl_content_paths("not json").is_empty());
         assert!(lpl_content_paths("{\"items\":3}").is_empty());

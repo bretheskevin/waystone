@@ -10,11 +10,11 @@ use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use waystone_core::emulators::{
-    Candidate, EmulatorKind, HostEnv, HostOs, Origin, bundle_root, executable_candidates,
-    install_candidates, lpl_content_paths, parse_melonds_ini, parse_melonds_toml,
+    Candidate, EmulatorKind, HostEnv, HostOs, Origin, bundle_root, dir_name, executable_candidates,
+    file_name, install_candidates, lpl_content_paths, parse_melonds_ini, parse_melonds_toml,
     parse_mgba_config, recognize_executable, rom_folders,
 };
-use waystone_core::model::{SaveKind, SystemId};
+use waystone_core::model::{RawFile, RawTree, SaveKind, SystemId};
 use waystone_core::retroarch::{DesktopDirs, SaveRoot, desktop_default_dirs, parse_desktop_layout};
 use waystone_core::rom_systems::rom_system_for_file;
 use waystone_core::title_index::is_title_id;
@@ -48,7 +48,7 @@ impl std::fmt::Display for NotAnEmulator {
 impl std::error::Error for NotAnEmulator {}
 
 /// This machine's OS and the environment values the emulators' locations derive from.
-pub fn host_env() -> HostEnv {
+fn host_env() -> HostEnv {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     HostEnv {
         os: if cfg!(windows) {
@@ -74,7 +74,7 @@ pub fn detect_installed(config: &WaystoneConfig) -> Vec<DetectedSource> {
     detect_installed_in(&host_env(), config)
 }
 
-pub fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSource> {
+fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSource> {
     log::info!("[detect] scan start os={:?}", env.os);
     let mut found: Vec<DetectedSource> = Vec::new();
     for kind in EmulatorKind::ALL {
@@ -84,14 +84,7 @@ pub fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<Detect
             }
             match propose(&cand, env, config) {
                 Ok(d) => {
-                    let key = |d: &DetectedSource| {
-                        (
-                            d.target.adapter.clone(),
-                            d.target.path.clone(),
-                            d.target.save_dir.clone(),
-                        )
-                    };
-                    if found.iter().any(|f| key(f) == key(&d)) {
+                    if found.iter().any(|f| same_folders(&f.target, &d.target)) {
                         log::info!(
                             "[detect] {} via {} duplicates an earlier source: skipped",
                             kind.id(),
@@ -109,13 +102,18 @@ pub fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<Detect
     found
 }
 
+/// Two proposals that would sync the same folders with the same layout.
+fn same_folders(a: &ProposedTarget, b: &ProposedTarget) -> bool {
+    (&a.adapter, &a.path, &a.save_dir) == (&b.adapter, &b.path, &b.save_dir)
+}
+
 /// The emulator `path` is (an executable, a `.app` bundle, an AppImage…) and where it saves.
 /// `Err(NotAnEmulator)` when it is none Waystone knows. The executable is never run nor read.
 pub fn detect_from_executable(path: &Path, config: &WaystoneConfig) -> Result<DetectedSource> {
     detect_from_executable_in(path, &host_env(), config)
 }
 
-pub fn detect_from_executable_in(
+fn detect_from_executable_in(
     path: &Path,
     env: &HostEnv,
     config: &WaystoneConfig,
@@ -250,14 +248,6 @@ fn display(path: &str) -> String {
     }
 }
 
-fn dir_of(path: &str) -> &str {
-    path.rfind(['/', '\\']).map_or("", |i| &path[..i])
-}
-
-fn file_name_of(path: &str) -> &str {
-    path.rfind(['/', '\\']).map_or(path, |i| &path[i + 1..])
-}
-
 fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
 }
@@ -267,10 +257,11 @@ fn existing_dirs(dirs: Vec<String>) -> Vec<String> {
     dirs.into_iter().filter(|d| Path::new(d).is_dir()).collect()
 }
 
-fn origin_label(kind: EmulatorKind, cand: &Candidate) -> String {
-    match cand.origin {
+/// `path`: the config file or data dir it was found at.
+fn origin_label(kind: EmulatorKind, origin: Origin, path: &str) -> String {
+    match origin {
         Origin::Portable => "Portable install next to the app".into(),
-        Origin::Config => format!("{}'s settings ({})", kind.label(), file_name_of(&cand.path)),
+        Origin::Config => format!("{}'s settings ({})", kind.label(), file_name(path)),
         Origin::Flatpak => "Flatpak install".into(),
         Origin::Snap => "Snap install".into(),
         Origin::InstallDir => "Install folder".into(),
@@ -308,6 +299,30 @@ fn rom_keyed(name: String, path: String, preset: &str, save_dir: Option<String>)
     }
 }
 
+fn mgba_target(name: String, path: String, system: SystemId) -> ProposedTarget {
+    ProposedTarget {
+        name,
+        path,
+        adapter: "mgba".into(),
+        system: system.as_str().into(),
+        preset: None,
+        save_dir: None,
+    }
+}
+
+fn lichii_target(name: String, data_dir: String) -> ProposedTarget {
+    ProposedTarget {
+        name,
+        path: data_dir,
+        adapter: helpers::LICHII_ADAPTER.into(),
+        system: helpers::fixed_system(helpers::LICHII_ADAPTER)
+            .unwrap_or_default()
+            .into(),
+        preset: None,
+        save_dir: None,
+    }
+}
+
 fn propose(cand: &Candidate, env: &HostEnv, config: &WaystoneConfig) -> Result<DetectedSource> {
     let name = source_name(cand.kind, cand.origin);
     let found = match cand.kind {
@@ -315,14 +330,7 @@ fn propose(cand: &Candidate, env: &HostEnv, config: &WaystoneConfig) -> Result<D
         EmulatorKind::Mgba => propose_mgba(cand, name)?,
         EmulatorKind::MelonDs => propose_melonds(cand, name)?,
         EmulatorKind::Lichii => Found {
-            target: ProposedTarget {
-                name,
-                path: cand.path.clone(),
-                adapter: helpers::LICHII_ADAPTER.into(),
-                system: "switch".into(),
-                preset: None,
-                save_dir: None,
-            },
+            target: lichii_target(name, cand.path.clone()),
             rom_folders: Vec::new(),
             notes: Vec::new(),
         },
@@ -330,7 +338,7 @@ fn propose(cand: &Candidate, env: &HostEnv, config: &WaystoneConfig) -> Result<D
     let d = finish(
         cand.kind,
         cand.origin,
-        origin_label(cand.kind, cand),
+        origin_label(cand.kind, cand.origin, &cand.path),
         Some(cand.path.as_str()),
         found,
         config,
@@ -376,7 +384,8 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
     let text = read(Path::new(&cand.path))?;
     let home = env.home.as_deref();
     let exe_dir = cand.exe_dir.as_deref();
-    let (def_save, def_playlist) = desktop_default_dirs(env.os, dir_of(&cand.path), home, exe_dir);
+    let (def_save, def_playlist) =
+        desktop_default_dirs(env.os, dir_name(&cand.path), home, exe_dir);
     let ra = parse_desktop_layout(
         &text,
         &DesktopDirs {
@@ -429,7 +438,7 @@ fn mgba_system(recent: &[String]) -> SystemId {
     let count = |s: SystemId| {
         recent
             .iter()
-            .filter(|r| rom_system_for_file(&r.replace('\\', "/")).is_some_and(|rs| rs.system == s))
+            .filter(|r| rom_system_for_file(file_name(r)).is_some_and(|rs| rs.system == s))
             .count()
     };
     order
@@ -443,7 +452,7 @@ fn mgba_system(recent: &[String]) -> SystemId {
 
 fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
     let config_ini = read(Path::new(&cand.path))?;
-    let qt_path = Path::new(dir_of(&cand.path)).join("qt.ini");
+    let qt_path = Path::new(dir_name(&cand.path)).join("qt.ini");
     let qt_ini = if qt_path.is_file() {
         read(&qt_path)
             .inspect_err(|e| log::warn!("[detect] read {} failed: {e:#}", qt_path.display()))
@@ -475,14 +484,7 @@ fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
         roms.len()
     );
     Ok(Found {
-        target: ProposedTarget {
-            name,
-            path,
-            adapter: "mgba".into(),
-            system: system.as_str().into(),
-            preset: None,
-            save_dir: None,
-        },
+        target: mgba_target(name, path, system),
         rom_folders: roms,
         notes,
     })
@@ -530,26 +532,12 @@ fn default_proposal(
     let target = match kind {
         EmulatorKind::RetroArch => {
             let (save, _) =
-                desktop_default_dirs(env.os, dir_of(&expected), env.home.as_deref(), exe_dir);
+                desktop_default_dirs(env.os, dir_name(&expected), env.home.as_deref(), exe_dir);
             rom_keyed(name, String::new(), "retroarch", save)
         }
-        EmulatorKind::Mgba => ProposedTarget {
-            name,
-            path: String::new(),
-            adapter: "mgba".into(),
-            system: SystemId::Gba.as_str().into(),
-            preset: None,
-            save_dir: None,
-        },
+        EmulatorKind::Mgba => mgba_target(name, String::new(), SystemId::Gba),
         EmulatorKind::MelonDs => rom_keyed(name, String::new(), "melonds", None),
-        EmulatorKind::Lichii => ProposedTarget {
-            name,
-            path: expected,
-            adapter: helpers::LICHII_ADAPTER.into(),
-            system: "switch".into(),
-            preset: None,
-            save_dir: None,
-        },
+        EmulatorKind::Lichii => lichii_target(name, expected),
     };
     notes.push(format!(
         "{} has not saved anything at its usual place yet. Check the folders below before adding.",
@@ -563,7 +551,7 @@ fn default_proposal(
     let mut d = finish(
         kind,
         Origin::Default,
-        "Default location".into(),
+        origin_label(kind, Origin::Default, ""),
         None,
         Found {
             target,
@@ -624,12 +612,7 @@ fn count_saves(kind: EmulatorKind, t: &SyncTarget) -> Option<usize> {
     } else if helpers::is_lichii(&t.adapter) {
         lichii_title_count(&t.path)
     } else {
-        helpers::load_target_saves(t).map(|saves| {
-            saves
-                .iter()
-                .filter(|s| s.id.kind != SaveKind::SaveState)
-                .count()
-        })
+        folder_save_count(t)
     };
     counted
         .inspect_err(|e| {
@@ -642,18 +625,33 @@ fn count_saves(kind: EmulatorKind, t: &SyncTarget) -> Option<usize> {
         .ok()
 }
 
+/// The saves (not save states) a folder adapter finds in `t`, from file names only: an mGBA
+/// source on a ROM folder never reads its ROMs.
+fn folder_save_count(t: &SyncTarget) -> Result<usize> {
+    let adapter = helpers::make_adapter(&t.adapter, helpers::parse_system(&t.system)?)?;
+    let files = helpers::rel_listing(&t.path)?
+        .into_iter()
+        .map(|path| RawFile {
+            path,
+            content: Vec::new(),
+        })
+        .collect();
+    Ok(adapter
+        .normalize(&RawTree { files })
+        .iter()
+        .filter(|s| s.id.kind != SaveKind::SaveState)
+        .count())
+}
+
 /// Distinct title ids with a save dir under Lichii's `nand/user/save` (both layouts).
 fn lichii_title_count(data_dir: &Path) -> Result<usize> {
-    let root = data_dir.join(helpers::LICHII_SAVE_ROOT);
     let mut titles = BTreeSet::new();
-    for file in helpers::walkdir(&root)? {
-        let Ok(rel) = file.strip_prefix(&root) else {
+    for rel in helpers::rel_listing(&data_dir.join(helpers::LICHII_SAVE_ROOT))? {
+        let Some((dirs, _)) = rel.rsplit_once('/') else {
             continue;
         };
-        let Some(dirs) = rel.parent() else { continue };
-        for c in dirs.components() {
-            let c = c.as_os_str().to_string_lossy();
-            if is_title_id(&c) && c != "0000000000000000" {
+        for c in dirs.split('/') {
+            if is_title_id(c) && c != "0000000000000000" {
                 titles.insert(c.to_ascii_lowercase());
             }
         }
@@ -661,19 +659,15 @@ fn lichii_title_count(data_dir: &Path) -> Result<usize> {
     Ok(titles.len())
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
-}
-
 /// A configured target syncs the same folders already.
 fn already_added(t: &SyncTarget, config: &WaystoneConfig) -> bool {
     config.targets.iter().any(|c| {
         c.adapter == t.adapter
-            && same_path(&c.path, &t.path)
+            && helpers::same_path(&c.path, &t.path)
             && (!helpers::is_rom_keyed(&t.adapter)
                 || match (&c.save_dir, &t.save_dir) {
                     (None, None) => true,
-                    (Some(a), Some(b)) => same_path(a, b),
+                    (Some(a), Some(b)) => helpers::same_path(a, b),
                     _ => false,
                 })
     })

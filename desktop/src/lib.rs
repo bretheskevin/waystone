@@ -19,7 +19,7 @@ pub mod vault_ops;
 pub mod webdav;
 
 pub use actions::SessionCreds;
-pub use detect::{NotAnEmulator, detect_from_executable, detect_installed};
+pub use detect::{detect_from_executable, detect_installed};
 pub use model::source_catalog;
 
 pub const APP_VERSION: &str = env!("WAYSTONE_VERSION");

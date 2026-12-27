@@ -12,6 +12,7 @@ use waystone_core::adapters::lichii::{LichiiAdapter, LichiiProfile, parse_profil
 use waystone_core::adapters::lichii_games::{SCAN_CACHE_REL, installed_base_title_ids};
 use waystone_core::adapters::rom_keyed::{RomKeyedAdapter, rom_keyed_to_native_flavored};
 use waystone_core::crc32::Crc32;
+use waystone_core::emulators::xdg_dir;
 use waystone_core::model::{NormalizedSave, RawFile, RawTree, SystemId};
 pub use waystone_core::rom_flavor::EXTERNAL_SAVE_ROOT as EXTERNAL_PREFIX;
 use waystone_core::rom_flavor::SaveFlavor;
@@ -31,6 +32,11 @@ pub fn uses_presets(adapter: &str) -> bool {
 
 pub fn is_lichii(adapter: &str) -> bool {
     adapter == LICHII_ADAPTER
+}
+
+/// `a` and `b` are the same path as given, or resolve to the same existing path.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The one system an adapter syncs, when it is tied to one (Lichii is a Switch emulator).
@@ -124,7 +130,7 @@ fn external_listing(save_dir: &Path) -> Result<Vec<String>> {
 }
 
 /// Every file under `dir`, relative to it with `/` separators.
-fn rel_listing(dir: &Path) -> Result<Vec<String>> {
+pub fn rel_listing(dir: &Path) -> Result<Vec<String>> {
     Ok(walkdir(dir)?
         .iter()
         .filter_map(|p| p.strip_prefix(dir).ok())
@@ -481,23 +487,20 @@ pub fn lichii_installed_games(target: &SyncTarget) -> Option<BTreeSet<u64>> {
 /// Lichii on Linux and macOS keeps its cache in `$XDG_CACHE_HOME/lichii` only when its data dir
 /// is `$XDG_DATA_HOME/lichii` (`xdg_data_home`); a portable `user` dir holds its own `cache`.
 fn is_xdg_lichii_data_dir(data_dir: &Path, xdg_data_home: Option<PathBuf>) -> bool {
-    let Some(default) = xdg_data_home.map(|d| d.join(LICHII_XDG_NAME)) else {
-        return false;
-    };
-    match (data_dir.canonicalize(), default.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => data_dir == default,
-    }
+    xdg_data_home.is_some_and(|d| same_path(data_dir, &d.join(LICHII_XDG_NAME)))
 }
 
 /// An XDG base dir the way Lichii resolves it on Linux and macOS alike (`GetDataDirectory` in
 /// `src/common/fs/path_util.cpp`): the variable's `value` when it is an absolute path, else
 /// `~/<fallback>`. `dirs` would give macOS's `~/Library` dirs instead.
 fn lichii_xdg_dir(value: Option<std::ffi::OsString>, fallback: &str) -> Option<PathBuf> {
-    value
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| dirs::home_dir().map(|h| h.join(fallback)))
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
+    xdg_dir(
+        value.as_deref().and_then(std::ffi::OsStr::to_str),
+        home.as_deref(),
+        fallback,
+    )
+    .map(PathBuf::from)
 }
 
 /// The scan cache of a Lichii data dir that keeps its own `cache` dir (Windows, a portable `user`

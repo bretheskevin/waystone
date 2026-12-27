@@ -2,7 +2,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::emulators::{HostOs, join_path};
+use crate::emulators::{HostOs, is_sep, join_path};
 use crate::model::SystemId;
 use crate::rom_systems::{base_name, parent_dir, rom_system};
 
@@ -271,7 +271,7 @@ pub struct DesktopRetroArch {
 /// A path value as desktop RetroArch reads it: a leading `~` is the home dir, a leading `:` the
 /// executable's dir (Windows writes `:\saves`). `None` when that dir is unknown.
 fn expand_desktop_path(value: &str, dirs: &DesktopDirs) -> Option<String> {
-    let under = |base: &str, rest: &str| join_path(base, rest.trim_start_matches(['/', '\\']));
+    let under = |base: &str, rest: &str| join_path(base, rest.trim_start_matches(is_sep));
     let path = if let Some(rest) = value.strip_prefix('~') {
         under(dirs.home?, rest)
     } else if let Some(rest) = value.strip_prefix(':') {
@@ -279,7 +279,7 @@ fn expand_desktop_path(value: &str, dirs: &DesktopDirs) -> Option<String> {
     } else {
         value.to_string()
     };
-    let trimmed = path.trim_end_matches(['/', '\\']);
+    let trimmed = path.trim_end_matches(is_sep);
     if trimmed.is_empty() || trimmed.ends_with(':') {
         Some(path)
     } else {
@@ -584,10 +584,6 @@ corename = "melonDS"
         assert_eq!(sorted_save_dir(&content, "", Some("mGBA"), "X.gba"), "");
     }
 
-    fn desktop(cfg: &str, dirs: &DesktopDirs) -> DesktopRetroArch {
-        parse_desktop_layout(cfg, dirs)
-    }
-
     const DIRS: DesktopDirs<'static> = DesktopDirs {
         home: Some("/home/u"),
         exe_dir: Some("C:/RA"),
@@ -598,23 +594,25 @@ corename = "melonDS"
     #[test]
     fn desktop_save_dir_expands_exe_and_home_prefixes() {
         assert_eq!(
-            desktop("savefile_directory = \":\\saves\"\n", &DIRS)
+            parse_desktop_layout("savefile_directory = \":\\saves\"\n", &DIRS)
                 .layout
                 .root,
             dir("C:/RA/saves")
         );
         assert_eq!(
-            desktop("savefile_directory = \":/saves/\"\n", &DIRS)
+            parse_desktop_layout("savefile_directory = \":/saves/\"\n", &DIRS)
                 .layout
                 .root,
             dir("C:/RA/saves")
         );
         assert_eq!(
-            desktop("savefile_directory = \"~/s\"", &DIRS).layout.root,
+            parse_desktop_layout("savefile_directory = \"~/s\"", &DIRS)
+                .layout
+                .root,
             dir("/home/u/s")
         );
         assert_eq!(
-            desktop("savefile_directory = \"D:\\Saves\"", &DIRS)
+            parse_desktop_layout("savefile_directory = \"D:\\Saves\"", &DIRS)
                 .layout
                 .root,
             dir("D:\\Saves")
@@ -624,7 +622,7 @@ corename = "melonDS"
             ..DIRS
         };
         assert_eq!(
-            desktop("savefile_directory = \":\\saves\"", &no_exe)
+            parse_desktop_layout("savefile_directory = \":\\saves\"", &no_exe)
                 .layout
                 .root,
             dir("")
@@ -638,11 +636,15 @@ corename = "melonDS"
             "savefile_directory = \"\"",
             "",
         ] {
-            assert_eq!(desktop(cfg, &DIRS).layout.root, dir("/def/saves"), "{cfg}");
+            assert_eq!(
+                parse_desktop_layout(cfg, &DIRS).layout.root,
+                dir("/def/saves"),
+                "{cfg}"
+            );
         }
         let none = DesktopDirs::default();
-        assert_eq!(desktop("", &none).layout.root, dir(""));
-        let l = desktop(
+        assert_eq!(parse_desktop_layout("", &none).layout.root, dir(""));
+        let l = parse_desktop_layout(
             "savefile_directory = \"/x\"\nsavefiles_in_content_dir = \"true\"",
             &DIRS,
         )
@@ -650,7 +652,7 @@ corename = "melonDS"
         assert_eq!(l.root, SaveRoot::ContentDir);
         assert!(l.sort_by_core && !l.sort_by_content);
         assert_eq!((l.cores_dir.as_str(), l.info_dir.as_str()), ("", ""));
-        let l = desktop(
+        let l = parse_desktop_layout(
             "libretro_directory = \":\\cores\"\nlibretro_info_path = \"~/info\"\nsort_savefiles_enable = \"false\"",
             &DIRS,
         )
@@ -664,16 +666,16 @@ corename = "melonDS"
 
     #[test]
     fn desktop_playlist_and_browser_dirs() {
-        let d = desktop("", &DIRS);
+        let d = parse_desktop_layout("", &DIRS);
         assert_eq!(d.playlist_dir.as_deref(), Some("/def/playlists"));
         assert_eq!(d.browser_dir, None);
-        let d = desktop(
+        let d = parse_desktop_layout(
             "playlist_directory = \"default\"\nrgui_browser_directory = \"default\"",
             &DIRS,
         );
         assert_eq!(d.playlist_dir.as_deref(), Some("/def/playlists"));
         assert_eq!(d.browser_dir, None);
-        let d = desktop(
+        let d = parse_desktop_layout(
             "playlist_directory = \"~/pl\"\nrgui_browser_directory = \":\\roms\"",
             &DIRS,
         );
@@ -683,7 +685,7 @@ corename = "melonDS"
             exe_dir: None,
             ..DIRS
         };
-        let d = desktop("playlist_directory = \":\\pl\"", &no_exe);
+        let d = parse_desktop_layout("playlist_directory = \":\\pl\"", &no_exe);
         assert_eq!(d.playlist_dir, None);
     }
 

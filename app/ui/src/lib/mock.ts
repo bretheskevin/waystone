@@ -1,6 +1,7 @@
 // In-memory backend for previewing the UI in a plain browser (`pnpm dev` without Tauri).
 // `?mock=setup` starts on the setup wizard, `?mock=locked` on the unlock screen.
 import type { SyncEvents, Unlisten } from "./api";
+import { countOf } from "./format";
 import { shiftedTargetId } from "./scans";
 import type {
   AppInfo,
@@ -195,7 +196,7 @@ export function createMockBackend() {
           cancelled: state.cancelled,
           headline: state.cancelled
             ? "Sync cancelled."
-            : `Pushed ${pushed}, pulled ${pulled}, ${conflictCount} conflict${conflictCount === 1 ? "" : "s"}.`,
+            : `Pushed ${pushed}, pulled ${pulled}, ${countOf(conflictCount, "conflict")}.`,
         });
         return;
       }

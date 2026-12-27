@@ -9,11 +9,11 @@ import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
-import { keys, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
+import { reportFailure } from "@/lib/notify";
+import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
 import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
-import { reportFailure } from "@/lib/notify";
-import { DetectedNote } from "./DetectedList";
+import { DetectedNote } from "./DetectedNote";
 import { FolderField } from "./FolderField";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
@@ -60,6 +60,7 @@ export function SourceForm({ catalog, target, initial, onDetected, onDone }: Pro
       logUi("info", `source saved (id=${target?.id ?? "new"})`);
       qc.setQueryData(keys.targets, list);
       refreshLibrary(qc);
+      refreshDetected(qc);
       if (target) resetPerTargetCaches(qc);
       toast.success(target ? "Source updated." : "Source added. Scanning its saves.");
       onDone();

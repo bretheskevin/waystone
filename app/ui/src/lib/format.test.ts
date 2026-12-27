@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { deviceName, displayHost, formatBytes, formatTime, shortHash } from "./format";
+import { countOf, deviceName, displayHost, formatBytes, formatTime, shortHash } from "./format";
+
+describe("countOf", () => {
+  it("puts the word in the plural for any count but one", () => {
+    expect(countOf(1, "save")).toBe("1 save");
+    expect(countOf(0, "save")).toBe("0 saves");
+    expect(countOf(2, "emulator")).toBe("2 emulators");
+  });
+});
 
 describe("formatTime", () => {
   it("formats an RFC 3339 time as month, day and 24h local time", () => {

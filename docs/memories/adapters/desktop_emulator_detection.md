@@ -7,13 +7,12 @@ User decision: emulator knowledge is pure in `core` (no I/O, no logging); probin
 - Lichii's non-portable data dir is `Origin::Default` (it has no config file); `<exe dir>/user` is `Portable`.
 - A Flatpak export or `/snap/bin/…` exe gets no portable candidates: the sandbox's candidates come first.
 - melonDS: `<exe dir>/portable/` on every OS, and next to the exe only on Windows (official Windows builds are portable).
-- `rom_folders` only counts files `rom_systems::rom_system_for_file` knows, so `.zip` playlist entries never yield a folder by themselves.
+- `rom_folders` only counts files `rom_systems::rom_system_for_file` knows, so `.zip` playlist entries never yield a folder by themselves. `lpl_content_paths` cuts `#…` only after a `.zip`/`.7z` (RetroArch's archive entry syntax): `Best #1.gba` stays whole.
 - `retroarch::parse_desktop_layout`: a `:`-prefixed value with no exe dir gives `Dir("")` (unresolvable), not the default. The console `parse_save_layout` is unchanged.
 
 ## Probing side (`desktop/src/detect.rs`)
 
 - Tests build their own `HostEnv` under a tempdir (`detect_installed_in`, `detect_from_executable_in`): never `host_env()`, which reads the real home. Windows-layout fixtures run on Linux because core joins with `/`.
 - Lichii save count walks `<data>/nand/user/save` for 16-hex dir names, skipping `0000000000000000` (the legacy layout's user dir is itself 16 hex); `load_target_saves` would drop titles without a name in the title cache.
-- Rom-keyed save counts use `helpers::rom_pairings` (file names only, no ROM hashing), so a count never reads ROMs.
+- Save counts read file names only, never contents: rom-keyed via `helpers::rom_pairings`, mGBA via `folder_save_count` (the adapter normalizes a `RawTree` with empty contents; an mGBA source without `savegamePath` sits on a ROM folder), Lichii via `helpers::rel_listing`.
 - An executable whose candidates all fail to read falls back to the default-location proposal, carrying a `Could not read …` note per failure; auto-detection just skips such a candidate.
-- `helpers::tests::snapshot_save_dir_returns_err_on_unwritable_dest` fails when tests run as root (the `waystone-desktop-dev:local` container): root can create `/nonexistent_root_xyz`. Not a regression.

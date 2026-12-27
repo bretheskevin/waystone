@@ -34,9 +34,8 @@ export function SourceFormDialog({ open, target, onOpenChange }: Props) {
 // Lives inside the dialog content, so what was picked resets each time the dialog opens.
 function AddSource({ catalog, onDone }: { catalog: SourceCatalog; onDone: () => void }) {
   const detected = useDetected();
-  const [initial, setInitial] = useState<DetectedSource | null>(null);
+  const [initial, setInitial] = useState<DetectedSource>();
   const [seed, setSeed] = useState(0);
-  const fresh = (detected.data ?? []).filter((d) => !d.alreadyAdded);
 
   const choose = (d: DetectedSource) => {
     logUi("info", `detect: picked ${d.emulator} (${d.origin})`);
@@ -51,17 +50,14 @@ function AddSource({ catalog, onDone }: { catalog: SourceCatalog; onDone: () => 
 
   return (
     <>
-      <DetectedList items={fresh} rescanning={detected.isFetching}
+      <DetectedList
+        items={detected.data ?? []}
+        rescanning={detected.isFetching}
         error={detected.isError ? errorMessage(detected.error) : null}
-        onPick={choose} onRescan={rescan} />
-      <SourceForm
-        key={seed}
-        catalog={catalog}
-        target={null}
-        initial={initial ?? undefined}
-        onDetected={choose}
-        onDone={onDone}
+        onPick={choose}
+        onRescan={rescan}
       />
+      <SourceForm key={seed} catalog={catalog} target={null} initial={initial} onDetected={choose} onDone={onDone} />
     </>
   );
 }
