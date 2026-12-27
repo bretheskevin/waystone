@@ -11,25 +11,37 @@ import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
 import { keys, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
-import type { SourceCatalog, Target, TargetInput } from "@/lib/types";
+import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
+import { reportFailure } from "@/lib/notify";
+import { DetectedNote } from "./DetectedList";
 import { FolderField } from "./FolderField";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
 
-type Props = { catalog: SourceCatalog; target: Target | null; onDone: () => void };
+type Props = {
+  catalog: SourceCatalog;
+  target: Target | null;
+  // A detection that seeds a new source; the form is remounted to apply another one.
+  initial?: DetectedSource;
+  // Set when adding: offers to recognize an emulator from its app.
+  onDetected?: (d: DetectedSource) => void;
+  onDone: () => void;
+};
 
-export function SourceForm({ catalog, target, onDone }: Props) {
+export function SourceForm({ catalog, target, initial, onDetected, onDone }: Props) {
   const qc = useQueryClient();
   const id = useId();
-  const [name, setName] = useState(target?.name ?? "");
-  const [path, setPath] = useState(target?.path ?? "");
-  const [adapter, setAdapter] = useState(target?.adapter ?? catalog.adapters[0]?.id ?? "");
+  const seed = initial?.target ?? target;
+  const [name, setName] = useState(seed?.name ?? "");
+  const [path, setPath] = useState(seed?.path ?? "");
+  const [adapter, setAdapter] = useState(seed?.adapter ?? catalog.adapters[0]?.id ?? "");
   // A ROM folder has no system (""): switching it to a layout that needs one starts on the first.
-  const [system, setSystem] = useState(target?.system || catalog.systems[0] || "");
-  const [preset, setPreset] = useState(target?.preset ?? NO_PRESET);
-  const [saveDir, setSaveDir] = useState(target?.saveDir ?? "");
+  const [system, setSystem] = useState(seed?.system || catalog.systems[0] || "");
+  const [preset, setPreset] = useState(seed?.preset ?? NO_PRESET);
+  const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
 
   const info = catalog.adapters.find((a) => a.id === adapter);
   const usesPresets = !!info?.usesPresets;
@@ -60,6 +72,30 @@ export function SourceForm({ catalog, target, onDone }: Props) {
     },
   });
 
+  const pickApp = async () => {
+    if (!onDetected) return;
+    setInvalid(null);
+    setPicking(true);
+    try {
+      const app = await api.pickEmulatorApp();
+      if (!app) {
+        logUi("info", "detect: emulator app picker closed");
+        return;
+      }
+      onDetected(await api.detectFromExecutable(app));
+    } catch (err) {
+      const e = toCommandError(err);
+      if (e.code === "invalid") {
+        logUi("warn", `detect: executable not recognized: ${e.message}`);
+        setInvalid(errorMessage(e));
+      } else {
+        reportFailure("emulator app detection", e);
+      }
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setInvalid(null);
@@ -69,16 +105,45 @@ export function SourceForm({ catalog, target, onDone }: Props) {
       adapter,
       system: showSystem ? system : "",
       preset: presetInfo?.id ?? null,
-      saveDir: presetInfo?.needsSaveDir ? saveDir.trim() || null : null,
+      saveDir: presetInfo ? saveDir.trim() || null : null,
     });
   };
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
+      {onDetected && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-caption text-muted-foreground">Not listed? Point to the emulator itself.</span>
+          <Button type="button" variant="outline" size="sm" onClick={pickApp} disabled={picking}>
+            Choose emulator app…
+          </Button>
+        </div>
+      )}
+      {initial && <DetectedNote source={initial} />}
       <Field id={`${id}-name`} label="Name">
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <FolderField id={`${id}-path`} label="Folder" value={path} onChange={setPath} />
+      {initial && initial.romFolders.length > 1 && (
+        <div className="-mt-2 flex flex-col gap-1">
+          <span className="text-caption text-muted-foreground">Other ROM folders found</span>
+          <div className="flex flex-wrap gap-1">
+            {initial.romFolders.map((f) => (
+              <Button
+                key={f}
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-pressed={f === path}
+                className="font-mono"
+                onClick={() => setPath(f)}
+              >
+                {f}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
       <Field id={`${id}-adapter`} label="Save layout">
         <OptionSelect id={`${id}-adapter`} value={adapter} onChange={setAdapter} options={adapterOptions} />
       </Field>
@@ -92,8 +157,15 @@ export function SourceForm({ catalog, target, onDone }: Props) {
           <OptionSelect id={`${id}-preset`} value={preset} onChange={setPreset} options={presetOptions} />
         </Field>
       )}
-      {presetInfo?.needsSaveDir && (
-        <FolderField id={`${id}-savedir`} label="Emulator save folder" value={saveDir} onChange={setSaveDir} />
+      {presetInfo && (
+        <FolderField
+          id={`${id}-savedir`}
+          label={
+            presetInfo.needsSaveDir ? "Emulator save folder" : "Emulator save folder (optional, empty = next to the ROMs)"
+          }
+          value={saveDir}
+          onChange={setSaveDir}
+        />
       )}
       <FormError message={invalid} />
       <DialogFooter>

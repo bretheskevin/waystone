@@ -14,7 +14,8 @@ use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig, validate_sync_target};
 use waystone_desktop::model::{
-    ConflictEntry, HistoryView, SetupOutcome, SnapshotView, SourceCatalog, TargetScan,
+    ConflictEntry, DetectedSource, HistoryView, SetupOutcome, SnapshotView, SourceCatalog,
+    TargetScan,
 };
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
@@ -1066,6 +1067,66 @@ pub async fn pick_folder(app: AppHandle) -> CmdResult<Option<String>> {
     .await
     .map_err(|e| CmdError::from(anyhow::anyhow!("folder picker: {e}")));
     done("pick_folder", result, |p| format!("picked={}", p.is_some()))
+}
+
+#[tauri::command]
+pub async fn detect_sources(state: State<'_, AppState>) -> CmdResult<Vec<DetectedSource>> {
+    log::info!("[ui] cmd detect_sources");
+    let config = state.config.lock().await.clone();
+    let result = tokio::task::spawn_blocking(move || waystone_desktop::detect_installed(&config))
+        .await
+        .map_err(|e| CmdError::from(anyhow::anyhow!("emulator detection: {e}")));
+    done("detect_sources", result, |found| {
+        let fresh = found.iter().filter(|d| !d.already_added).count();
+        format!("found={}, new={fresh}", found.len())
+    })
+}
+
+#[tauri::command]
+pub async fn pick_emulator_app(app: AppHandle) -> CmdResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    log::info!("[ui] cmd pick_emulator_app");
+    let result = tokio::task::spawn_blocking(move || {
+        let mut dialog = app.dialog().file();
+        if cfg!(windows) {
+            dialog = dialog.add_filter("Applications", &["exe"]);
+        }
+        dialog
+            .blocking_pick_file()
+            .and_then(|p| {
+                p.into_path()
+                    .inspect_err(|e| log::warn!("[ui] picked app is not a local path: {e}"))
+                    .ok()
+            })
+            .map(|p: PathBuf| p.display().to_string())
+    })
+    .await
+    .map_err(|e| CmdError::from(anyhow::anyhow!("emulator app picker: {e}")));
+    done("pick_emulator_app", result, |p| {
+        format!("picked={}", p.is_some())
+    })
+}
+
+#[tauri::command]
+pub async fn detect_from_executable(
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<DetectedSource> {
+    log::info!("[ui] cmd detect_from_executable path={path}");
+    let config = state.config.lock().await.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        waystone_desktop::detect_from_executable(std::path::Path::new(&path), &config)
+            .map_err(CmdError::from)
+    })
+    .await
+    .map_err(|e| CmdError::from(anyhow::anyhow!("emulator detection: {e}")))
+    .and_then(|r| r);
+    done("detect_from_executable", result, |d| {
+        format!(
+            "emulator={} origin={} saves={:?}",
+            d.emulator, d.origin, d.save_count
+        )
+    })
 }
 
 #[tauri::command]

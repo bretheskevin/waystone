@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { catalog, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
+import { catalog, detected, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import type { TargetScan } from "@/lib/types";
 import { LibraryScreen } from "./LibraryScreen";
@@ -248,5 +248,72 @@ describe("LibraryScreen", () => {
     await user.click(await within(panel).findByRole("button", { name: "Open save folder" }));
 
     expect(mockApi.openPath).toHaveBeenCalledWith("/saves");
+  });
+
+  describe("emulators found on this PC", () => {
+    it("announces the emulators not added yet", async () => {
+      mockApi.detectSources.mockResolvedValue([
+        detected(),
+        detected({ emulator: "mgba", emulatorLabel: "mGBA" }),
+        detected({ emulator: "melonds", emulatorLabel: "melonDS", alreadyAdded: true }),
+      ]);
+      renderLibrary();
+
+      expect(await screen.findByText("2 emulators found on this PC")).toBeInTheDocument();
+    });
+
+    it("says emulator in the singular for one", async () => {
+      mockApi.detectSources.mockResolvedValue([detected()]);
+      renderLibrary();
+
+      expect(await screen.findByText("1 emulator found on this PC")).toBeInTheDocument();
+    });
+
+    it("stays quiet when every emulator found is already a source", async () => {
+      mockApi.detectSources.mockResolvedValue([detected({ alreadyAdded: true })]);
+      renderLibrary();
+
+      await screen.findByRole("button", { name: /Pokémon Emerald/ });
+      await waitFor(() => expect(mockApi.detectSources).toHaveBeenCalled());
+      expect(screen.queryByText(/found on this PC/)).not.toBeInTheDocument();
+    });
+
+    it("hides the banner once dismissed", async () => {
+      const user = userEvent.setup();
+      mockApi.detectSources.mockResolvedValue([detected()]);
+      renderLibrary();
+
+      await screen.findByText("1 emulator found on this PC");
+      await user.click(screen.getByRole("button", { name: "Dismiss" }));
+
+      expect(screen.queryByText("1 emulator found on this PC")).not.toBeInTheDocument();
+      expect(mockApi.upsertTarget).not.toHaveBeenCalled();
+    });
+
+    it("adds a reviewed emulator with what was found", async () => {
+      const user = userEvent.setup();
+      mockApi.detectSources.mockResolvedValue([detected()]);
+      renderLibrary();
+
+      await user.click(await screen.findByRole("button", { name: "Review" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Found on this PC")).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: /RetroArch/ }));
+
+      expect(within(dialog).getByLabelText("Folder")).toHaveValue("/home/player/roms");
+      expect(within(dialog).getByText("Found RetroArch: RetroArch's settings (retroarch.cfg)")).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+      await waitFor(() =>
+        expect(mockApi.upsertTarget).toHaveBeenCalledWith(null, {
+          name: "RetroArch",
+          path: "/home/player/roms",
+          adapter: "rom_keyed",
+          system: "",
+          preset: "retroarch",
+          saveDir: "/home/player/.config/retroarch/saves",
+        }),
+      );
+    });
   });
 });

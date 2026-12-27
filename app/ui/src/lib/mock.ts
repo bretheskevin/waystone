@@ -5,6 +5,7 @@ import { shiftedTargetId } from "./scans";
 import type {
   AppInfo,
   ConflictEntry,
+  DetectedSource,
   HistoryView,
   SaveRow,
   Settings,
@@ -83,6 +84,40 @@ const CATALOG: SourceCatalog = {
     { id: "drastic", label: "DraStic", needsSaveDir: true },
   ],
 };
+
+const DETECTED: DetectedSource[] = [
+  {
+    emulator: "retroarch",
+    emulatorLabel: "RetroArch",
+    origin: "config",
+    originLabel: "RetroArch's settings (retroarch.cfg)",
+    configPath: "/home/player/.config/retroarch/retroarch.cfg",
+    target: {
+      name: "RetroArch",
+      path: "/home/player/roms",
+      adapter: "rom_keyed",
+      system: "",
+      preset: "retroarch",
+      saveDir: "/home/player/.config/retroarch/saves",
+    },
+    romFolders: ["/home/player/roms", "/home/player/Games/gba"],
+    saveCount: 4,
+    alreadyAdded: false,
+    notes: ["ROM folder taken from RetroArch's playlists."],
+  },
+  {
+    emulator: "melonds",
+    emulatorLabel: "melonDS",
+    origin: "flatpak",
+    originLabel: "Flatpak install",
+    configPath: "/home/player/.var/app/net.kuribo64.melonDS/config/melonDS/melonDS.toml",
+    target: { name: "melonDS", path: "", adapter: "rom_keyed", system: "", preset: "melonds", saveDir: null },
+    romFolders: [],
+    saveCount: null,
+    alreadyAdded: false,
+    notes: ["No ROM folder found: choose the folder with your .nds files."],
+  },
+];
 
 function hash(seed: string): string {
   let h = 2166136261;
@@ -302,6 +337,18 @@ export function createMockBackend() {
     game_art: () => null,
     open_path: () => undefined,
     pick_folder: () => "/home/player/roms/gba",
+    detect_sources: () => DETECTED,
+    pick_emulator_app: () => "/home/player/Applications/RetroArch.AppImage",
+    detect_from_executable: (a) => {
+      if (!/retroarch/i.test(String(a.path))) {
+        const file = String(a.path).split(/[\\/]/).pop();
+        throw {
+          code: "invalid",
+          message: `${file} is not an emulator Waystone knows. Supported: RetroArch, mGBA, melonDS, Lichii.`,
+        };
+      }
+      return { ...DETECTED[0], origin: "portable", originLabel: "Portable install next to the app" };
+    },
     log_ui: () => undefined,
   };
 

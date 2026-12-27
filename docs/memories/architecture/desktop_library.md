@@ -29,6 +29,10 @@
   and drops a single-source rescan that answers after the source list changed (`SourceTabs.tsx`).
   Any new per-target cache or late async result needs the same care. Game art is cached by
   adapter + folder + save, not by id, for this reason.
+- Emulator detection (`detect_sources`, `detect_from_executable`) only **proposes** a source: the
+  UI pre-fills `SourceForm` (remounted with a `key` + `initial`), nothing is added until the user
+  submits. `useDetected` has `staleTime: Infinity` (one scan per app start, "Detect again"
+  refetches). An unknown picked app is `NotAnEmulator` → `invalid`, shown in the form.
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).

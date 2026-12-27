@@ -9,7 +9,7 @@ import type { Screen } from "@/features/shell/screens";
 import { useSyncStore } from "@/features/sync/syncStore";
 import { logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { refreshLibrary, useScans, useTargets } from "@/lib/queries";
+import { refreshLibrary, useDetected, useScans, useTargets } from "@/lib/queries";
 import { findTarget, scanRows } from "@/lib/scans";
 import type { SaveRow, Target } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -35,6 +35,8 @@ export function LibraryScreen({ onNavigate }: Props) {
   const targets = useTargets();
   const scans = useScans();
   const selected = useSelectedSave();
+  const detected = useDetected();
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<number | "all">("all");
   const [form, setForm] = useState<{ open: boolean; target: Target | null }>({ open: false, target: null });
@@ -55,6 +57,7 @@ export function LibraryScreen({ onNavigate }: Props) {
   // Nothing picked yet (or the pick was filtered out): the first visible tile acts as selected.
   const selectedRow = rows.find((r) => sameSave(r, selected)) ?? rows[0] ?? null;
   const scanErrors = (scans.data ?? []).filter((s) => s.error);
+  const foundCount = (detected.data ?? []).filter((d) => !d.alreadyAdded).length;
 
   const rescan = useCallback(() => {
     logUi("info", "library rescan requested");
@@ -186,6 +189,33 @@ export function LibraryScreen({ onNavigate }: Props) {
 
       <div className="flex min-h-0 flex-1">
         <section aria-label="Games" className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
+          {foundCount > 0 && !bannerDismissed && (
+            <div className="mb-5 flex items-center gap-3 rounded-lg border border-border bg-panel px-4 py-3">
+              <p className="flex-1">
+                {foundCount} {foundCount === 1 ? "emulator" : "emulators"} found on this PC
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  logUi("info", `detect: review ${foundCount} found`);
+                  setForm({ open: true, target: null });
+                }}
+              >
+                Review
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  logUi("info", "detect: banner dismissed");
+                  setBannerDismissed(true);
+                }}
+              >
+                Dismiss
+              </Button>
+            </div>
+          )}
           {scanErrors.map((s) => (
             <p key={s.targetId} className="mb-4 text-caption text-destructive">
               {findTarget(targetList, s.targetId)?.name ?? "A source"} could not be scanned: {s.error}
