@@ -1,8 +1,9 @@
 name: CI
 
 # Builds and tests every pull request (Renovate's included, which automerge on green):
-# the same gate as .githooks/pre-push, the Android unit tests + debug APK, and the 3DS and
-# Switch cross-builds. Packaging, signing and publishing stay in release.yml.
+# the same gate as .githooks/pre-push (desktop UI lint/test/build, then cargo fmt/clippy/test),
+# the Android unit tests + debug APK, and the 3DS and Switch cross-builds. Packaging, signing
+# and publishing stay in release.yml.
 
 on:
   pull_request:
@@ -26,8 +27,17 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Install Secret Service build deps (keyring)
-        run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+      - uses: ./.github/actions/desktop-deps
+
+      - name: Lint desktop UI
+        run: pnpm --dir app/ui lint
+
+      - name: Test desktop UI
+        run: pnpm --dir app/ui test
+
+      # Tauri's generate_context! embeds app/ui/dist at compile time: clippy and test need it.
+      - name: Build desktop UI
+        run: pnpm --dir app/ui build
 
       - name: Format
         run: cargo fmt --all --check

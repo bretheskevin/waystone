@@ -213,6 +213,78 @@ fn list_history_after_push() {
     assert!(entries[0].timestamp.ends_with('Z'));
 }
 
+/// A server mounted under `/waystone` (`http://host/waystone`): PROPFIND answers with absolute
+/// hrefs that repeat the mount, while every other call takes a path relative to the server URL.
+struct MountedDav(MemoryDav);
+
+impl waystone_sync::WebDav for MountedDav {
+    fn get(&self, path: &str) -> waystone_sync::Result<Option<Vec<u8>>> {
+        self.0.get(path)
+    }
+    fn put(&self, path: &str, body: Vec<u8>) -> waystone_sync::Result<()> {
+        self.0.put(path, body)
+    }
+    fn exists(&self, path: &str) -> waystone_sync::Result<bool> {
+        self.0.exists(path)
+    }
+    fn propfind(&self, path: &str) -> waystone_sync::Result<Vec<String>> {
+        let hrefs = self.0.propfind(path)?;
+        Ok(hrefs
+            .into_iter()
+            .map(|h| format!("/waystone/{h}"))
+            .collect())
+    }
+    fn mkdir_p(&self, path: &str) -> waystone_sync::Result<()> {
+        self.0.mkdir_p(path)
+    }
+}
+
+#[test]
+fn heads_and_history_are_read_on_a_server_url_with_a_path() {
+    let (vault, _) = Vault::init("test-pass").unwrap();
+    let dav = MountedDav(MemoryDav::new());
+    let save = make_test_save(b"content-a", "2026-01-01T00:00:00Z");
+    waystone_sync::push_one(&vault, &save, "dev1", &dav).unwrap();
+
+    let heads = waystone_sync::read_remote_heads(&vault, &save, &dav).unwrap();
+    assert_eq!(
+        heads.len(),
+        1,
+        "the absolute head href must resolve under the server URL"
+    );
+    assert_eq!(heads[0].device_id, "dev1");
+    let history = waystone_sync::list_history(&vault, &save, &dav).unwrap();
+    assert_eq!(
+        history.len(),
+        1,
+        "the absolute history href must resolve under the server URL"
+    );
+    assert_eq!(history[0].device_id, "dev1");
+}
+
+#[test]
+fn json_children_keep_the_collection_and_the_href_name_only() {
+    use waystone_sync::orchestration::json_children;
+    let hrefs: Vec<String> = [
+        "/waystone/a/heads/",
+        "/waystone/a/heads/dev1.json",
+        "/a/heads/dev2.json",
+        "dev3.json",
+        "/waystone/a/heads/notes.txt",
+    ]
+    .map(String::from)
+    .to_vec();
+    let children: Vec<(&str, String)> = json_children("a/heads", &hrefs).collect();
+    assert_eq!(
+        children,
+        [
+            ("dev1.json", "a/heads/dev1.json".to_string()),
+            ("dev2.json", "a/heads/dev2.json".to_string()),
+            ("dev3.json", "a/heads/dev3.json".to_string()),
+        ]
+    );
+}
+
 #[test]
 fn list_history_empty_when_no_push() {
     let (vault, _) = Vault::init("test-pass").unwrap();

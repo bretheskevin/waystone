@@ -1,0 +1,39 @@
+# Desktop library + Tauri app
+
+- `desktop/` (`waystone-desktop`) is a UI-agnostic **library**: `actions` return values (DTOs in
+  `model`, camelCase serde), `settings::apply_settings` is pure (caller saves the config). The GUI
+  owns transient UI state (queued conflict resolutions, offline banners, selection).
+- `app/` (`waystone-app`) is the only binary, `waystone`: the Tauri GUI without arguments, the CLI
+  (`waystone_desktop::cli::run_from`) with any argument. Release builds use the Windows GUI
+  subsystem; `main.rs` `attach_parent_console` attaches the parent console only when stdout has
+  no handle, so piped output (`waystone.exe --version | ...`) still reaches the pipe.
+- **Gotcha:** the last `SessionCreds` / `BlockingWebDav` must be dropped on a blocking thread
+  (reqwest's blocking client panics when dropped inside the tokio runtime). In
+  `app/src/state.rs`: `AppState::replace_session` / `forget_session` drop the old session via
+  `drop_off_runtime`, and commands hold their clone in `HeldSession`, whose `Drop` does the same.
+- `app/tauri.conf.json` `version` must equal the repo-root `VERSION`: `app/build.rs` fails the
+  build otherwise (and a unit test in `main.rs` checks it). Bump both on release.
+- Tauri CLI layout: `tauri.conf.json` sits directly in `app/` (no `src-tauri`); the CLI runs
+  `beforeDevCommand` / `beforeBuildCommand` in the discovered frontend dir `app/ui` (where
+  `package.json` is), hence plain `pnpm dev` / `pnpm build`. Run `cargo tauri build|dev` from `app/`.
+- `tauri::generate_context!` needs `app/ui/dist` to exist at compile time (a placeholder
+  `index.html` is enough for `cargo test`/`clippy`).
+- Command args are the contract keys at top level (Tauri maps camelCase JS args to snake_case
+  params); errors are `{code, message}` from `app/src/error.rs` `CmdError`.
+- Smoke test: `dufs` image is distroless and needs an existing dir:
+  `docker run -d --rm -p 5055:5000 --tmpfs /data sigoden/dufs /data -A`. No secret service in
+  `vscreen`, so the keychain write only warns.
+- **Target ids are config list positions** (`targets[i]`), in the CLI and the GUI. Removing a
+  source shifts every later id: the frontend shifts its cached scans, conflicts and selection
+  (`app/ui/src/lib/scans.ts` `shiftedTargetId`), cancels and reruns an in-flight library scan,
+  and drops a single-source rescan that answers after the source list changed (`SourceTabs.tsx`).
+  Any new per-target cache or late async result needs the same care. Game art is cached by
+  adapter + folder + save, not by id, for this reason.
+- One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
+  resolve and history/snapshot restore: they all write the same local save and server head. The
+  updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).
+- An unreadable `config.json` is renamed `config.json.unreadable-<unix secs>` before the GUI starts
+  from defaults (`app/src/main.rs` `set_aside`), else the first save would overwrite the sources.
+- PROPFIND hrefs are absolute paths (`/<base path>/…`): build child URLs from the collection path
+  plus the href's last segment (`waystone_sync::orchestration::json_children`), never by joining
+  the href to the server URL, which breaks on a server URL with a path.

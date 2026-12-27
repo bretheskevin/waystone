@@ -1,9 +1,11 @@
 name: Release
 
 # Build the 3DS shell (.3dsx + installable .cia), the Switch shell (.nro), the Android shell
-# (waystone.apk) and the desktop binaries (waystone-desktop-<target triple>[.exe]) from one vX.Y.Z
-# tag and publish them as one GitHub Release. Each in-app updater picks its asset by suffix
-# (.3dsx / .cia / .nro / .apk) or exact name (desktop), so asset names must not change.
+# (waystone.apk) and the desktop app installers (Tauri: .dmg, -setup.exe, .AppImage, .deb, plus
+# the signed updater bundles) from one vX.Y.Z tag and publish them as one GitHub Release. Each
+# in-app updater picks its asset: the consoles by suffix (.3dsx / .cia / .nro), Android by .apk,
+# the desktop app through latest.json (generated in `publish`, pointing at the signed bundles).
+# Asset names must not change.
 
 on:
   push:
@@ -261,52 +263,155 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-14, target: aarch64-apple-darwin, ext: "", run_check: true }
-          - { os: macos-14, target: x86_64-apple-darwin, ext: "", run_check: false }
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, ext: "", run_check: true }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: ".exe", run_check: true }
+          - { os: macos-14, target: aarch64-apple-darwin, arch: aarch64, ext: "", run_check: true }
+          - { os: macos-14, target: x86_64-apple-darwin, arch: x64, ext: "", run_check: false }
+          # 22.04 on purpose: the AppImage runs on distros with this glibc or newer.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, arch: amd64, ext: "", run_check: true }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, arch: x64, ext: ".exe", run_check: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      # A release must never ship with the placeholder updater key or unsigned updater bundles.
+      - name: Check updater signing setup
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::secret TAURI_SIGNING_PRIVATE_KEY is missing (see README, Release setup)"; exit 1
+          fi
+          if grep -q 'REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY' app/tauri.conf.json; then
+            echo "::error::app/tauri.conf.json still has the placeholder updater pubkey (see README, Release setup)"; exit 1
+          fi
+          echo "updater signing setup ok"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Secret Service build deps (keyring)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+      # patchelf and file build the AppImage.
+      - uses: ./.github/actions/desktop-deps
+        with:
+          extra-apt-packages: patchelf file
 
-      - name: Build desktop
-        shell: bash
-        run: cargo build --release --locked -p waystone-desktop --target ${{ matrix.target }}
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
 
-      - name: Stage asset (+ version check)
+      # tauri.conf.json's beforeBuildCommand builds app/ui; createUpdaterArtifacts signs the bundles.
+      - name: Build desktop app
         shell: bash
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo tauri build --target ${{ matrix.target }}
+
+      - name: Stage assets (+ version check)
+        shell: bash
+        env:
+          V: ${{ needs.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          EXT: ${{ matrix.ext }}
+          RUN_CHECK: ${{ matrix.run_check }}
         run: |
           set -euo pipefail
+          BUNDLE="target/$TARGET/release/bundle"
           mkdir -p dist-desktop
-          DST="dist-desktop/waystone-desktop-${{ matrix.target }}${{ matrix.ext }}"
-          cp "target/${{ matrix.target }}/release/waystone-desktop${{ matrix.ext }}" "$DST"
-          if [ "${{ matrix.run_check }}" = "true" ]; then
-            OUT=$("$DST" --version); echo "$OUT"
-            echo "$OUT" | grep -F "${{ needs.version.outputs.version }}"
+          # Copies the single bundle matching a glob to a fixed asset name (bash 3.2-safe for macOS).
+          stage() {
+            local pattern=$1 dst=$2 f
+            local found=()
+            for f in $pattern; do
+              if [ -e "$f" ]; then found+=("$f"); fi
+            done
+            if [ "${#found[@]}" -ne 1 ]; then
+              echo "::error::expected one file for $pattern, found ${#found[@]}: ${found[*]:-none}"
+              ls -lR "$BUNDLE" || true
+              exit 1
+            fi
+            cp "${found[0]}" "dist-desktop/$dst"
+            echo "staged ${found[0]} -> dist-desktop/$dst"
+          }
+          case "$RUNNER_OS" in
+            macOS)
+              stage "$BUNDLE/dmg/*.dmg" "Waystone_${V}_${ARCH}.dmg"
+              stage "$BUNDLE/macos/*.app.tar.gz" "Waystone_${ARCH}.app.tar.gz"
+              stage "$BUNDLE/macos/*.app.tar.gz.sig" "Waystone_${ARCH}.app.tar.gz.sig"
+              ;;
+            Windows)
+              stage "$BUNDLE/nsis/*-setup.exe" "Waystone_${V}_${ARCH}-setup.exe"
+              stage "$BUNDLE/nsis/*-setup.exe.sig" "Waystone_${V}_${ARCH}-setup.exe.sig"
+              ;;
+            Linux)
+              stage "$BUNDLE/appimage/*.AppImage" "Waystone_${V}_${ARCH}.AppImage"
+              stage "$BUNDLE/appimage/*.AppImage.sig" "Waystone_${V}_${ARCH}.AppImage.sig"
+              stage "$BUNDLE/deb/*.deb" "Waystone_${V}_${ARCH}.deb"
+              ;;
+            *)
+              echo "::error::unexpected runner OS $RUNNER_OS"; exit 1
+              ;;
+          esac
+          ls -l dist-desktop
+          if [ "$RUN_CHECK" = "true" ]; then
+            OUT=$("target/$TARGET/release/waystone$EXT" --version); echo "$OUT"
+            echo "$OUT" | grep -F "$V"
           fi
 
       - name: Upload desktop artifact
         uses: actions/upload-artifact@v4
         with:
-          name: waystone-desktop-${{ matrix.target }}
+          name: waystone-app-${{ matrix.target }}
           path: dist-desktop/*
           if-no-files-found: error
 
   publish:
-    needs: [build-3ds, build-switch, build-android, build-desktop]
+    needs: [version, build-3ds, build-switch, build-android, build-desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+
+      - name: Merge desktop assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/desktop
+          mv dist/waystone-app-*/* dist/desktop/
+
+      # The desktop updater (tauri-plugin-updater) reads releases/latest/download/latest.json.
+      - name: Generate latest.json
+        shell: bash
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          D=dist/desktop
+          jq -n \
+            --arg version "$V" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V" \
+            --rawfile darwin_aarch64 "$D/Waystone_aarch64.app.tar.gz.sig" \
+            --rawfile darwin_x86_64 "$D/Waystone_x64.app.tar.gz.sig" \
+            --rawfile linux_x86_64 "$D/Waystone_${V}_amd64.AppImage.sig" \
+            --rawfile windows_x86_64 "$D/Waystone_${V}_x64-setup.exe.sig" \
+            '
+            def entry($sig; $asset): {signature: ($sig | sub("\\s+$"; "")), url: "\($base)/\($asset)"};
+            {
+              version: $version,
+              notes: "See the release notes on GitHub.",
+              pub_date: $pub_date,
+              platforms: {
+                "darwin-aarch64": entry($darwin_aarch64; "Waystone_aarch64.app.tar.gz"),
+                "darwin-x86_64": entry($darwin_x86_64; "Waystone_x64.app.tar.gz"),
+                "linux-x86_64": entry($linux_x86_64; "Waystone_\($version)_amd64.AppImage"),
+                "windows-x86_64": entry($windows_x86_64; "Waystone_\($version)_x64-setup.exe")
+              }
+            }' > "$D/latest.json"
+          cat "$D/latest.json"
 
       - name: List release assets
         run: ls -lR dist
@@ -319,7 +424,8 @@ jobs:
             dist/waystone-3ds/waystone-3ds-spike.cia
             dist/waystone-switch/waystone.nro
             dist/waystone-android/waystone.apk
-            dist/waystone-desktop-*/waystone-desktop-*
+            dist/desktop/Waystone_*
+            dist/desktop/latest.json
           fail_on_unmatched_files: true
           generate_release_notes: true
         env:

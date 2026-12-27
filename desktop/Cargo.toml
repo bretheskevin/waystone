@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+name = "waystone_desktop"
+path = "src/lib.rs"
+
 [dependencies]
 waystone-core = { path = "../core" }
 clap = { version = "4", features = ["derive"] }
@@ -19,12 +23,9 @@ rpassword = "7"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
-ratatui = "0.29"
-crossterm = { version = "0.28", features = ["event-stream"] }
-futures = "0.3"
 log = "0.4"
 hex = "0.4"
-self-replace = "1"
+png = "0.18"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]

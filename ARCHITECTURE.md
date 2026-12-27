@@ -13,7 +13,7 @@
 | Audience | Public open-source from day one |
 | Core job | Backup **and** cross-device sync, both core in v1 |
 | v1 sources | Native Switch + mGBA (emulator) together |
-| v1 devices | Switch + Android + 3DS on-device apps, + desktop CLI utility |
+| v1 devices | Switch + Android + 3DS on-device apps, + desktop app (GUI + CLI) |
 | Backend model | Self-host per user (BYO server) |
 | Backend impl | **Dumb WebDAV** (`dufs`) on Dokploy; no custom server logic |
 | Stack | **Rust pure core (no I/O) + native shells per platform** |
@@ -24,7 +24,7 @@
 | Save states | **Backed up per-device, never cross-shared** |
 | Encryption | **Optional, per server**, chosen at setup: unencrypted (default) or client-side E2EE (passphrase + recovery key) |
 | Design language | Premium, **native to each platform**, one shared design system |
-| Desktop form | Thin CLI/TUI utility for v1 (GUI later) |
+| Desktop form | Tauri app: GUI + CLI in one `waystone` binary (`app/`), over the UI-agnostic `desktop` library |
 
 ---
 
@@ -44,12 +44,17 @@
                      ▲          ▲          ▲          ▲
    native shells own ALL I/O + networking + UI + extraction:
    ┌──────────────┐ ┌──────────┐ ┌────────────┐ ┌─────────────┐
-   │ switch/      │ │ 3ds/     │ │ mobile/    │ │ desktop/    │
-   │ C++/libnx    │ │ C++/     │ │ Kotlin +   │ │ Rust CLI/TUI│
-   │ calls ffi/   │ │ libctru  │ │ Compose,   │ │ (via sync/  │
-   │ via waystone │ │ calls    │ │ SAF+OkHttp │ │  crate; no  │
-   │ .h C ABI     │ │ ffi/ too │ │ →core via  │ │  C FFI)     │
-   │              │ │          │ │ UniFFI     │ │             │
+   │ switch/      │ │ 3ds/     │ │ mobile/    │ │ app/        │
+   │ C++/libnx    │ │ C++/     │ │ Kotlin +   │ │ Tauri: GUI  │
+   │ calls ffi/   │ │ libctru  │ │ Compose,   │ │ (React) +   │
+   │ via waystone │ │ calls    │ │ SAF+OkHttp │ │ CLI, one    │
+   │ .h C ABI     │ │ ffi/ too │ │ →core via  │ │ `waystone`  │
+   │              │ │          │ │ UniFFI     │ │ binary      │
+   │              │ │          │ │            │ ├─────────────┤
+   │              │ │          │ │            │ │ desktop/    │
+   │              │ │          │ │            │ │ Rust library│
+   │              │ │          │ │            │ │ (via sync/; │
+   │              │ │          │ │            │ │  no C FFI)  │
    └──────────────┘ └──────────┘ └────────────┘ └─────────────┘
                      │ WiFi / HTTPS
                      ▼
@@ -83,6 +88,14 @@ orchestration functions (`push_one`, `pull_one`, `read_remote_heads`,
 implements this trait via `BlockingWebDav` (reqwest blocking); async callers
 wrap it in `tokio::task::spawn_blocking`. Tested with an in-memory mock
 (5 round-trip and conflict tests).
+
+**Desktop library + app (`desktop/`, `app/`):** `waystone-desktop` is a
+UI-agnostic library (config, sync runs, adapters, CLI commands, keychain
+session). `waystone-app` is the Tauri v2 shell on top of it: one `waystone`
+binary that opens the window when started without arguments and runs the CLI
+when given some. Its React frontend lives in `app/ui/`. Releases ship it as
+installers (`.dmg`, `-setup.exe`, `.AppImage`, `.deb`); the app updates itself
+through the Tauri updater (signed bundles listed in the release's `latest.json`).
 
 **Mobile crate (`mobile/`):** `waystone-mobile` is the Android UniFFI 0.32
 (proc-macro) binding foundation. It exposes a vertical slice to Kotlin: a
@@ -308,7 +321,7 @@ set) → implemented natively per shell. "Same design DNA, platform-appropriate"
 | Android | Jetpack Compose, custom theme (not default Material) | closest to premium/iOS-ish |
 | Switch | `borealis` (or custom deko3d) | polished, console-native |
 | 3DS | `citro2d`/`citro3d` | clean & on-brand; hardware-bounded (400×240 dual) |
-| Desktop | `ratatui` TUI (v1) | tidy utility; GUI later reuses tokens |
+| Desktop | Tauri + React (shadcn/ui, Tailwind) | game-library look; `app/ui/src/index.css` mirrors the tokens (checked by `app/ui/src/tokens.test.ts`) |
 
 Design-system tokens live in `design/tokens.json` — a shared, framework-agnostic
 source consumed/ported by each shell.
@@ -321,7 +334,7 @@ source consumed/ported by each shell.
 - Cargo workspace scaffold; `core` crate with model, canonical zip, sha256, E2EE,
   conflict/heads, jksv + mgba format adapters — with unit tests + **golden test
   vectors** (input → exact zip bytes → exact hash) that all shells must later pass.
-- `desktop` CLI/TUI shell: WebDAV client, exercises the full pipeline end-to-end
+- `desktop` CLI shell (since split into the `desktop` library and the Tauri `app`): WebDAV client, exercises the full pipeline end-to-end
   (extract-format → zip → encrypt → hash → push/pull → conflict → decrypt →
   restore) and acts as a "second device" to validate sync.
 - `deploy/`: `dufs` + `docker-compose.yml` for Dokploy; setup README.
@@ -366,5 +379,4 @@ the moment they land.
 
 - Network transport ergonomics (FTP fallback, LAN discovery) — v1 is direct WebDAV.
 - Multi-user hosted service — explicitly out of scope (self-host per user).
-- Desktop GUI — after v1.
 - GC/pruning policy for `history/` growth.

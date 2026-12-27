@@ -1,0 +1,7 @@
+# Desktop app build and release (Tauri, `app/`)
+
+- `tauri::generate_context!` embeds `app/ui/dist` at compile time: any `cargo clippy/test --workspace` fails without it. CI (`ci.yml` `rust` job) and `.githooks/pre-push` build `app/ui` first (`pnpm --dir app/ui install --frozen-lockfile && pnpm --dir app/ui build`).
+- `release.yml` `build-desktop` stops early when secret `TAURI_SIGNING_PRIVATE_KEY` is empty or `app/tauri.conf.json` still has the `REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY` pubkey. The key pair is the user's (README "Release setup"); a lost private key means installed apps can't update.
+- Bundles are copied from `target/<triple>/release/bundle/<kind>/` to fixed asset names (`Waystone_<ver>_aarch64.dmg`, `Waystone_aarch64.app.tar.gz`, `Waystone_<ver>_x64-setup.exe`, `Waystone_<ver>_amd64.AppImage`, ...); `publish` builds `latest.json` from the `.sig` files with `jq`. The updater endpoint is `releases/latest/download/latest.json`, so asset names and the "latest" release flag matter.
+- Tauri CLI in CI is `cargo install tauri-cli --version "^2" --locked` (`cargo tauri ...`); it is not a pnpm dependency of `app/ui`.
+- Design tokens: `app/ui/src/tokens.test.ts` checks `app/ui/src/index.css` against `design/tokens.json`. `--sync` uses `palette.syncOnDark` (#22D3EE, the readable variant on the dark surfaces), not `palette.sync` (#06B6D4, still used by Android); `--destructive` = `palette.error`, `--border` = `palette.hairline`, `--background/--panel/--field/--raised/--selected` = `palette.surface.0..4`.

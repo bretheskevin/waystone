@@ -5,7 +5,9 @@
 ```
 core/        Pure-logic library: model, canonical ZIP, sha256, E2EE, conflict engine, adapters.
              No I/O of any kind — bytes in, decisions out. Compiles to any target.
-desktop/     CLI shell: filesystem I/O, WebDAV client, exercises the full pipeline.
+desktop/     Desktop library: config, filesystem I/O, WebDAV client, sync runs, CLI commands.
+app/         Tauri desktop app (binary `waystone`: GUI without arguments, CLI with them).
+app/ui/      The app's React + TypeScript frontend (pnpm, Vite, Tailwind, shadcn/ui).
 deploy/      Docker Compose for the dufs WebDAV backend.
 design/      Shared design-system tokens (tokens.json). Consumed/ported by each shell.
 docs/        Internal knowledge base (ephemeral specs, plans). Not user-facing.
@@ -16,10 +18,27 @@ when they land. Each requires its own toolchain — see below.
 
 ## Building and testing
 
-The core library and desktop CLI use the standard Rust toolchain. No extra
-toolchains are required for M1 work.
+The Rust crates use the standard Rust toolchain. The desktop app also needs
+Node 22 with pnpm 10 for its frontend, the Tauri CLI
+(`cargo install tauri-cli --version "^2" --locked`) and, on Linux, the webview
+libraries (`libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+libayatana-appindicator3-dev libssl-dev`, plus `libdbus-1-dev pkg-config` for
+the keychain).
+
+Tauri embeds `app/ui/dist` at compile time, so build the frontend before any
+workspace build, clippy or test:
 
 ```sh
+pnpm --dir app/ui install
+pnpm --dir app/ui build
+
+# Frontend checks
+pnpm --dir app/ui lint
+pnpm --dir app/ui test
+
+# Run the app with the UI hot-reloaded
+cd app && cargo tauri dev
+
 # Build everything
 cargo build --workspace
 
@@ -54,8 +73,8 @@ and simultaneous updates to all shell test suites.
 - Use `cargo fmt` before committing. A **pre-commit** hook enforces this: enable
   it once per clone with `git config core.hooksPath .githooks` and it will block
   any commit that is not `cargo fmt --all --check` clean.
-- A **pre-push** hook runs the full gate — `cargo fmt --all --check`,
-  `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
+- A **pre-push** hook runs the full gate — `cargo fmt --all --check`, a
+  build of `app/ui` when `app/ui/dist` is missing, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
   --workspace`, and (when Docker and the `waystone-switch` image are present) a
   Switch cross-compile/link — and blocks the push on any failure. When Docker or
   the image is absent the Switch step is skipped with a loud warning; the rest

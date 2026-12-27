@@ -1,0 +1,336 @@
+// In-memory backend for previewing the UI in a plain browser (`pnpm dev` without Tauri).
+// `?mock=setup` starts on the setup wizard, `?mock=locked` on the unlock screen.
+import type { SyncEvents, Unlisten } from "./api";
+import { shiftedTargetId } from "./scans";
+import type {
+  AppInfo,
+  ConflictEntry,
+  HistoryView,
+  SaveRow,
+  Settings,
+  SnapshotView,
+  SourceCatalog,
+  SyncMode,
+  SyncSelection,
+  Target,
+  TargetInput,
+  TargetScan,
+} from "./types";
+
+type Listener = (payload: unknown) => void;
+
+const DEVICE = "desk-pc";
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+// History versions and snapshots are named by a compact UTC time (`20260907T143100Z`, snapshots
+// with milliseconds), as the backend lists them.
+const compactHoursAgo = (h: number, millis = false) =>
+  hoursAgo(h).replace(millis ? /[-:]/g : /[-:]|\.\d+/g, "");
+
+function seedTargets(): Target[] {
+  return [
+    { id: 0, name: "Switch", path: "/home/player/switch/JKSV", adapter: "jksv", system: "switch", preset: null, saveDir: null },
+    { id: 1, name: "Lichii", path: "/home/player/.local/share/lichii", adapter: "lichii", system: "switch", preset: null, saveDir: null },
+    { id: 2, name: "RetroArch", path: "/home/player/roms", adapter: "rom_keyed", system: "gba", preset: "retroarch", saveDir: "/home/player/.config/retroarch/saves" },
+    { id: 3, name: "melonDS", path: "/home/player/roms/nds", adapter: "rom_keyed", system: "nds", preset: "melonds", saveDir: null },
+  ];
+}
+
+type Seed = [targetId: number, groupKey: string, name: string, system: string, kind: SaveRow["status"]["kind"], remoteOnly?: boolean];
+
+const SEEDS: Seed[] = [
+  [2, "gba/POKEMON EMER/battery", "Pokémon Emerald", "gba", "ahead"],
+  [0, "0100152000022000", "Mario Kart 8 Deluxe", "switch", "inSync"],
+  [0, "01006F8002326000", "Animal Crossing: New Horizons", "switch", "conflict"],
+  [3, "nds/POKEMON HG/battery", "Pokémon HeartGold", "nds", "inSync"],
+  [2, "gba/METROID4/battery", "Metroid Fusion", "gba", "behind"],
+  [0, "010074F013262000", "Xenoblade Chronicles 3", "switch", "inSync"],
+  [2, "gba/ZELDA MINISH/battery", "The Minish Cap", "gba", "inSync"],
+  [1, "0100A6301214E000", "Fire Emblem Engage", "switch", "inSync"],
+  [2, "gba/GOLDEN SUN/battery", "Golden Sun", "gba", "behind", true],
+  [1, "0100C2500FC20000", "Splatoon 3", "switch", "ahead"],
+  [0, "01007EF00011E000", "The Legend of Zelda: Breath of the Wild", "switch", "inSync"],
+  [3, "nds/MARIO KART DS/battery", "Mario Kart DS", "nds", "error"],
+];
+
+function seedRows(): SaveRow[] {
+  return SEEDS.map(([targetId, groupKey, name, system, kind, remoteOnly = false], i) => ({
+    targetId,
+    groupKey,
+    name,
+    slot: system === "switch" ? "main" : "battery",
+    system,
+    status: kind === "error" ? { kind, message: "The save file could not be read. Check that the folder still exists." } : { kind },
+    remoteOnly,
+    localMtime: remoteOnly ? null : hoursAgo(2 + i * 5),
+    remoteMtime: hoursAgo(20 + i * 7),
+    remoteDevice: i % 2 === 0 ? "switch-oled" : "steamdeck",
+  }));
+}
+
+const CATALOG: SourceCatalog = {
+  adapters: [
+    { id: "jksv", label: "JKSV (Switch)", needsSystem: true, fixedSystem: null, usesPresets: false },
+    { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false },
+    { id: "rom_keyed", label: "ROM folder", needsSystem: false, fixedSystem: null, usesPresets: true },
+    { id: "twilight", label: "TWiLight Menu++", needsSystem: false, fixedSystem: null, usesPresets: false },
+    { id: "checkpoint", label: "Checkpoint (3DS)", needsSystem: true, fixedSystem: null, usesPresets: false },
+    { id: "lichii", label: "Lichii (Switch emulator)", needsSystem: true, fixedSystem: "switch", usesPresets: false },
+  ],
+  systems: ["switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp"],
+  presets: [
+    { id: "retroarch", label: "RetroArch", needsSaveDir: true },
+    { id: "melonds", label: "melonDS", needsSaveDir: false },
+    { id: "drastic", label: "DraStic", needsSaveDir: true },
+  ],
+};
+
+function hash(seed: string): string {
+  let h = 2166136261;
+  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return ((h >>> 0).toString(16) + "a3f09c1d77e2b4").slice(0, 16);
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function createMockBackend() {
+  const mode = new URLSearchParams(window.location.search).get("mock");
+  const state = {
+    configured: mode !== "setup",
+    unlocked: mode !== "setup" && mode !== "locked",
+    serverUrl: "https://saves.home.example",
+    username: "player" as string | null,
+    targets: seedTargets(),
+    rows: seedRows(),
+    settings: { conflictPolicy: "prompt", safetyBackup: true },
+    syncTimer: 0 as number | ReturnType<typeof setTimeout>,
+    cancelled: false,
+  };
+  const listeners = new Map<string, Set<Listener>>();
+  const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((cb) => cb(payload));
+
+  const conflicts = (): ConflictEntry[] =>
+    state.rows
+      .filter((r) => r.status.kind === "conflict")
+      .map((r) => ({
+        targetId: r.targetId,
+        label: r.name,
+        saveKey: r.groupKey,
+        local: { hash: hash(r.groupKey + "l"), mtime: r.localMtime ?? hoursAgo(1), deviceId: DEVICE },
+        remote: { hash: hash(r.groupKey + "r"), mtime: r.remoteMtime ?? hoursAgo(3), deviceId: r.remoteDevice },
+        remoteHash: hash(r.groupKey + "r"),
+        headMtime: r.remoteMtime ?? hoursAgo(3),
+      }));
+
+  const scan = (id: number): TargetScan => ({
+    targetId: id,
+    rows: state.rows.filter((r) => r.targetId === id),
+    conflicts: conflicts().filter((c) => c.targetId === id),
+    error: null,
+  });
+
+  const requireUnlocked = () => {
+    if (!state.unlocked) throw { code: "locked", message: "Waystone is locked." };
+  };
+
+  const runSync = (selection: SyncSelection, mode: SyncMode) => {
+    const picked = state.rows.filter((r) => {
+      if (selection.kind === "target") return r.targetId === selection.id;
+      if (selection.kind === "save") return r.targetId === selection.id && r.groupKey === selection.groupKey;
+      return true;
+    });
+    const work = picked.filter((r) =>
+      mode === "push" ? r.status.kind === "ahead" : mode === "pull" ? r.status.kind === "behind" : ["ahead", "behind"].includes(r.status.kind),
+    );
+    state.cancelled = false;
+    emit("sync://started", { total: work.length });
+    let i = 0;
+    let pushed = 0;
+    let pulled = 0;
+    const step = () => {
+      if (state.cancelled || i >= work.length) {
+        const conflictCount = picked.filter((r) => r.status.kind === "conflict").length;
+        const errorRows = picked.filter((r) => r.status.kind === "error");
+        emit("sync://finished", {
+          pushed,
+          pulled,
+          inSync: picked.length - pushed - pulled - conflictCount - errorRows.length,
+          conflicts: conflictCount,
+          errors: errorRows.length,
+          errorMessages: errorRows.map((r) => `${r.name}: ${r.status.message ?? "failed"}`),
+          cancelled: state.cancelled,
+          headline: state.cancelled
+            ? "Sync cancelled."
+            : `Pushed ${pushed}, pulled ${pulled}, ${conflictCount} conflict${conflictCount === 1 ? "" : "s"}.`,
+        });
+        return;
+      }
+      const row = work[i];
+      const phase = row.status.kind === "ahead" ? "pushing" : "pulling";
+      emit("sync://item", { index: i, total: work.length, name: row.name, phase });
+      state.syncTimer = setTimeout(() => {
+        if (phase === "pushing") {
+          pushed++;
+          row.remoteDevice = null;
+        } else pulled++;
+        row.status = { kind: "inSync" };
+        row.remoteOnly = false;
+        row.localMtime = row.remoteMtime = new Date().toISOString();
+        i++;
+        step();
+      }, 900);
+    };
+    setTimeout(step, 50);
+  };
+
+  const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
+    app_info: (): AppInfo => ({
+      version: "0.8.0",
+      deviceId: DEVICE,
+      configured: state.configured,
+      serverUrl: state.configured ? state.serverUrl : "",
+      username: state.username,
+      unlocked: state.unlocked,
+      logDir: "/home/player/.local/state/waystone/logs",
+    }),
+    session_restore: () => ({ unlocked: state.unlocked, offline: null }),
+    unlock_info: () => ({ encrypted: true, needsWebdavPassword: false, offline: null }),
+    unlock: (a) => {
+      if (!a.secret) throw { code: "passphraseRequired", message: "Enter the passphrase for this server." };
+      if (a.secret === "wrong") throw { code: "failed", message: "That passphrase is not right." };
+      state.unlocked = true;
+    },
+    check_server_url: (a) => {
+      if (!/^https?:\/\//.test(String(a.serverUrl).trim())) {
+        throw { code: "invalid", message: "Server URL must start with http:// or https://" };
+      }
+    },
+    setup: (a) => {
+      if (String(a.serverUrl).includes("existing")) {
+        throw { code: "vaultExists", message: "This server already has saves. Enter its passphrase to join it." };
+      }
+      state.configured = true;
+      state.unlocked = true;
+      state.serverUrl = String(a.serverUrl);
+      state.username = String(a.username);
+      return a.passphrase
+        ? { recoveryKey: "WSRK-7F3A-91C2-44DE-B0A8-5E61-C9D3-2F7B", joined: false, encrypted: true }
+        : { recoveryKey: null, joined: false, encrypted: false };
+    },
+    save_recovery_file: () => "/home/player/Documents/waystone-recovery-key.txt",
+    list_targets: () => (requireUnlocked(), state.targets),
+    upsert_target: (a) => {
+      const submitted = a.target as TargetInput;
+      if (!submitted.name.trim()) throw { code: "invalid", message: "Give this source a name." };
+      const fixed = CATALOG.adapters.find((ad) => ad.id === submitted.adapter)?.fixedSystem;
+      const input = { ...submitted, system: fixed ?? submitted.system };
+      if (a.id == null) state.targets.push({ ...input, id: state.targets.length });
+      else state.targets = state.targets.map((t) => (t.id === a.id ? { ...input, id: t.id } : t));
+      return state.targets;
+    },
+    // Target ids are indexes, as in the real backend: the later ones shift down.
+    remove_target: (a) => {
+      const removed = Number(a.id);
+      state.targets = state.targets.filter((t) => t.id !== removed).map((t, id) => ({ ...t, id }));
+      state.rows = state.rows.flatMap((r) => {
+        const targetId = shiftedTargetId(r.targetId, removed);
+        return targetId == null ? [] : [{ ...r, targetId }];
+      });
+      return state.targets;
+    },
+    source_catalog: () => CATALOG,
+    scan_target: (a) => scan(Number(a.id)),
+    scan_all: () => (requireUnlocked(), state.targets.map((t) => scan(t.id))),
+    start_sync: (a) => runSync(a.selection as SyncSelection, a.mode as SyncMode),
+    cancel_sync: () => {
+      state.cancelled = true;
+    },
+    scan_conflicts: () => ({ conflicts: conflicts(), error: null }),
+    resolve_conflict: (a) => {
+      const row = state.rows.find((r) => r.targetId === a.targetId && r.groupKey === a.groupKey);
+      if (row) row.status = { kind: "inSync" };
+    },
+    load_history: (a): HistoryView[] =>
+      state.rows
+        .filter((r) => r.targetId === a.id && !r.remoteOnly)
+        .flatMap((r, i) =>
+          [0, 1, 2].map((n) => ({
+            targetId: r.targetId,
+            saveKey: r.groupKey,
+            label: r.name,
+            timestamp: compactHoursAgo(6 + n * 30 + i),
+            deviceId: n % 2 ? "switch-oled" : DEVICE,
+            hash: hash(`${r.groupKey}${n}`),
+            mtime: hoursAgo(6 + n * 30 + i),
+          })),
+        ),
+    restore_history: () => undefined,
+    load_snapshots: (a): SnapshotView[] =>
+      state.rows
+        .filter((r) => r.targetId === a.id && !r.remoteOnly)
+        .flatMap((r, i) =>
+          [0, 1].map((n) => ({
+            targetId: r.targetId,
+            saveKey: r.groupKey,
+            label: r.name,
+            timestamp: compactHoursAgo(12 + n * 48 + i, true),
+            fileCount: r.system === "switch" ? 3 + n : 1,
+            totalBytes: r.system === "switch" ? 1_843_200 + n * 4096 : 131_072,
+          })),
+        ),
+    restore_snapshot: () => undefined,
+    get_settings: (): Settings => ({
+      serverUrl: state.serverUrl,
+      username: state.username,
+      conflictPolicy: state.settings.conflictPolicy,
+      safetyBackup: state.settings.safetyBackup,
+      conflictPolicies: [
+        { id: "prompt", label: "Ask me" },
+        { id: "newestWins", label: "Newest save wins (older one kept in history)" },
+      ],
+    }),
+    save_settings: (a) => {
+      const urlChanged = a.serverUrl !== state.serverUrl;
+      state.serverUrl = String(a.serverUrl);
+      state.username = (a.username as string | null) ?? null;
+      state.settings = { conflictPolicy: String(a.conflictPolicy), safetyBackup: Boolean(a.safetyBackup) };
+      if (urlChanged) state.unlocked = false;
+      return { effect: urlChanged ? "clearSession" : a.webdavPassword ? "rebuildCreds" : "none" };
+    },
+    logout: () => {
+      state.unlocked = false;
+    },
+    game_art: () => null,
+    open_path: () => undefined,
+    pick_folder: () => "/home/player/roms/gba",
+    log_ui: () => undefined,
+  };
+
+  return {
+    invoke: async <T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> => {
+      await delay(cmd === "scan_all" ? 400 : 60);
+      const fn = commands[cmd];
+      if (!fn) throw { code: "failed", message: `Unknown command ${cmd}` };
+      return fn(args) as T;
+    },
+    listen: async <K extends keyof SyncEvents>(event: K, cb: (payload: SyncEvents[K]) => void): Promise<Unlisten> => {
+      const set = listeners.get(event) ?? new Set();
+      listeners.set(event, set);
+      set.add(cb as Listener);
+      return () => set.delete(cb as Listener);
+    },
+    checkUpdate: async () => {
+      await delay(500);
+      return { available: true as const, currentVersion: "0.8.0", version: "0.8.1", notes: null };
+    },
+    installUpdate: async (onProgress: (p: { downloaded: number; total: number | null }) => void) => {
+      const total = 8_000_000;
+      for (let d = 0; d <= total; d += 1_000_000) {
+        onProgress({ downloaded: d, total });
+        await delay(150);
+      }
+    },
+    relaunch: async () => {
+      window.location.reload();
+    },
+  };
+}
