@@ -305,6 +305,13 @@ fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
 }
 
+/// [`read`] for a file that only adds to a proposal: a failure is logged and gives `None`.
+fn read_optional(path: &Path) -> Option<String> {
+    read(path)
+        .inspect_err(|e| log::warn!("[detect] read {} failed: {e:#}", path.display()))
+        .ok()
+}
+
 /// The existing folders holding `recent` ROMs, plus `hint`, best first ([`rom_folders`]), and the
 /// best one (`""` when none). A `hint` that is a filesystem root or the home dir is ignored: every
 /// ROM folder would fold into it, and counting its saves would walk it whole.
@@ -446,18 +453,17 @@ fn playlist_content(dir: &str) -> (usize, Vec<String>) {
             .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lpl")))
             .collect();
         files.sort();
-        for f in files {
-            match read(&f) {
-                Ok(text) => {
-                    lists += 1;
-                    out.extend(lpl_content_paths(&text));
-                }
-                Err(e) => log::warn!("[detect] read {} failed: {e:#}", f.display()),
-            }
+        for text in files.iter().filter_map(|f| read_optional(f)) {
+            lists += 1;
+            out.extend(lpl_content_paths(&text));
         }
     }
     (lists, out)
 }
+
+/// RetroArch's preset needs a save folder, which `savefiles_in_content_dir` makes the ROM folder.
+const CONTENT_DIR_NOTE: &str =
+    "RetroArch keeps saves next to the ROMs: use your ROM folder as its save folder too.";
 
 fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Found> {
     let text = read(Path::new(&cand.path))?;
@@ -496,7 +502,11 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
             );
             None
         }
-        SaveRoot::ContentDir => (!path.is_empty()).then(|| path.clone()),
+        SaveRoot::ContentDir if path.is_empty() => {
+            notes.push(CONTENT_DIR_NOTE.to_string());
+            None
+        }
+        SaveRoot::ContentDir => Some(path.clone()),
     };
     notes.extend(no_rom_folder_note(&path, "RetroArch's playlists"));
     Ok(Found {
@@ -525,13 +535,7 @@ fn mgba_system(recent: &[String]) -> SystemId {
 fn propose_mgba(cand: &Candidate, env: &HostEnv, name: String) -> Result<Found> {
     let config_ini = read(Path::new(&cand.path))?;
     let qt_path = Path::new(dir_name(&cand.path)).join(MGBA_QT_INI);
-    let qt_ini = if qt_path.is_file() {
-        read(&qt_path)
-            .inspect_err(|e| log::warn!("[detect] read {} failed: {e:#}", qt_path.display()))
-            .ok()
-    } else {
-        None
-    };
+    let qt_ini = qt_path.is_file().then(|| read_optional(&qt_path)).flatten();
     let cfg = parse_mgba_config(&config_ini, qt_ini.as_deref());
     let system = mgba_system(&cfg.recent);
     let mut notes = Vec::new();
@@ -1000,6 +1004,26 @@ mod tests {
         };
         let found = detect_installed_in(&linux_env(tmp.path()), &on_nds);
         assert!(found[0].already_added, "{:?}", found[0]);
+    }
+
+    #[test]
+    fn saves_in_the_content_dir_without_a_rom_folder_say_where_saves_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            &tmp.path().join("home/.config/retroarch/retroarch.cfg"),
+            b"savefiles_in_content_dir = \"true\"\n",
+        );
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        assert_eq!(found[0].target.path, "");
+        assert_eq!(found[0].target.save_dir, None);
+        assert!(
+            found[0].notes.contains(
+                &"RetroArch keeps saves next to the ROMs: use your ROM folder as its save folder too."
+                    .to_string()
+            ),
+            "{:?}",
+            found[0].notes
+        );
     }
 
     #[test]
