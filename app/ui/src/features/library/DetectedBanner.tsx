@@ -8,7 +8,6 @@ import { useDetectedBanner } from "./detectedBannerStore";
 export function DetectedBanner({ onReview }: { onReview: () => void }) {
   const detected = useDetected();
   const dismissed = useDetectedBanner((s) => s.dismissed);
-  const hide = useDetectedBanner((s) => s.dismiss);
   const found = detected.data?.length ?? 0;
   if (found === 0 || dismissed) return null;
 
@@ -19,7 +18,7 @@ export function DetectedBanner({ onReview }: { onReview: () => void }) {
 
   const dismiss = () => {
     logUi("info", "detect: banner dismissed");
-    hide();
+    useDetectedBanner.getState().dismiss();
   };
 
   return (

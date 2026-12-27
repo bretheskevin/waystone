@@ -9,6 +9,7 @@ use crate::model::{DetectedSource, TargetInput, target_from_input};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use waystone_core::adapters::lichii::LEGACY_ROOT as LICHII_LEGACY_ROOT;
 use waystone_core::emulators::{
     Candidate, EmulatorKind, HostEnv, HostOs, Origin, bundle_root, dir_name, executable_candidates,
     file_name, install_candidates, lpl_content_paths, parse_melonds_ini, parse_melonds_toml,
@@ -164,11 +165,12 @@ fn detect_from_executable_in(
     };
     log::info!("[detect] executable {path_str}: recognized {}", kind.id());
     let mut notes = Vec::new();
-    for cand in executable_candidates(kind, &path_str, &siblings, env) {
-        if !candidate_exists(&cand) {
+    let candidates = executable_candidates(kind, &path_str, &siblings, env);
+    for cand in &candidates {
+        if !candidate_exists(cand) {
             continue;
         }
-        match propose(&cand, env, config) {
+        match propose(cand, env, config) {
             Ok(mut d) => {
                 notes.append(&mut d.notes);
                 d.notes = notes;
@@ -184,6 +186,7 @@ fn detect_from_executable_in(
     Ok(default_proposal(
         kind,
         env,
+        candidates.iter().find(|c| c.origin != Origin::Portable),
         (!exe_dir.is_empty()).then_some(exe_dir.as_str()),
         config,
         notes,
@@ -281,9 +284,15 @@ fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
 }
 
-/// Existing dirs only, in order.
-fn existing_dirs(dirs: Vec<String>) -> Vec<String> {
-    dirs.into_iter().filter(|d| Path::new(d).is_dir()).collect()
+/// The existing folders holding `recent` ROMs, plus `hint`, best first ([`rom_folders`]), and the
+/// best one (`""` when none).
+fn rom_folder_choice(recent: &[String], hint: Option<&str>) -> (String, Vec<String>) {
+    let extra: Vec<String> = hint.map(String::from).into_iter().collect();
+    let roms: Vec<String> = rom_folders(recent, &extra)
+        .into_iter()
+        .filter(|d| Path::new(d).is_dir())
+        .collect();
+    (roms.first().cloned().unwrap_or_default(), roms)
 }
 
 /// `path`: the config file or data dir it was found at.
@@ -433,8 +442,7 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
         .as_deref()
         .map(playlist_content)
         .unwrap_or_default();
-    let extra: Vec<String> = ra.browser_dir.iter().cloned().collect();
-    let roms = existing_dirs(rom_folders(&content, &extra));
+    let (path, roms) = rom_folder_choice(&content, ra.browser_dir.as_deref());
     log::info!(
         "[detect] retroarch cfg {}: save root {:?}, playlists {} ({lists} read), rom folders {}",
         cand.path,
@@ -442,7 +450,6 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
         ra.playlist_dir.as_deref().unwrap_or("none"),
         roms.len()
     );
-    let path = roms.first().cloned().unwrap_or_default();
     let mut notes = Vec::new();
     let save_dir = match ra.layout.root {
         SaveRoot::Dir(d) if !d.is_empty() => Some(d),
@@ -497,13 +504,12 @@ fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
     let (path, roms) = match &cfg.savegame_path {
         Some(p) => (p.clone(), Vec::new()),
         None => {
-            let extra: Vec<String> = cfg.last_directory.iter().cloned().collect();
-            let roms = existing_dirs(rom_folders(&cfg.recent, &extra));
-            if roms.is_empty() {
+            let choice = rom_folder_choice(&cfg.recent, cfg.last_directory.as_deref());
+            if choice.0.is_empty() {
                 notes
                     .push("mGBA keeps saves next to the ROMs: choose your ROM folder.".to_string());
             }
-            (roms.first().cloned().unwrap_or_default(), roms)
+            choice
         }
     };
     log::info!(
@@ -528,8 +534,7 @@ fn propose_melonds(cand: &Candidate, name: String) -> Result<Found> {
     } else {
         parse_melonds_toml(&text)
     };
-    let extra: Vec<String> = cfg.last_rom_folder.iter().cloned().collect();
-    let roms = existing_dirs(rom_folders(&cfg.recent, &extra));
+    let (path, roms) = rom_folder_choice(&cfg.recent, cfg.last_rom_folder.as_deref());
     log::info!(
         "[detect] melonds config {}: save folder {}, recent {}, rom folders {}",
         cand.path,
@@ -537,7 +542,6 @@ fn propose_melonds(cand: &Candidate, name: String) -> Result<Found> {
         cfg.recent.len(),
         roms.len()
     );
-    let path = roms.first().cloned().unwrap_or_default();
     let mut notes = Vec::new();
     if path.is_empty() {
         notes.push(no_rom_folder_note("melonDS's recent games"));
@@ -550,15 +554,16 @@ fn propose_melonds(cand: &Candidate, name: String) -> Result<Found> {
 }
 
 /// A recognized emulator with nothing at any of its places: where it would save by default.
+/// `usual`: the place it would create first (its sandbox's for a Flatpak or Snap launcher).
 fn default_proposal(
     kind: EmulatorKind,
     env: &HostEnv,
+    usual: Option<&Candidate>,
     exe_dir: Option<&str>,
     config: &WaystoneConfig,
     mut notes: Vec<String>,
 ) -> DetectedSource {
-    let first = install_candidates(kind, env).into_iter().next();
-    let expected = first.as_ref().map(|c| c.path.clone()).unwrap_or_default();
+    let expected = usual.map(|c| c.path.clone()).unwrap_or_default();
     let name = kind.label().to_string();
     let target = match kind {
         EmulatorKind::RetroArch => {
@@ -677,7 +682,7 @@ fn lichii_title_count(data_dir: &Path) -> Result<usize> {
             continue;
         };
         for c in dirs.split('/') {
-            if is_title_id(c) && c != "0000000000000000" {
+            if is_title_id(c) && c != LICHII_LEGACY_ROOT {
                 titles.insert(c.to_ascii_lowercase());
             }
         }
@@ -1078,6 +1083,27 @@ mod tests {
             ),
             "{:?}",
             d.notes
+        );
+    }
+
+    #[test]
+    fn a_flatpak_launcher_with_nothing_saved_proposes_its_sandbox_location() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp
+            .path()
+            .join("var/lib/flatpak/exports/bin/org.libretro.RetroArch");
+        write(&exe, b"");
+        let d = detect_from_executable_in(&exe, &linux_env(tmp.path()), &WaystoneConfig::default())
+            .unwrap();
+        assert_eq!(d.origin, "default");
+        assert_eq!(
+            d.target.save_dir.as_deref(),
+            Some(
+                s(&tmp
+                    .path()
+                    .join("home/.var/app/org.libretro.RetroArch/config/retroarch/saves"))
+                .as_str()
+            )
         );
     }
 

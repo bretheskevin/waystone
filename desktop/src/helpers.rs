@@ -8,11 +8,13 @@ pub use waystone_core::adapters::lichii::{
     ADAPTER_ID as LICHII_ADAPTER, PROFILES_PATH as LICHII_PROFILES_PATH,
     SAVE_ROOT as LICHII_SAVE_ROOT, SIZE_FILE as LICHII_SIZE_FILE,
 };
-use waystone_core::adapters::lichii::{LichiiAdapter, LichiiProfile, parse_profiles};
+use waystone_core::adapters::lichii::{
+    DATA_DIR_NAME as LICHII_XDG_NAME, LichiiAdapter, LichiiProfile, parse_profiles,
+};
 use waystone_core::adapters::lichii_games::{SCAN_CACHE_REL, installed_base_title_ids};
 use waystone_core::adapters::rom_keyed::{RomKeyedAdapter, rom_keyed_to_native_flavored};
 use waystone_core::crc32::Crc32;
-use waystone_core::emulators::xdg_dir;
+use waystone_core::emulators::{XDG_DATA_FALLBACK, xdg_dir};
 use waystone_core::model::{NormalizedSave, RawFile, RawTree, SystemId};
 pub use waystone_core::rom_flavor::EXTERNAL_SAVE_ROOT as EXTERNAL_PREFIX;
 use waystone_core::rom_flavor::SaveFlavor;
@@ -475,14 +477,11 @@ pub fn load_lichii_saves(
 /// Lichii refuses a game-list cache past this size (`GameListScanCache::Cache::MAX_SIZE`).
 const LICHII_SCAN_CACHE_MAX: u64 = 128 * 1024 * 1024;
 
-/// The name of Lichii's dirs under the XDG base dirs (`EDEN_DIR` in Lichii's `fs_paths.h`).
-const LICHII_XDG_NAME: &str = "lichii";
-
 /// The base title ids of the games in the Lichii data dir's game list, read from Lichii's scan
 /// cache, or `None` when no readable cache exists (Lichii writes it while "cache the game list"
 /// is on, its default).
 pub fn lichii_installed_games(target: &SyncTarget) -> Option<BTreeSet<u64>> {
-    let xdg_data_home = || lichii_xdg_dir(std::env::var_os("XDG_DATA_HOME"), ".local/share");
+    let xdg_data_home = || lichii_xdg_dir(std::env::var_os("XDG_DATA_HOME"), XDG_DATA_FALLBACK);
     let xdg_cache = (cfg!(unix) && is_xdg_lichii_data_dir(&target.path, xdg_data_home()))
         .then(|| lichii_xdg_dir(std::env::var_os("XDG_CACHE_HOME"), ".cache"))
         .flatten();

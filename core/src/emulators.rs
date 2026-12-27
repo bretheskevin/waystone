@@ -4,6 +4,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::adapters::lichii::DATA_DIR_NAME as LICHII_DIR;
 use crate::rom_systems::rom_system_for_file;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -231,6 +232,9 @@ pub fn xdg_dir(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<
         .or_else(|| home.map(|h| join_path(h, fallback)))
 }
 
+/// `$XDG_DATA_HOME`'s default, under the home dir.
+pub const XDG_DATA_FALLBACK: &str = ".local/share";
+
 struct Candidates {
     kind: EmulatorKind,
     list: Vec<Candidate>,
@@ -347,10 +351,10 @@ pub fn install_candidates(kind: EmulatorKind, env: &HostEnv) -> Vec<Candidate> {
             let flatpak = in_home(".var/app/net.kuribo64.melonDS/config/melonDS");
             c.add_melonds(Origin::Flatpak, flatpak.as_deref());
         }
-        (Lichii, Windows) => c.add(Origin::Default, env.appdata.as_deref(), "lichii"),
+        (Lichii, Windows) => c.add(Origin::Default, env.appdata.as_deref(), LICHII_DIR),
         (Lichii, _) => {
-            let data_home = xdg_dir(env.xdg_data_home.as_deref(), home, ".local/share");
-            c.add(Origin::Default, data_home.as_deref(), "lichii");
+            let data_home = xdg_dir(env.xdg_data_home.as_deref(), home, XDG_DATA_FALLBACK);
+            c.add(Origin::Default, data_home.as_deref(), LICHII_DIR);
         }
     }
     c.list
@@ -446,7 +450,7 @@ fn non_empty(v: &str) -> Option<String> {
 
 /// `(section, key, value)` of each `key=value` line (trimmed, `"` stripped); `;`/`#` comments
 /// and malformed lines skipped.
-fn ini_entries(text: &str) -> Vec<(&str, &str, &str)> {
+pub(crate) fn ini_entries(text: &str) -> Vec<(&str, &str, &str)> {
     let mut section = "";
     let mut out = Vec::new();
     for line in text.lines() {
@@ -463,6 +467,20 @@ fn ini_entries(text: &str) -> Vec<(&str, &str, &str)> {
         }
     }
     out
+}
+
+/// The value of the last `key` among `entries` ([`ini_entries`]) whose section `in_section`
+/// accepts.
+pub(crate) fn last_value<'a>(
+    entries: &[(&'a str, &'a str, &'a str)],
+    key: &str,
+    in_section: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    entries
+        .iter()
+        .rev()
+        .find(|(s, k, _)| *k == key && in_section(s))
+        .map(|(_, _, v)| *v)
 }
 
 /// Values of `<prefix><n>` keys (n = 0..9) in key order, empty ones skipped.
@@ -483,14 +501,9 @@ fn numbered<'a>(entries: impl Iterator<Item = (&'a str, &'a str)>, prefix: &str)
 pub fn parse_mgba_config(config_ini: &str, qt_ini: Option<&str>) -> MgbaConfig {
     let entries = ini_entries(config_ini);
     let value = |key: &str| {
-        let last_in = |qt: bool| {
-            entries
-                .iter()
-                .rev()
-                .find(|(s, k, _)| *k == key && (*s == "ports.qt") == qt)
-                .map(|(_, _, v)| *v)
-        };
-        last_in(true).or_else(|| last_in(false)).and_then(non_empty)
+        last_value(&entries, key, |s| s == "ports.qt")
+            .or_else(|| last_value(&entries, key, |s| s != "ports.qt"))
+            .and_then(non_empty)
     };
     let recent = qt_ini
         .map(|qt| {
@@ -627,13 +640,7 @@ pub fn parse_melonds_toml(text: &str) -> MelonDsConfig {
 /// `RecentROM_0`…`RecentROM_9`.
 pub fn parse_melonds_ini(text: &str) -> MelonDsConfig {
     let entries = ini_entries(text);
-    let value = |key: &str| {
-        entries
-            .iter()
-            .rev()
-            .find(|(_, k, _)| *k == key)
-            .and_then(|(_, _, v)| non_empty(v))
-    };
+    let value = |key: &str| last_value(&entries, key, |_| true).and_then(non_empty);
     MelonDsConfig {
         save_file_path: value("SaveFilePath"),
         last_rom_folder: value("LastROMFolder"),

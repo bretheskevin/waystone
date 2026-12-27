@@ -2,7 +2,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::emulators::{HostOs, is_sep, join_path};
+use crate::emulators::{HostOs, ini_entries, is_sep, join_path, last_value};
 use crate::model::SystemId;
 use crate::rom_systems::{base_name, parent_dir, rom_system};
 
@@ -71,30 +71,20 @@ impl RetroArchPlatform {
     }
 }
 
-/// Last `key = value` per key (quotes stripped); `#` comments and malformed lines ignored.
+/// Last `key = value` per key (quotes stripped); `#`/`;` comments, `[section]` headers and
+/// malformed lines ignored.
 fn cfg_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines().rev().find_map(|line| {
-        let line = line.trim();
-        if line.starts_with('#') {
-            return None;
-        }
-        let (k, v) = line.split_once('=')?;
-        if k.trim() != key {
-            return None;
-        }
-        let v = v.trim();
-        Some(
-            v.strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(v),
-        )
-    })
+    last_value(&ini_entries(text), key, |_| true)
+}
+
+/// The value of `key` when the cfg sets it: not missing, empty or `default`.
+fn cfg_set<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    cfg_value(text, key).filter(|v| !v.is_empty() && *v != "default")
 }
 
 /// SD-root-relative dir from a cfg path, else `default` (missing/empty/"default"/SD root).
 fn cfg_dir(text: &str, key: &str, default: &str) -> String {
-    cfg_value(text, key)
-        .filter(|v| *v != "default")
+    cfg_set(text, key)
         .map(|v| v.strip_prefix("sdmc:").unwrap_or(v).trim_matches('/'))
         .filter(|v| !v.is_empty())
         .unwrap_or(default)
@@ -115,17 +105,32 @@ fn cfg_bool(text: &str, key: &str, default: bool) -> bool {
 /// `config.def.h` defaults: per-core sorting on, per-content sorting and content-dir saves off.
 pub fn parse_save_layout(cfg_text: &str, platform: RetroArchPlatform) -> SaveLayout {
     let d = platform.defaults();
+    save_layout(
+        cfg_text,
+        || cfg_dir(cfg_text, "savefile_directory", d.save_dir),
+        cfg_dir(cfg_text, "libretro_directory", d.cores_dir),
+        cfg_dir(cfg_text, "libretro_info_path", d.info_dir),
+    )
+}
+
+/// The cfg's save root and sort flags; `save_dir` is the root unless saves go next to the content.
+fn save_layout(
+    cfg_text: &str,
+    save_dir: impl FnOnce() -> String,
+    cores_dir: String,
+    info_dir: String,
+) -> SaveLayout {
     let root = if cfg_bool(cfg_text, "savefiles_in_content_dir", false) {
         SaveRoot::ContentDir
     } else {
-        SaveRoot::Dir(cfg_dir(cfg_text, "savefile_directory", d.save_dir))
+        SaveRoot::Dir(save_dir())
     };
     SaveLayout {
         root,
         sort_by_core: cfg_bool(cfg_text, "sort_savefiles_enable", true),
         sort_by_content: cfg_bool(cfg_text, "sort_savefiles_by_content_enable", false),
-        cores_dir: cfg_dir(cfg_text, "libretro_directory", d.cores_dir),
-        info_dir: cfg_dir(cfg_text, "libretro_info_path", d.info_dir),
+        cores_dir,
+        info_dir,
     }
 }
 
@@ -289,9 +294,7 @@ fn expand_desktop_path(value: &str, dirs: &DesktopDirs) -> Option<String> {
 
 /// `Some(expanded)` when the cfg sets `key` (not missing, empty or `default`).
 fn desktop_dir(text: &str, key: &str, dirs: &DesktopDirs) -> Option<Option<String>> {
-    cfg_value(text, key)
-        .filter(|v| !v.is_empty() && *v != "default")
-        .map(|v| expand_desktop_path(v, dirs))
+    cfg_set(text, key).map(|v| expand_desktop_path(v, dirs))
 }
 
 /// A desktop `retroarch.cfg`: like [`parse_save_layout`], with absolute dirs (`Dir("")` when the
@@ -299,22 +302,16 @@ fn desktop_dir(text: &str, key: &str, dirs: &DesktopDirs) -> Option<Option<Strin
 /// folder hint). `cores_dir` / `info_dir` are `""` when the cfg leaves them to the defaults.
 pub fn parse_desktop_layout(cfg_text: &str, dirs: &DesktopDirs) -> DesktopRetroArch {
     let set = |key: &str| desktop_dir(cfg_text, key, dirs);
-    let root = if cfg_bool(cfg_text, "savefiles_in_content_dir", false) {
-        SaveRoot::ContentDir
-    } else {
-        SaveRoot::Dir(match set("savefile_directory") {
-            Some(dir) => dir.unwrap_or_default(),
-            None => dirs.default_save_dir.unwrap_or("").to_string(),
-        })
-    };
     DesktopRetroArch {
-        layout: SaveLayout {
-            root,
-            sort_by_core: cfg_bool(cfg_text, "sort_savefiles_enable", true),
-            sort_by_content: cfg_bool(cfg_text, "sort_savefiles_by_content_enable", false),
-            cores_dir: set("libretro_directory").flatten().unwrap_or_default(),
-            info_dir: set("libretro_info_path").flatten().unwrap_or_default(),
-        },
+        layout: save_layout(
+            cfg_text,
+            || match set("savefile_directory") {
+                Some(dir) => dir.unwrap_or_default(),
+                None => dirs.default_save_dir.unwrap_or("").to_string(),
+            },
+            set("libretro_directory").flatten().unwrap_or_default(),
+            set("libretro_info_path").flatten().unwrap_or_default(),
+        ),
         playlist_dir: match set("playlist_directory") {
             Some(dir) => dir,
             None => dirs.default_playlist_dir.map(String::from),
