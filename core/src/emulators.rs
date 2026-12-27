@@ -392,8 +392,9 @@ pub fn install_candidates(kind: EmulatorKind, env: &HostEnv) -> Vec<Candidate> {
 
 /// Candidates for the executable the user picked: its portable locations (next to the
 /// executable, or to the `.app` bundle) first, the Flatpak or Snap ones first instead when it is
-/// a Flatpak export or a `/snap/bin` launcher, then [`install_candidates`]. Every candidate but
-/// a Windows install dir (which keeps its own) carries the executable's dir as `exe_dir`.
+/// a Flatpak export or a `/snap/bin` launcher, then [`install_candidates`] but the Windows
+/// install dirs (other installs, whose config the picked one never reads). Every candidate
+/// carries the executable's dir as `exe_dir`.
 pub fn executable_candidates(
     kind: EmulatorKind,
     exe_path: &str,
@@ -432,7 +433,10 @@ pub fn executable_candidates(
             EmulatorKind::Lichii => c.add(Origin::Portable, exe_dir, LICHII_PORTABLE_DIR),
         }
     }
-    let installed = install_candidates(kind, env);
+    let installed: Vec<Candidate> = install_candidates(kind, env)
+        .into_iter()
+        .filter(|i| i.origin != Origin::InstallDir)
+        .collect();
     c.list.extend(
         installed
             .iter()
@@ -446,9 +450,7 @@ pub fn executable_candidates(
         if out.iter().any(|o| o.path == cand.path) {
             continue;
         }
-        if cand.origin != Origin::InstallDir {
-            cand.exe_dir = exe_dir.map(String::from);
-        }
+        cand.exe_dir = exe_dir.map(String::from);
         out.push(cand);
     }
     out
@@ -1141,10 +1143,24 @@ mod tests {
         let c = executable_candidates(RetroArch, "C:/RA/retroarch.exe", &[], &windows());
         assert_eq!(c[0].path, "C:/RA/retroarch.cfg");
         assert_eq!(c[0].origin, Origin::Portable);
+        assert!(
+            c.iter().all(|c| c.origin != Origin::InstallDir),
+            "another install's cfg is never the picked one's: {:?}",
+            paths(&c)
+        );
+        assert!(c.iter().all(|c| c.exe_dir.as_deref() == Some("C:/RA")));
+        let c = executable_candidates(
+            RetroArch,
+            "C:/RetroArch-Win64/retroarch.exe",
+            &[],
+            &windows(),
+        );
         assert_eq!(
-            find(&c, "C:/RetroArch/retroarch.cfg").exe_dir.as_deref(),
-            Some("C:/RetroArch"),
-            "an install dir keeps its own exe dir"
+            paths(&c),
+            [
+                "C:/RetroArch-Win64/retroarch.cfg",
+                "C:\\Users\\u\\AppData\\Roaming/RetroArch/retroarch.cfg"
+            ]
         );
 
         let c = executable_candidates(

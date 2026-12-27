@@ -306,8 +306,22 @@ fn read(path: &Path) -> Result<String> {
 }
 
 /// The existing folders holding `recent` ROMs, plus `hint`, best first ([`rom_folders`]), and the
-/// best one (`""` when none).
-fn rom_folder_choice(recent: &[String], hint: Option<&str>) -> (String, Vec<String>) {
+/// best one (`""` when none). A `hint` that is a filesystem root or the home dir is ignored: every
+/// ROM folder would fold into it, and counting its saves would walk it whole.
+fn rom_folder_choice(
+    recent: &[String],
+    hint: Option<&str>,
+    home: Option<&str>,
+) -> (String, Vec<String>) {
+    let hint = hint.filter(|h| {
+        let dir = Path::new(h);
+        let broad = dir.parent().is_none()
+            || home.is_some_and(|home| helpers::same_path(dir, Path::new(home)));
+        if broad {
+            log::info!("[detect] rom folder hint {h} ignored: a root or the home dir");
+        }
+        !broad
+    });
     let extra: Vec<String> = hint.map(String::from).into_iter().collect();
     let roms: Vec<String> = rom_folders(recent, &extra)
         .into_iter()
@@ -388,8 +402,8 @@ fn propose(cand: &Candidate, env: &HostEnv, config: &WaystoneConfig) -> Result<D
     let name = source_name(cand.kind, cand.origin);
     let found = match cand.kind {
         EmulatorKind::RetroArch => propose_retroarch(cand, env, name)?,
-        EmulatorKind::Mgba => propose_mgba(cand, name)?,
-        EmulatorKind::MelonDs => propose_melonds(cand, name)?,
+        EmulatorKind::Mgba => propose_mgba(cand, env, name)?,
+        EmulatorKind::MelonDs => propose_melonds(cand, env, name)?,
         EmulatorKind::Lichii => Found {
             target: lichii_target(name, cand.path.clone()),
             rom_folders: Vec::new(),
@@ -464,7 +478,7 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
         .as_deref()
         .map(playlist_content)
         .unwrap_or_default();
-    let (path, roms) = rom_folder_choice(&content, ra.browser_dir.as_deref());
+    let (path, roms) = rom_folder_choice(&content, ra.browser_dir.as_deref(), home);
     log::info!(
         "[detect] retroarch cfg {}: save root {:?}, playlists {} ({lists} read), rom folders {}",
         cand.path,
@@ -508,7 +522,7 @@ fn mgba_system(recent: &[String]) -> SystemId {
     }
 }
 
-fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
+fn propose_mgba(cand: &Candidate, env: &HostEnv, name: String) -> Result<Found> {
     let config_ini = read(Path::new(&cand.path))?;
     let qt_path = Path::new(dir_name(&cand.path)).join(MGBA_QT_INI);
     let qt_ini = if qt_path.is_file() {
@@ -524,7 +538,11 @@ fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
     let (path, roms) = match &cfg.savegame_path {
         Some(p) => (p.clone(), Vec::new()),
         None => {
-            let choice = rom_folder_choice(&cfg.recent, cfg.last_directory.as_deref());
+            let choice = rom_folder_choice(
+                &cfg.recent,
+                cfg.last_directory.as_deref(),
+                env.home.as_deref(),
+            );
             if choice.0.is_empty() {
                 notes
                     .push("mGBA keeps saves next to the ROMs: choose your ROM folder.".to_string());
@@ -547,14 +565,18 @@ fn propose_mgba(cand: &Candidate, name: String) -> Result<Found> {
     })
 }
 
-fn propose_melonds(cand: &Candidate, name: String) -> Result<Found> {
+fn propose_melonds(cand: &Candidate, env: &HostEnv, name: String) -> Result<Found> {
     let text = read(Path::new(&cand.path))?;
     let cfg = if cand.path.to_ascii_lowercase().ends_with(".ini") {
         parse_melonds_ini(&text)
     } else {
         parse_melonds_toml(&text)
     };
-    let (path, roms) = rom_folder_choice(&cfg.recent, cfg.last_rom_folder.as_deref());
+    let (path, roms) = rom_folder_choice(
+        &cfg.recent,
+        cfg.last_rom_folder.as_deref(),
+        env.home.as_deref(),
+    );
     log::info!(
         "[detect] melonds config {}: save folder {}, recent {}, rom folders {}",
         cand.path,
@@ -826,6 +848,38 @@ mod tests {
         assert_eq!(d.save_count, Some(1));
         assert!(!d.already_added);
         assert_valid(d);
+    }
+
+    #[test]
+    fn a_home_or_root_rom_folder_hint_never_swallows_the_rom_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let nds = home.join("roms/nds");
+        write(&nds.join("a.nds"), b"rom");
+        let cfg = home.join(".config/melonDS/melonDS.toml");
+        let env = linux_env(tmp.path());
+        let with_hint = |hint: &str| {
+            write(
+                &cfg,
+                format!(
+                    "LastROMFolder = \"{hint}\"\nRecentROM = [\"{}\"]\n",
+                    s(&nds.join("a.nds"))
+                )
+                .as_bytes(),
+            );
+            detect_installed_in(&env, &WaystoneConfig::default())
+        };
+        for hint in [s(&home), "/".to_string()] {
+            let found = with_hint(&hint);
+            assert_eq!(found[0].target.path, s(&nds), "{hint}");
+            assert_eq!(found[0].rom_folders, vec![s(&nds)], "{hint}");
+        }
+        let parent = s(&home.join("roms"));
+        assert_eq!(
+            with_hint(&parent)[0].target.path,
+            parent,
+            "a narrower hint still gathers its ROM folders"
+        );
     }
 
     #[test]
