@@ -36,7 +36,8 @@
   source list; `useDetected` selects only the not-yet-added ones. The banner's "Dismiss" lives in
   `features/library/detectedBannerStore.ts` so it survives screen changes (reset in
   `renderWithClient`). An unknown picked app is `NotAnEmulator` → `invalid`, shown under
-  `EmulatorAppPicker` (above the form). The form's
+  `EmulatorAppPicker` (above the form); forms route a rejected command through
+  `lib/notify.ts` `reportRejection` (`invalid` inline, anything else as a toast). The form's
   fields are `waystone_desktop::model::TargetInput` both ways: what `upsert_target` takes and what
   a detection proposes (`target_from_input` builds the `SyncTarget`).
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict

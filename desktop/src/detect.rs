@@ -59,7 +59,7 @@ fn host_env() -> HostEnv {
         } else {
             HostOs::Linux
         },
-        home: dirs::home_dir().map(|h| h.to_string_lossy().into_owned()),
+        home: helpers::home_dir_text(),
         appdata: var("APPDATA"),
         local_appdata: var("LOCALAPPDATA"),
         program_files: var("ProgramFiles"),
@@ -90,23 +90,21 @@ fn detect_installed_in(env: &HostEnv, config: &WaystoneConfig) -> Vec<DetectedSo
                 );
                 continue;
             }
-            if !candidate_exists(&cand) {
+            let Some(proposed) = propose_existing(&cand, env, config) else {
                 continue;
-            }
+            };
             read_origins.push(cand.origin);
-            match propose(&cand, env, config) {
-                Ok(d) => {
-                    if found.iter().any(|f| same_proposal(&f.target, &d.target)) {
-                        log::info!(
-                            "[detect] {} via {} duplicates an earlier source: skipped",
-                            kind.id(),
-                            cand.origin.id()
-                        );
-                    } else {
-                        found.push(d);
-                    }
-                }
-                Err(e) => log::warn!("[detect] read {} failed: {e:#}", cand.path),
+            let Ok(d) = proposed else {
+                continue;
+            };
+            if found.iter().any(|f| same_proposal(&f.target, &d.target)) {
+                log::info!(
+                    "[detect] {} via {} duplicates an earlier source: skipped",
+                    kind.id(),
+                    cand.origin.id()
+                );
+            } else {
+                found.push(d);
             }
         }
     }
@@ -170,17 +168,14 @@ fn detect_from_executable_in(
     let mut notes = Vec::new();
     let candidates = executable_candidates(kind, &path_str, &siblings, env);
     for cand in &candidates {
-        if !candidate_exists(cand) {
-            continue;
-        }
-        match propose(cand, env, config) {
-            Ok(mut d) => {
+        match propose_existing(cand, env, config) {
+            None => {}
+            Some(Ok(mut d)) => {
                 notes.append(&mut d.notes);
                 d.notes = notes;
                 return Ok(d);
             }
-            Err(e) => {
-                log::warn!("[detect] read {} failed: {e:#}", cand.path);
+            Some(Err(e)) => {
                 notes.push(format!(
                     "Could not read {}: {}",
                     display(&cand.path),
@@ -285,6 +280,18 @@ fn candidate_exists(cand: &Candidate) -> bool {
     exists
 }
 
+/// What `cand` proposes, `None` when nothing is there; a failed read is logged.
+fn propose_existing(
+    cand: &Candidate,
+    env: &HostEnv,
+    config: &WaystoneConfig,
+) -> Option<Result<DetectedSource>> {
+    candidate_exists(cand).then(|| {
+        propose(cand, env, config)
+            .inspect_err(|e| log::warn!("[detect] read {} failed: {e:#}", cand.path))
+    })
+}
+
 /// A path as shown to the user: Windows separators on Windows.
 fn display(path: &str) -> String {
     if cfg!(windows) {
@@ -329,8 +336,10 @@ fn source_name(kind: EmulatorKind, origin: Origin) -> String {
     }
 }
 
-fn no_rom_folder_note(from: &str) -> String {
-    format!("No ROM folder in {from}: choose the folder holding your ROMs.")
+/// The note asking for a ROM folder when none was found in `from` (`path` empty).
+fn no_rom_folder_note(path: &str, from: &str) -> Option<String> {
+    path.is_empty()
+        .then(|| format!("No ROM folder in {from}: choose the folder holding your ROMs."))
 }
 
 /// What one emulator's files yield, in core's path form.
@@ -475,9 +484,7 @@ fn propose_retroarch(cand: &Candidate, env: &HostEnv, name: String) -> Result<Fo
         }
         SaveRoot::ContentDir => (!path.is_empty()).then(|| path.clone()),
     };
-    if path.is_empty() {
-        notes.push(no_rom_folder_note("RetroArch's playlists"));
-    }
+    notes.extend(no_rom_folder_note(&path, "RetroArch's playlists"));
     Ok(Found {
         target: rom_keyed(name, path, "retroarch", save_dir),
         rom_folders: roms,
@@ -555,10 +562,9 @@ fn propose_melonds(cand: &Candidate, name: String) -> Result<Found> {
         cfg.recent.len(),
         roms.len()
     );
-    let mut notes = Vec::new();
-    if path.is_empty() {
-        notes.push(no_rom_folder_note("melonDS's recent games"));
-    }
+    let notes = no_rom_folder_note(&path, "melonDS's recent games")
+        .into_iter()
+        .collect();
     Ok(Found {
         target: rom_keyed(name, path, "melonds", cfg.save_file_path),
         rom_folders: roms,

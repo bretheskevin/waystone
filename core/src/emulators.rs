@@ -474,7 +474,7 @@ fn unquote(v: &str) -> &str {
         .unwrap_or(v)
 }
 
-fn non_empty(v: &str) -> Option<String> {
+pub(crate) fn non_empty(v: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 

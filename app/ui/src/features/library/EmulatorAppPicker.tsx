@@ -2,8 +2,7 @@ import { useState } from "react";
 import { FormError } from "@/components/FormError";
 import { Button } from "@/components/ui/button";
 import { api, logUi } from "@/lib/api";
-import { errorMessage, toCommandError } from "@/lib/errors";
-import { reportFailure } from "@/lib/notify";
+import { reportRejection } from "@/lib/notify";
 import type { DetectedSource } from "@/lib/types";
 
 // Recognizes the emulator app the user picks (never run) and hands what it found to the form.
@@ -22,13 +21,7 @@ export function EmulatorAppPicker({ onDetected }: { onDetected: (d: DetectedSour
       }
       onDetected(await api.detectFromExecutable(app));
     } catch (err) {
-      const e = toCommandError(err);
-      if (e.code === "invalid") {
-        logUi("warn", `detect: executable not recognized: ${e.message}`);
-        setInvalid(errorMessage(e));
-      } else {
-        reportFailure("emulator app detection", e);
-      }
+      reportRejection("detect: emulator app rejected", err, setInvalid);
     } finally {
       setPicking(false);
     }

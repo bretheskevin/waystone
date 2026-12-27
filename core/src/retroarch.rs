@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use crate::emulators::{
     HostEnv, HostOs, dir_name, ini_entries, is_legacy_retroarch_cfg, is_sep, join_path, last_value,
-    retroarch_xdg_dir,
+    non_empty, retroarch_xdg_dir,
 };
 use crate::model::SystemId;
 use crate::rom_systems::{base_name, parent_dir, rom_system};
@@ -336,9 +336,7 @@ pub fn desktop_default_dirs(
     let base = match env.os {
         HostOs::Windows => exe_dir.map(String::from),
         HostOs::Linux if is_legacy_retroarch_cfg(config_path) => retroarch_xdg_dir(env),
-        HostOs::Linux => Some(dir_name(config_path))
-            .filter(|d| !d.is_empty())
-            .map(String::from),
+        HostOs::Linux => non_empty(dir_name(config_path)),
         HostOs::MacOs => env
             .home
             .as_deref()

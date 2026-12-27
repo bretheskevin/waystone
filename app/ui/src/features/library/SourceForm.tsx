@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
-import { errorMessage, toCommandError } from "@/lib/errors";
+import { reportRejection } from "@/lib/notify";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
 import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
@@ -62,12 +62,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       toast.success(target ? "Source updated." : "Source added. Scanning its saves.");
       onDone();
     },
-    onError: (err) => {
-      const e = toCommandError(err);
-      logUi("warn", `source save rejected (code=${e.code}): ${e.message}`);
-      if (e.code === "invalid") setInvalid(errorMessage(e));
-      else toast.error(errorMessage(e));
-    },
+    onError: (err) => reportRejection("source save rejected", err, setInvalid),
   });
 
   // An emulator saving next to its ROMs has the ROM folder as save folder: it moves along.

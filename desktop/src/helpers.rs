@@ -41,6 +41,11 @@ pub fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|v| !v.is_empty())
 }
 
+/// The user's home dir as text, the form `waystone_core::emulators` takes paths in.
+pub fn home_dir_text() -> Option<String> {
+    dirs::home_dir().map(|h| h.to_string_lossy().into_owned())
+}
+
 /// `a` and `b` are the same path as given, or resolve to the same existing path.
 pub fn same_path(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
@@ -498,7 +503,7 @@ fn is_xdg_lichii_data_dir(data_dir: &Path, xdg_data_home: Option<PathBuf>) -> bo
 /// `src/common/fs/path_util.cpp`): the variable's `value` when it is an absolute path, else
 /// `~/<fallback>`. `dirs` would give macOS's `~/Library` dirs instead.
 fn lichii_xdg_dir(value: Option<std::ffi::OsString>, fallback: &str) -> Option<PathBuf> {
-    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
+    let home = home_dir_text();
     xdg_dir(
         value.as_deref().and_then(std::ffi::OsStr::to_str),
         home.as_deref(),
