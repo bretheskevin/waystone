@@ -70,6 +70,13 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     },
   });
 
+  // An emulator saving next to its ROMs has the ROM folder as save folder: it moves along.
+  const pickRomFolder = (folder: string) => {
+    logUi("info", "detect: picked another ROM folder");
+    if (saveDir && saveDir === path) setSaveDir(folder);
+    setPath(folder);
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setInvalid(null);
@@ -90,7 +97,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <FolderField id={`${id}-path`} label="Folder" value={path} onChange={setPath} />
-      {initial && <RomFolderChoices folders={initial.romFolders} selected={path} onSelect={setPath} />}
+      {initial && <RomFolderChoices folders={initial.romFolders} selected={path} onSelect={pickRomFolder} />}
       <Field id={`${id}-adapter`} label="Save layout">
         <OptionSelect id={`${id}-adapter`} value={adapter} onChange={setAdapter} options={adapterOptions} />
       </Field>

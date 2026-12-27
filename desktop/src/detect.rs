@@ -248,14 +248,21 @@ fn info_plist(root: &Path) -> Option<String> {
         return None;
     }
     let path = root.join("Contents/Info.plist");
-    match std::fs::read_to_string(&path) {
-        Ok(text) if !text.starts_with("bplist") => Some(text),
-        Ok(_) => {
-            log::info!("[detect] {} is a binary plist: ignored", path.display());
-            None
+    let text = std::fs::read(&path)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| {
+            if bytes.starts_with(b"bplist") {
+                anyhow::bail!("binary plist");
+            }
+            Ok(String::from_utf8(bytes)?)
+        });
+    match text {
+        Ok(text) => {
+            log::info!("[detect] read {} ({} bytes)", path.display(), text.len());
+            Some(text)
         }
         Err(e) => {
-            log::info!("[detect] read {} failed: {e}", path.display());
+            log::info!("[detect] {} ignored: {e}", path.display());
             None
         }
     }
@@ -698,14 +705,22 @@ fn lichii_title_count(data_dir: &Path) -> Result<usize> {
 }
 
 /// A configured target syncs the same folders already, or `t` on another of the ROM folders the
-/// detection offers (the one the user picked).
+/// detection offers (the one the user picked; a save dir that is the ROM folder follows it).
 fn already_added(t: &SyncTarget, rom_folders: &[String], config: &WaystoneConfig) -> bool {
+    let saves_next_to_roms = t.save_dir.as_deref() == Some(t.path.as_path());
     let on_offered_folder = |c: &SyncTarget| {
         rom_folders.iter().any(|f| {
+            let path = PathBuf::from(f);
+            let save_dir = if saves_next_to_roms {
+                Some(path.clone())
+            } else {
+                t.save_dir.clone()
+            };
             same_folders(
                 c,
                 &SyncTarget {
-                    path: PathBuf::from(f),
+                    path,
+                    save_dir,
                     ..t.clone()
                 },
             )
@@ -889,6 +904,44 @@ mod tests {
         };
         let found = detect_installed_in(&linux_env(tmp.path()), &elsewhere);
         assert!(!found[0].already_added);
+    }
+
+    #[test]
+    fn saves_in_the_content_dir_follow_the_offered_rom_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (gba, nds) = (tmp.path().join("gba"), tmp.path().join("nds"));
+        let roms = [gba.join("a.gba"), gba.join("b.gba"), nds.join("c.nds")];
+        for rom in &roms {
+            write(rom, b"rom");
+        }
+        let ra = tmp.path().join("home/.config/retroarch");
+        write(
+            &ra.join("retroarch.cfg"),
+            b"savefiles_in_content_dir = \"true\"\n",
+        );
+        let items: Vec<String> = roms
+            .iter()
+            .map(|r| format!(r#"{{"path":"{}"}}"#, s(r)))
+            .collect();
+        write(
+            &ra.join("playlists/All.lpl"),
+            format!(r#"{{"items":[{}]}}"#, items.join(",")).as_bytes(),
+        );
+        let found = detect_installed_in(&linux_env(tmp.path()), &WaystoneConfig::default());
+        assert_eq!(found[0].target.path, s(&gba));
+        assert_eq!(found[0].target.save_dir.as_deref(), Some(s(&gba).as_str()));
+        assert!(!found[0].already_added);
+
+        let on_nds = WaystoneConfig {
+            targets: vec![SyncTarget {
+                preset: Some("retroarch".into()),
+                save_dir: Some(nds.clone()),
+                ..SyncTarget::plain("DS", &nds, "rom_keyed", "")
+            }],
+            ..WaystoneConfig::default()
+        };
+        let found = detect_installed_in(&linux_env(tmp.path()), &on_nds);
+        assert!(found[0].already_added, "{:?}", found[0]);
     }
 
     #[test]

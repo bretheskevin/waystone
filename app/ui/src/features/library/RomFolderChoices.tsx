@@ -13,7 +13,7 @@ export function RomFolderChoices({ folders, selected, onSelect }: Props) {
           <Button
             key={f}
             type="button"
-            variant="ghost"
+            variant={f === selected ? "outline" : "ghost"}
             size="xs"
             aria-pressed={f === selected}
             className="font-mono"

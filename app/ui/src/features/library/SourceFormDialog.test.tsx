@@ -70,6 +70,27 @@ describe("SourceFormDialog", () => {
     await user.click(within(dialog).getByRole("button", { name: "/media/games/gba" }));
 
     expect(within(dialog).getByLabelText("Folder")).toHaveValue("/media/games/gba");
+    expect(within(dialog).getByRole("button", { name: "/media/games/gba" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByLabelText("Emulator save folder")).toHaveValue("/home/player/.config/retroarch/saves");
+  });
+
+  it("moves a save folder that is the ROM folder along with it", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([
+      detected({ romFolders: ["/home/player/roms", "/media/games/gba"] }, { saveDir: "/home/player/roms" }),
+    ]);
+    const dialog = await renderAdd();
+
+    await user.click(await within(dialog).findByRole("button", { name: /RetroArch/ }));
+    await user.click(within(dialog).getByRole("button", { name: "/media/games/gba" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+    await waitFor(() =>
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ path: "/media/games/gba", saveDir: "/media/games/gba" }),
+      ),
+    );
   });
 
   it("recognizes a picked emulator app and fills the form", async () => {
