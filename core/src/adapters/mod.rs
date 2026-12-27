@@ -4,6 +4,7 @@ pub mod checkpoint;
 pub(crate) mod folder_layout;
 pub mod jksv;
 pub mod lichii;
+pub mod lichii_games;
 pub mod mgba;
 pub mod rom_keyed;
 

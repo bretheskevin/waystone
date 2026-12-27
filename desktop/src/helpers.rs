@@ -1,7 +1,7 @@
 use crate::config::SyncTarget;
 use anyhow::{Context, Result};
 use chrono::Utc;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::Adapter;
 pub use waystone_core::adapters::lichii::{
@@ -9,6 +9,7 @@ pub use waystone_core::adapters::lichii::{
     SAVE_ROOT as LICHII_SAVE_ROOT, SIZE_FILE as LICHII_SIZE_FILE,
 };
 use waystone_core::adapters::lichii::{LichiiAdapter, LichiiProfile, parse_profiles};
+use waystone_core::adapters::lichii_games::{SCAN_CACHE_REL, installed_base_title_ids};
 use waystone_core::adapters::rom_keyed::{RomKeyedAdapter, rom_keyed_to_native_flavored};
 use waystone_core::crc32::Crc32;
 use waystone_core::model::{NormalizedSave, RawFile, RawTree, SystemId};
@@ -455,6 +456,105 @@ pub fn load_lichii_saves(
     }
     log::info!("[saves] lichii {}: {} save(s)", target.name, saves.len());
     Ok(saves)
+}
+
+/// Lichii refuses a game-list cache past this size (`GameListScanCache::Cache::MAX_SIZE`).
+const LICHII_SCAN_CACHE_MAX: u64 = 128 * 1024 * 1024;
+
+/// The name of Lichii's dirs under the XDG base dirs (`EDEN_DIR` in Lichii's `fs_paths.h`).
+const LICHII_XDG_NAME: &str = "lichii";
+
+/// The base title ids of the games in the Lichii data dir's game list, read from Lichii's scan
+/// cache, or `None` when no readable cache exists (Lichii writes it while "cache the game list"
+/// is on, its default).
+pub fn lichii_installed_games(target: &SyncTarget) -> Option<BTreeSet<u64>> {
+    let xdg_data_home = || lichii_xdg_dir(std::env::var_os("XDG_DATA_HOME"), ".local/share");
+    let xdg_cache = (cfg!(unix) && is_xdg_lichii_data_dir(&target.path, xdg_data_home()))
+        .then(|| lichii_xdg_dir(std::env::var_os("XDG_CACHE_HOME"), ".cache"))
+        .flatten();
+    installed_games_from(&lichii_scan_cache_path(&target.path, xdg_cache))
+}
+
+/// Lichii on Linux and macOS keeps its cache in `$XDG_CACHE_HOME/lichii` only when its data dir
+/// is `$XDG_DATA_HOME/lichii` (`xdg_data_home`); a portable `user` dir holds its own `cache`.
+fn is_xdg_lichii_data_dir(data_dir: &Path, xdg_data_home: Option<PathBuf>) -> bool {
+    let Some(default) = xdg_data_home.map(|d| d.join(LICHII_XDG_NAME)) else {
+        return false;
+    };
+    match (data_dir.canonicalize(), default.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => data_dir == default,
+    }
+}
+
+/// An XDG base dir the way Lichii resolves it on Linux and macOS alike (`GetDataDirectory` in
+/// `src/common/fs/path_util.cpp`): the variable's `value` when it is an absolute path, else
+/// `~/<fallback>`. `dirs` would give macOS's `~/Library` dirs instead.
+fn lichii_xdg_dir(value: Option<std::ffi::OsString>, fallback: &str) -> Option<PathBuf> {
+    value
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| dirs::home_dir().map(|h| h.join(fallback)))
+}
+
+/// The scan cache of a Lichii data dir that keeps its own `cache` dir (Windows, a portable `user`
+/// dir).
+fn lichii_own_scan_cache(data_dir: &Path) -> PathBuf {
+    data_dir.join("cache").join(SCAN_CACHE_REL)
+}
+
+/// Where Lichii keeps the scan cache of the data dir `data_dir`: `$XDG_CACHE_HOME/lichii` when
+/// `xdg_cache` is given (an XDG install on Linux or macOS, which never reads a `cache` dir inside
+/// its data dir: `src/common/fs/path_util.cpp`), else the data dir's own `cache` dir.
+fn lichii_scan_cache_path(data_dir: &Path, xdg_cache: Option<PathBuf>) -> PathBuf {
+    xdg_cache.map_or_else(
+        || lichii_own_scan_cache(data_dir),
+        |c| c.join(LICHII_XDG_NAME).join(SCAN_CACHE_REL),
+    )
+}
+
+fn installed_games_from(path: &Path) -> Option<BTreeSet<u64>> {
+    if !path.is_file() {
+        log::warn!(
+            "[titles] lichii: no game list cache at {}: open Lichii once with its game list cached",
+            path.display()
+        );
+        return None;
+    }
+    let read = std::fs::metadata(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|m| {
+            anyhow::ensure!(
+                m.len() <= LICHII_SCAN_CACHE_MAX,
+                "{} bytes, past Lichii's {LICHII_SCAN_CACHE_MAX}-byte limit",
+                m.len()
+            );
+            Ok(std::fs::read(path)?)
+        });
+    let bytes = match read {
+        Ok(b) => b,
+        Err(e) => {
+            log::warn!("[titles] lichii: read {} failed: {e:#}", path.display());
+            return None;
+        }
+    };
+    match installed_base_title_ids(&bytes) {
+        Some(ids) => {
+            log::info!(
+                "[titles] lichii: {} game(s) in the game list ({})",
+                ids.len(),
+                path.display()
+            );
+            Some(ids)
+        }
+        None => {
+            log::warn!(
+                "[titles] lichii: {} is not a game list cache this version reads",
+                path.display()
+            );
+            None
+        }
+    }
 }
 
 /// Drops every local save whose group key another one shares: two titles whose names normalize
@@ -995,6 +1095,114 @@ pub fn write_save_files(
 pub(crate) mod tests {
     use super::*;
     use waystone_core::model::{Confidence, GameRef, NormalizedSave, SaveId, SaveKind, SystemId};
+
+    /// Writes the game-list cache of the Lichii data dir `data`, listing the games `ids`.
+    pub(crate) fn write_lichii_game_list(data: &Path, ids: &[u64]) {
+        let path = lichii_own_scan_cache(data);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, lichii_scan_cache(ids)).unwrap();
+    }
+
+    /// A Lichii game-list scan cache (`scan.v1`) with one source whose NAND rows hold `ids`.
+    fn lichii_scan_cache(ids: &[u64]) -> Vec<u8> {
+        let null = u32::MAX.to_be_bytes();
+        let mut b = Vec::new();
+        b.extend(0x4c58_474c_u32.to_be_bytes());
+        b.extend(6_u32.to_be_bytes());
+        b.extend(null.repeat(3)); // context, dependencies, firmware
+        b.extend(0_u32.to_be_bytes()); // storage_titles
+        b.extend(1_u32.to_be_bytes()); // sources
+        b.extend(null); // path
+        b.push(0); // deep_scan
+        b.extend(0_u64.to_be_bytes()); // directories, files: both empty
+        b.extend((ids.len() as u32).to_be_bytes()); // installed_rows
+        for id in ids {
+            b.extend(null.repeat(8)); // six strings, icon, configuration
+            b.extend(id.to_be_bytes());
+            b.extend(0_u64.to_be_bytes()); // size
+            b.extend([0, 0, 0]); // switch2, loose, can_forward
+        }
+        b.extend(0_u64.to_be_bytes()); // watch_paths, watch_files
+        b
+    }
+
+    #[test]
+    fn lichii_game_list_is_read_from_the_cache_dir_lichii_uses() {
+        let data = tempfile::tempdir().unwrap();
+        let xdg = tempfile::tempdir().unwrap();
+        let own = lichii_scan_cache_path(data.path(), None);
+        let in_xdg = lichii_scan_cache_path(data.path(), Some(xdg.path().to_path_buf()));
+        assert_eq!(own, data.path().join("cache/game_list/scan.v1"));
+        assert_eq!(in_xdg, xdg.path().join("lichii/game_list/scan.v1"));
+        assert_eq!(installed_games_from(&in_xdg), None, "no cache: unknown");
+
+        write_lichii_game_list(data.path(), &[0x0100_0000_0001_0000]);
+        assert_eq!(
+            installed_games_from(&own),
+            Some(BTreeSet::from([0x0100_0000_0001_0000]))
+        );
+        assert_eq!(
+            installed_games_from(&in_xdg),
+            None,
+            "an XDG install never reads a cache inside its data dir"
+        );
+
+        std::fs::create_dir_all(in_xdg.parent().unwrap()).unwrap();
+        std::fs::write(&in_xdg, lichii_scan_cache(&[0x0100_0000_0000_C000])).unwrap();
+        assert_eq!(
+            installed_games_from(&in_xdg),
+            Some(BTreeSet::from([0x0100_0000_0000_C000]))
+        );
+
+        std::fs::write(&in_xdg, b"not a cache").unwrap();
+        assert_eq!(installed_games_from(&in_xdg), None, "unreadable: unknown");
+    }
+
+    #[test]
+    fn only_lichiis_xdg_data_dir_keeps_its_cache_under_xdg_cache_home() {
+        let xdg_data = tempfile::tempdir().unwrap();
+        let lichii = xdg_data.path().join("lichii");
+        std::fs::create_dir_all(&lichii).unwrap();
+        let home = Some(xdg_data.path().to_path_buf());
+        assert!(is_xdg_lichii_data_dir(&lichii, home.clone()));
+        assert!(
+            is_xdg_lichii_data_dir(&xdg_data.path().join("./lichii/"), home.clone()),
+            "the same dir spelled another way"
+        );
+        assert!(
+            !is_xdg_lichii_data_dir(xdg_data.path(), home.clone()),
+            "a portable dir"
+        );
+        assert!(!is_xdg_lichii_data_dir(&lichii, None), "no home dir");
+        let missing = xdg_data.path().join("gone");
+        assert!(
+            is_xdg_lichii_data_dir(&missing.join("lichii"), Some(missing)),
+            "not created yet: compared as given"
+        );
+    }
+
+    #[test]
+    fn lichii_xdg_dirs_resolve_like_lichii_on_linux_and_macos() {
+        let home = dirs::home_dir().unwrap();
+        let set = |v: &str| Some(std::ffi::OsString::from(v));
+        assert_eq!(
+            lichii_xdg_dir(set("/xdg/cache"), ".cache"),
+            Some(PathBuf::from("/xdg/cache"))
+        );
+        assert_eq!(
+            lichii_xdg_dir(set("relative"), ".cache"),
+            Some(home.join(".cache")),
+            "a relative value is ignored"
+        );
+        assert_eq!(
+            lichii_xdg_dir(set(""), ".local/share"),
+            Some(home.join(".local/share"))
+        );
+        assert_eq!(
+            lichii_xdg_dir(None, ".local/share"),
+            Some(home.join(".local/share"))
+        );
+    }
 
     fn load_saves(adapter: &str, system: &str, source: &Path) -> Result<Vec<NormalizedSave>> {
         load_target_saves(&SyncTarget::plain("", source, adapter, system))

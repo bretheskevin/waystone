@@ -111,8 +111,10 @@ cargo run -p waystone-app -- pull --dest ~/JKSV-restore --adapter jksv --system 
 
 A `lichii` target points at Lichii's data dir (the one holding `nand/` and `keys/`) and
 shares the Switch app's saves: run the Switch app once so it publishes its game names,
-and close Lichii before a pull. In `config.json`, `titles` optionally names title ids the
-console never published:
+and close Lichii before a pull. A save the server has for a game with no save on this PC yet
+is listed and pulled only when the game is in Lichii's game list (read from its game-list cache,
+which Lichii keeps by default): open Lichii once after adding a game. In `config.json`, `titles`
+optionally names title ids the console never published:
 
 ```json
 {

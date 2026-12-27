@@ -4,6 +4,7 @@ use crate::save_io::DesktopSaveIo;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use waystone_core::adapters::lichii_games;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::crypto::Vault;
 use waystone_core::model::{NormalizedSave, SystemId};
@@ -104,20 +105,38 @@ fn remote_only_lichii(
     vault: &Vault,
     dav: &dyn WebDav,
 ) -> Vec<NormalizedSave> {
-    let refs: Vec<TitleRef> = titles
+    let Some(installed) = helpers::lichii_installed_games(target) else {
+        log::warn!(
+            "[titles] {}: Lichii's game list is unknown, so no server-only save is listed or pulled",
+            target.name
+        );
+        return Vec::new();
+    };
+    let refs = installed_title_refs(titles, &installed);
+    let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
+    log::info!(
+        "[titles] {}: probing {} of {} mapped title(s) for remote-only saves (the others are not in Lichii's game list)",
+        target.name,
+        refs.len(),
+        titles.len()
+    );
+    remote_only_titles(vault, &refs, &keys, dav)
+}
+
+/// The mapped titles that are games in Lichii's game list. Only those get server-only slots, so
+/// neither the library nor a sync brings in a save for a game that is not on this PC.
+fn installed_title_refs(
+    titles: &BTreeMap<String, String>,
+    installed: &BTreeSet<u64>,
+) -> Vec<TitleRef> {
+    titles
         .iter()
+        .filter(|(title_id, _)| lichii_games::is_installed(installed, title_id))
         .map(|(title_id, display_name)| TitleRef {
             title_id: title_id.clone(),
             display_name: display_name.clone(),
         })
-        .collect();
-    let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
-    log::info!(
-        "[titles] {}: probing {} mapped title(s) for remote-only saves",
-        target.name,
-        refs.len()
-    );
-    remote_only_titles(vault, &refs, &keys, dav)
+        .collect()
 }
 
 fn lichii_selected(targets: &[SyncTarget], sel: &Selection) -> bool {
@@ -604,6 +623,7 @@ mod tests {
         waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
             .unwrap();
         let data = lichii_data_dir();
+        install_lichii_games(data.path(), &[SMO]);
         let targets = [lichii_target(data.path())];
         let cache = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
 
@@ -636,6 +656,51 @@ mod tests {
         assert_eq!(std::fs::read(written).unwrap(), b"from-switch");
         let again = collect_saves_with(&targets, &Selection::All, None, &cache).unwrap();
         assert_eq!(again.saves[0].1.group_key, "switch/supermarioodyssey/main");
+    }
+
+    /// Writes Lichii's game-list cache into `data` with the titles `ids` (16-hex title ids).
+    fn install_lichii_games(data: &Path, ids: &[&str]) {
+        let ids: Vec<u64> = ids
+            .iter()
+            .map(|t| u64::from_str_radix(t, 16).unwrap())
+            .collect();
+        crate::helpers::tests::write_lichii_game_list(data, &ids);
+    }
+
+    #[test]
+    fn a_server_save_of_a_game_lichii_does_not_have_is_neither_listed_nor_pulled() {
+        let (v, dav) = (vault(), MemoryDav::new());
+        waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
+            .unwrap();
+        let data = lichii_data_dir();
+        let targets = [lichii_target(data.path())];
+        let cache = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
+        let collect =
+            || collect_saves_with(&targets, &Selection::All, Some((&v, &dav)), &cache).unwrap();
+
+        assert!(
+            collect().saves.is_empty(),
+            "no game list: nothing from the server"
+        );
+        install_lichii_games(data.path(), &["0100000000020000"]);
+        assert!(collect().saves.is_empty(), "another game installed");
+        install_lichii_games(data.path(), &["0100000000020000", SMO]);
+        assert_eq!(
+            collect().saves.len(),
+            1,
+            "installed: its server save is listed"
+        );
+    }
+
+    #[test]
+    fn only_titles_in_the_game_list_get_server_only_slots() {
+        let titles = BTreeMap::from([
+            ("0100000000010000".to_string(), "Hollow Knight".to_string()),
+            ("010000000000C000".to_string(), "Celeste".to_string()),
+        ]);
+        let refs = installed_title_refs(&titles, &BTreeSet::from([0x0100_0000_0000_C000]));
+        let names: Vec<&str> = refs.iter().map(|r| r.display_name.as_str()).collect();
+        assert_eq!(names, ["Celeste"]);
     }
 
     struct DownDav;
