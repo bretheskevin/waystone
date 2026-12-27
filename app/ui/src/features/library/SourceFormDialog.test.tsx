@@ -31,11 +31,13 @@ describe("SourceFormDialog", () => {
       detected({ saveCount: 1 }),
       detected({ emulator: "mgba", emulatorLabel: "mGBA", saveCount: null }, { name: "mGBA", path: "" }),
       detected({ emulator: "lichii", emulatorLabel: "Lichii", alreadyAdded: true }),
+      detected({ emulator: "melonds", emulatorLabel: "melonDS", saveCount: null }, { name: "melonDS", path: "/nds" }),
     ]);
     const dialog = await renderAdd();
 
     expect(await within(dialog).findByRole("button", { name: /RetroArch.*1 save$/ })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /mGBA.*Choose a ROM folder/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /melonDS.*Saves not counted/ })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: /Lichii/ })).not.toBeInTheDocument();
   });
 

@@ -194,7 +194,7 @@ pub struct DetectedSource {
     pub target: TargetInput,
     /// Existing ROM folder suggestions, best first.
     pub rom_folders: Vec<String>,
-    /// None when it cannot be counted (no ROM folder).
+    /// None when it cannot be counted (no folder yet, or an unreadable one).
     pub save_count: Option<usize>,
     pub already_added: bool,
     pub notes: Vec<String>,

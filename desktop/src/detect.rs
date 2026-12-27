@@ -50,7 +50,7 @@ impl std::error::Error for NotAnEmulator {}
 
 /// This machine's OS and the environment values the emulators' locations derive from.
 fn host_env() -> HostEnv {
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let var = |k: &str| helpers::non_empty(std::env::var(k).ok());
     HostEnv {
         os: if cfg!(windows) {
             HostOs::Windows
@@ -124,17 +124,20 @@ fn same_proposal(a: &TargetInput, b: &TargetInput) -> bool {
         )
 }
 
-/// `a` and `b` sync the same folders with the same layout (a save dir only counts for a
-/// rom-keyed source).
+/// `a` and `b` sync the same saves with the same adapter: two rom-keyed sources with an emulator
+/// save dir each by that dir (whatever their ROM folders), any other pair by their folder.
 fn same_folders(a: &SyncTarget, b: &SyncTarget) -> bool {
-    a.adapter == b.adapter
-        && helpers::same_path(&a.path, &b.path)
-        && (!helpers::is_rom_keyed(&a.adapter)
-            || match (&a.save_dir, &b.save_dir) {
-                (None, None) => true,
-                (Some(x), Some(y)) => helpers::same_path(x, y),
-                _ => false,
-            })
+    if a.adapter != b.adapter {
+        return false;
+    }
+    if !helpers::is_rom_keyed(&a.adapter) {
+        return helpers::same_path(&a.path, &b.path);
+    }
+    match (&a.save_dir, &b.save_dir) {
+        (Some(x), Some(y)) => helpers::same_path(x, y),
+        (None, None) => helpers::same_path(&a.path, &b.path),
+        _ => false,
+    }
 }
 
 /// The emulator `path` is (an executable, a `.app` bundle, an AppImage…) and where it saves.
@@ -178,7 +181,11 @@ fn detect_from_executable_in(
             }
             Err(e) => {
                 log::warn!("[detect] read {} failed: {e:#}", cand.path);
-                notes.push(format!("Could not read {}: {e:#}", display(&cand.path)));
+                notes.push(format!(
+                    "Could not read {}: {}",
+                    display(&cand.path),
+                    e.root_cause()
+                ));
             }
         }
     }
@@ -609,7 +616,7 @@ fn finish(
 ) -> DetectedSource {
     let t = target_from_input(found.target.clone(), None);
     let save_count = count_saves(kind, &t);
-    let already_added = already_added(&t, config);
+    let already_added = already_added(&t, &found.rom_folders, config);
     let p = found.target;
     DetectedSource {
         emulator: kind.id().into(),
@@ -690,9 +697,24 @@ fn lichii_title_count(data_dir: &Path) -> Result<usize> {
     Ok(titles.len())
 }
 
-/// A configured target syncs the same folders already.
-fn already_added(t: &SyncTarget, config: &WaystoneConfig) -> bool {
-    config.targets.iter().any(|c| same_folders(c, t))
+/// A configured target syncs the same folders already, or `t` on another of the ROM folders the
+/// detection offers (the one the user picked).
+fn already_added(t: &SyncTarget, rom_folders: &[String], config: &WaystoneConfig) -> bool {
+    let on_offered_folder = |c: &SyncTarget| {
+        rom_folders.iter().any(|f| {
+            same_folders(
+                c,
+                &SyncTarget {
+                    path: PathBuf::from(f),
+                    ..t.clone()
+                },
+            )
+        })
+    };
+    config
+        .targets
+        .iter()
+        .any(|c| same_folders(c, t) || on_offered_folder(c))
 }
 
 #[cfg(test)]
@@ -814,6 +836,59 @@ mod tests {
             !found[0].already_added,
             "another save dir is another source"
         );
+
+        let other_roms = WaystoneConfig {
+            targets: vec![SyncTarget {
+                path: tmp.path().join("elsewhere/roms"),
+                ..config.targets[0].clone()
+            }],
+            ..WaystoneConfig::default()
+        };
+        let found = detect_installed_in(&linux_env(tmp.path()), &other_roms);
+        assert!(
+            found[0].already_added,
+            "the emulator's save dir is synced already, on another ROM folder"
+        );
+    }
+
+    #[test]
+    fn a_source_on_another_offered_rom_folder_is_already_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (gba, nds) = (tmp.path().join("gba"), tmp.path().join("nds"));
+        write(&gba.join("a.gba"), b"rom");
+        write(&gba.join("b.gba"), b"rom");
+        write(&nds.join("c.nds"), b"rom");
+        write(
+            &tmp.path().join("home/.config/melonDS/melonDS.toml"),
+            format!(
+                "RecentROM = [\"{}\", \"{}\", \"{}\"]\n",
+                s(&gba.join("a.gba")),
+                s(&gba.join("b.gba")),
+                s(&nds.join("c.nds"))
+            )
+            .as_bytes(),
+        );
+        let on_nds = WaystoneConfig {
+            targets: vec![SyncTarget {
+                preset: Some("melonds".into()),
+                ..SyncTarget::plain("DS", &nds, "rom_keyed", "")
+            }],
+            ..WaystoneConfig::default()
+        };
+        let found = detect_installed_in(&linux_env(tmp.path()), &on_nds);
+        assert_eq!(found[0].target.path, s(&gba));
+        assert_eq!(found[0].rom_folders, vec![s(&gba), s(&nds)]);
+        assert!(found[0].already_added);
+
+        let elsewhere = WaystoneConfig {
+            targets: vec![SyncTarget {
+                path: tmp.path().join("other"),
+                ..on_nds.targets[0].clone()
+            }],
+            ..WaystoneConfig::default()
+        };
+        let found = detect_installed_in(&linux_env(tmp.path()), &elsewhere);
+        assert!(!found[0].already_added);
     }
 
     #[test]
@@ -1083,6 +1158,31 @@ mod tests {
             ),
             "{:?}",
             d.notes
+        );
+    }
+
+    #[test]
+    fn an_unreadable_config_falls_back_to_the_default_location_and_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Emu/RetroArch");
+        write(&dir.join("retroarch.exe"), b"");
+        write(
+            &dir.join("retroarch.cfg"),
+            b"savefile_directory = \"\xff\"\n",
+        );
+        let d = detect_from_executable_in(
+            &dir.join("retroarch.exe"),
+            &windows_env(tmp.path()),
+            &WaystoneConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(d.origin, "default");
+        assert_eq!(
+            d.notes[0],
+            format!(
+                "Could not read {}: stream did not contain valid UTF-8",
+                s(&dir.join("retroarch.cfg"))
+            )
         );
     }
 

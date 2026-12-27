@@ -2,7 +2,10 @@ import { Button } from "@/components/ui/button";
 import { countOf } from "@/lib/format";
 import type { DetectedSource } from "@/lib/types";
 
-const saveCountLabel = (n: number | null) => (n === null ? "Choose a ROM folder" : countOf(n, "save"));
+function saveCountLabel({ saveCount, target }: DetectedSource): string {
+  if (saveCount !== null) return countOf(saveCount, "save");
+  return target.path ? "Saves not counted" : "Choose a ROM folder";
+}
 
 type Props = {
   items: DetectedSource[];
@@ -42,7 +45,7 @@ export function DetectedList({ items, rescanning, error, onPick, onRescan }: Pro
                   <span className="text-caption text-muted-foreground"> {d.originLabel}</span>
                   <span className="truncate font-mono text-caption text-muted-foreground"> {d.target.saveDir ?? d.target.path}</span>
                 </span>
-                <span className="shrink-0 text-caption text-muted-foreground"> {saveCountLabel(d.saveCount)}</span>
+                <span className="shrink-0 text-caption text-muted-foreground"> {saveCountLabel(d)}</span>
               </button>
             </li>
           ))}

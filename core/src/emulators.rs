@@ -551,10 +551,11 @@ fn toml_string(chars: &mut core::str::Chars<'_>, quote: char) -> Option<String> 
     None
 }
 
+/// The TOML string `value` holds, unless it is empty or not a string.
 fn toml_scalar_string(value: &str) -> Option<String> {
     let mut chars = value.chars();
     match chars.next()? {
-        q @ ('"' | '\'') => toml_string(&mut chars, q),
+        q @ ('"' | '\'') => toml_string(&mut chars, q).filter(|v| !v.is_empty()),
         _ => None,
     }
 }
@@ -609,7 +610,7 @@ pub fn parse_melonds_toml(text: &str) -> MelonDsConfig {
         let value = value.trim();
         match (table.as_str(), key) {
             ("", "LastROMFolder") => {
-                out.last_rom_folder = toml_scalar_string(value).filter(|v| !v.is_empty());
+                out.last_rom_folder = toml_scalar_string(value);
             }
             ("", "RecentROM") => {
                 let mut buf = value.to_string();
@@ -628,7 +629,7 @@ pub fn parse_melonds_toml(text: &str) -> MelonDsConfig {
                 out.recent = items.into_iter().filter(|v| !v.is_empty()).collect();
             }
             ("Instance0", "SaveFilePath") => {
-                out.save_file_path = toml_scalar_string(value).filter(|v| !v.is_empty());
+                out.save_file_path = toml_scalar_string(value);
             }
             _ => {}
         }
