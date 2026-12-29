@@ -7,8 +7,8 @@ repository.workspace = true
 
 [features]
 default = []
-switch = ["getrandom/custom"]
-3ds = ["getrandom/custom"]
+switch = []
+3ds = []
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

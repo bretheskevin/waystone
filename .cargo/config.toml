@@ -3,3 +3,8 @@ rustflags = ["-Cpanic=abort"]
 
 [target.armv6k-nintendo-3ds]
 rustflags = ["-Cpanic=abort"]
+
+# Targets getrandom has no backend for: the Switch (horizon/aarch64) and the bare-metal
+# fallback targets of {switch,3ds}/build.sh. The 3DS (horizon/arm) uses getrandom's own backend.
+[target.'cfg(any(target_os = "none", all(target_os = "horizon", target_arch = "aarch64")))']
+rustflags = ["--cfg", 'getrandom_backend="custom"']

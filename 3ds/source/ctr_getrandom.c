@@ -17,7 +17,7 @@ void nx_getrandom(uint8_t *buf, size_t len) {
     ctr_fill_random(buf, len);
 }
 
-/* getrandom — POSIX shim required by getrandom-0.2 on horizon/arm (3DS).
+/* getrandom — POSIX shim required by the getrandom crate on horizon/arm (3DS).
  * Signature matches libc::getrandom as declared in
  * libc/src/unix/newlib/horizon/mod.rs:
  *   pub fn getrandom(buf: *mut c_void, buflen: size_t, flags: c_uint) -> ssize_t
