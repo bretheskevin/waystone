@@ -29,7 +29,9 @@ export function GameTile({ row, selected, onSelect }: Props) {
         )}
       />
       <span className="w-full truncate font-medium">{row.name}</span>
-      <span className={cn("text-xs", TONE_CLASS[tone])}>{statusLabel(row.status, row.remoteOnly)}</span>
+      <span className={cn("min-h-4 text-xs", TONE_CLASS[tone])}>
+        {row.status.kind === "inSync" && !row.remoteOnly ? null : statusLabel(row.status, row.remoteOnly)}
+      </span>
     </button>
   );
 }

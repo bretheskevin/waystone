@@ -5,7 +5,7 @@ import { useSyncing } from "@/features/sync/syncStore";
 import { deviceName, formatTime } from "@/lib/format";
 import { openFolder } from "@/lib/openFolder";
 import { statusSentence } from "@/lib/status";
-import { sourceLine } from "@/lib/systems";
+import { slotLabel, sourceLine } from "@/lib/systems";
 import type { SaveRow, Target } from "@/lib/types";
 import { primaryAction } from "./primaryAction";
 
@@ -30,6 +30,7 @@ export function DetailPanel({ row, target, onPrimary, onNavigate }: Props) {
   }
 
   const action = primaryAction(row);
+  const slot = slotLabel(row.slot);
   const folder = target?.saveDir ?? target?.path ?? null;
   const server = row.remoteMtime
     ? `${formatTime(row.remoteMtime)} from ${deviceName(row.remoteDevice)}`
@@ -50,14 +51,20 @@ export function DetailPanel({ row, target, onPrimary, onNavigate }: Props) {
         <dd className="tabular">{row.remoteOnly ? "Not on this PC" : formatTime(row.localMtime)}</dd>
         <dt className="text-muted-foreground">Server</dt>
         <dd className="tabular">{server}</dd>
-        <dt className="text-muted-foreground">Slot</dt>
-        <dd>{row.slot}</dd>
+        {slot && (
+          <>
+            <dt className="text-muted-foreground">Slot</dt>
+            <dd>{slot}</dd>
+          </>
+        )}
       </dl>
       <p className="text-soft-foreground">{statusSentence(row.status, row.remoteOnly)}</p>
       <div className="flex flex-col gap-2">
         {action && (
           <Button
             size="lg"
+            variant="outline"
+            className="bg-transparent"
             disabled={busy && action.kind !== "resolve"}
             onClick={() => onPrimary(row)}
           >
@@ -75,7 +82,7 @@ export function DetailPanel({ row, target, onPrimary, onNavigate }: Props) {
         {folder && (
           <Button
             variant="ghost"
-            className="justify-start px-2 text-muted-foreground"
+            className="-mx-2 justify-start px-2 text-muted-foreground"
             onClick={() => openFolder(folder)}
           >
             Open save folder

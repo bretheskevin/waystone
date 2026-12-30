@@ -48,7 +48,7 @@ export function MainLayout({ serverUrl, onSessionCleared }: Props) {
               onClick={() => navigate(n.id)}
               className={cn(
                 "flex h-[38px] items-center rounded-md px-3 text-left transition-colors duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                active ? "bg-raised font-medium text-white" : "text-muted-foreground hover:bg-raised/60 hover:text-foreground",
+                active ? "bg-raised text-white" : "text-muted-foreground hover:bg-raised/60 hover:text-foreground",
               )}
             >
               <span className="flex-1">{n.label}</span>
@@ -61,7 +61,7 @@ export function MainLayout({ serverUrl, onSessionCleared }: Props) {
         <div className="flex-1" />
         <div className="flex flex-col gap-1 border-t border-border px-2 pt-3 pb-1">
           <span className="text-xs text-muted-foreground">Server</span>
-          <span className="truncate font-mono text-xs text-soft-foreground" title={host}>
+          <span className="truncate text-xs text-soft-foreground" title={host}>
             {host}
           </span>
         </div>

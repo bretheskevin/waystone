@@ -30,7 +30,7 @@ type Props = {
 const chip = (on: boolean) =>
   cn(
     "h-8 rounded-md px-4 text-caption transition-[color,background-color,border-color] duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-    on ? "bg-foreground font-medium text-background" : "border border-input text-soft-foreground hover:bg-raised",
+    on ? "border border-foreground bg-foreground text-background" : "border border-input text-soft-foreground hover:bg-raised",
   );
 
 export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {

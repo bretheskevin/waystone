@@ -31,6 +31,19 @@ describe("LibraryScreen", () => {
     expect(screen.getByText("Your save on this PC is newer than the server's.")).toBeInTheDocument();
   });
 
+  it("labels only the tiles whose save needs something", async () => {
+    mockApi.scanAll.mockResolvedValue([
+      scan([
+        row({ groupKey: "a", name: "Golden Sun", status: { kind: "inSync" } }),
+        row({ groupKey: "b", name: "Metroid Fusion", status: { kind: "ahead" } }),
+      ]),
+    ]);
+    renderLibrary();
+
+    expect(await screen.findByRole("button", { name: /Metroid Fusion/ })).toHaveTextContent("Push needed");
+    expect(screen.getByRole("button", { name: /Golden Sun/ })).not.toHaveTextContent("In sync");
+  });
+
   it("filters tiles by name", async () => {
     const user = userEvent.setup();
     mockApi.scanAll.mockResolvedValue([
