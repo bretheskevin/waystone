@@ -80,7 +80,7 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-7 pb-4">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-6 pb-4">
         <div role="tablist" aria-label="Sources" className="contents">
           <button
             type="button"

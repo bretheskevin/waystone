@@ -185,7 +185,7 @@ export function LibraryScreen({ onNavigate }: Props) {
       )}
 
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Games" className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
+        <section aria-label="Games" className="min-w-0 flex-1 overflow-y-auto px-6 py-6">
           {scanErrors.map((s) => (
             <p key={s.targetId} className="mb-4 text-caption text-destructive">
               {findTarget(targetList, s.targetId)?.name ?? "A source"} could not be scanned: {s.error}

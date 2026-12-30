@@ -13,7 +13,7 @@ export function SettingsScreen({ onSessionCleared }: Props) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="flex max-w-[560px] flex-col gap-8 px-7 pt-5 pb-10">
+      <div className="flex max-w-[560px] flex-col gap-8 px-6 pt-5 pb-10">
         <h1 className="text-2xl font-semibold">Settings</h1>
         {settings.data ? (
           <SettingsForm settings={settings.data} onSessionCleared={onSessionCleared} />

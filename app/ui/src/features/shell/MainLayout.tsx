@@ -47,7 +47,7 @@ export function MainLayout({ serverUrl, onSessionCleared }: Props) {
               aria-label={n.id === "conflicts" && conflictCount > 0 ? `Conflicts, ${conflictCount}` : n.label}
               onClick={() => navigate(n.id)}
               className={cn(
-                "flex h-[38px] items-center rounded-md px-3 text-left transition-colors duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                "flex h-9 items-center rounded-md px-3 text-left transition-colors duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                 active ? "bg-raised text-white" : "text-muted-foreground hover:bg-raised/60 hover:text-foreground",
               )}
             >

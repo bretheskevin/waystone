@@ -22,7 +22,7 @@ export function SyncStrip() {
     <div
       role="status"
       aria-live="polite"
-      className="flex shrink-0 items-center gap-4 border-t border-border bg-panel px-7 py-3"
+      className="flex shrink-0 items-center gap-4 border-t border-border bg-panel px-6 py-3"
     >
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-baseline gap-3 text-caption">
