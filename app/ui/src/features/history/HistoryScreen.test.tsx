@@ -36,6 +36,20 @@ describe("HistoryScreen", () => {
     await waitFor(() => expect(mockApi.restoreHistory).toHaveBeenCalledWith(1, "gba/EMERALD/battery", "cccc3333dddd4444"));
   });
 
+  it("lists ten versions, then the rest on Show more", async () => {
+    const user = userEvent.setup();
+    mockApi.loadHistory.mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) => ({ ...version, hash: `${i}`.padStart(16, "0") })),
+    );
+    renderWithClient(<HistoryScreen />);
+
+    expect(await screen.findAllByRole("button", { name: "Restore" })).toHaveLength(10);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+
+    expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(12);
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
   it("offers no restore while a sync runs, since both write the save", async () => {
     renderWithClient(<HistoryScreen />);
     const restore = await screen.findByRole("button", { name: "Restore" });

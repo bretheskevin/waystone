@@ -64,7 +64,7 @@ export function UnlockScreen({ serverUrl, offline, onUnlocked }: Props) {
       <form onSubmit={submit} className="flex w-full max-w-[400px] flex-col gap-5" noValidate>
         <Brand />
         <TitleBlock title="Unlock Waystone">
-          {serverUrl && <span className="font-mono text-caption break-all">{displayHost(serverUrl)}</span>}
+          {serverUrl && <span className="text-caption break-all">{displayHost(serverUrl)}</span>}
         </TitleBlock>
 
         {banner && (

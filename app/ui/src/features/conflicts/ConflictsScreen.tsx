@@ -54,7 +54,7 @@ export function ConflictsScreen() {
           Rescan
         </Button>
       </PageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-7 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-6 py-6">
         {conflicts.data?.error && <p className="mb-4 text-caption text-destructive">{conflicts.data.error}</p>}
         {conflicts.isError && <p className="mb-4 text-caption text-destructive">{errorMessage(conflicts.error)}</p>}
         {body()}

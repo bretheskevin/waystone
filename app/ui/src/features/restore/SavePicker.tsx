@@ -8,7 +8,7 @@ export function SavePicker<T extends ScopedItem>({ scope }: { scope: SaveScope<T
   const sources = scope.targets.map((t) => ({ value: t.id.toString(), label: t.name }));
   const saves = scope.saves.map((s) => ({ value: s.key, label: s.label }));
   return (
-    <div className="flex items-end gap-4 px-7 pb-4">
+    <div className="flex items-end gap-4 px-6 pb-4">
       <Field id={`${id}-source`} label="Source">
         <OptionSelect
           id={`${id}-source`}

@@ -1,13 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Ellipsis } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSelection } from "@/features/shell/selection";
@@ -15,29 +19,22 @@ import { SYNC_MODES, useSyncStore, useSyncing } from "@/features/sync/syncStore"
 import { api, logUi } from "@/lib/api";
 import { reportFailure } from "@/lib/notify";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
-import { conflictsWithoutTarget, scansWithoutTarget, shiftedTargetId } from "@/lib/scans";
+import { conflictsWithoutTarget, scansWithoutTarget } from "@/lib/scans";
 import type { ConflictScan, SaveRow, Target, TargetScan } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 type Props = {
   targets: Target[];
   rows: SaveRow[];
-  active: number | "all";
-  onChange: (v: number | "all") => void;
+  onAdd: () => void;
   onEdit: (t: Target) => void;
 };
 
-const chip = (on: boolean) =>
-  cn(
-    "h-8 rounded-md px-4 text-caption transition-[color,background-color,border-color] duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-    on ? "bg-foreground font-medium text-background" : "border border-input text-soft-foreground hover:bg-raised",
-  );
-
-export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
+// "Sources": one submenu per source (sync it, edit, rescan, remove), then Add source.
+export function SourcesMenu({ targets, rows, onAdd, onEdit }: Props) {
   const qc = useQueryClient();
   const syncing = useSyncing();
   const [removing, setRemoving] = useState<Target | null>(null);
-  const count = (id: number | "all") => (id === "all" ? rows.length : rows.filter((r) => r.targetId === id).length);
+  const count = (id: number) => rows.filter((r) => r.targetId === id).length;
 
   const remove = useMutation({
     mutationFn: (t: Target) => api.removeTarget(t.id),
@@ -49,12 +46,14 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
       await Promise.all(running.map((queryKey) => qc.cancelQueries({ queryKey })));
       qc.setQueryData(keys.targets, list);
       qc.setQueryData<TargetScan[]>(keys.scans, (old) => old && scansWithoutTarget(old, t.id));
-      qc.setQueryData<ConflictScan>(keys.conflicts, (old) => old && { ...old, conflicts: conflictsWithoutTarget(old.conflicts, t.id) });
+      qc.setQueryData<ConflictScan>(
+        keys.conflicts,
+        (old) => old && { ...old, conflicts: conflictsWithoutTarget(old.conflicts, t.id) },
+      );
       running.forEach((queryKey) => qc.invalidateQueries({ queryKey }));
       resetPerTargetCaches(qc);
       refreshDetected(qc);
       useSelection.getState().targetRemoved(t.id);
-      if (active !== "all") onChange(shiftedTargetId(active, t.id) ?? "all");
       toast.success(`Removed ${t.name}.`);
     },
     onError: (err, t) => reportFailure(`source remove (id=${t.id})`, err),
@@ -81,60 +80,43 @@ export function SourceTabs({ targets, rows, active, onChange, onEdit }: Props) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-7 pb-4">
-        <div role="tablist" aria-label="Sources" className="contents">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={active === "all"}
-            className={chip(active === "all")}
-            onClick={() => onChange("all")}
-          >
-            All <span className={cn("ml-1 tabular", active === "all" ? "text-background/60" : "text-subtle-foreground")}>{count("all")}</span>
-          </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline">
+            Sources
+            <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-48">
           {targets.map((t) => (
-            <div key={t.id} role="none" className="flex items-center">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={active === t.id}
-                className={chip(active === t.id)}
-                onClick={() => onChange(t.id)}
-              >
-                {t.name}{" "}
-                <span className={cn("ml-1 tabular", active === t.id ? "text-background/60" : "text-subtle-foreground")}>
-                  {count(t.id)}
-                </span>
-              </button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  aria-label={`Options for ${t.name}`}
-                  className="ml-0.5 flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 outline-none hover:bg-raised hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                >
-                  <Ellipsis className="size-4" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  {SYNC_MODES.map(({ mode, verb }) => (
-                    <DropdownMenuItem
-                      key={mode}
-                      disabled={syncing}
-                      onSelect={() => useSyncStore.getState().start({ kind: "target", id: t.id }, mode)}
-                    >
-                      {verb}
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => onEdit(t)}>Edit</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => rescan.mutate(t)}>Rescan</DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(t)}>
-                    Remove
+            <DropdownMenuSub key={t.id}>
+              <DropdownMenuSubTrigger>
+                <span className="flex-1 truncate">{t.name}</span>
+                <span className="text-muted-foreground tabular">{count(t.id)}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {SYNC_MODES.map(({ mode, verb }) => (
+                  <DropdownMenuItem
+                    key={mode}
+                    disabled={syncing}
+                    onSelect={() => useSyncStore.getState().start({ kind: "target", id: t.id }, mode)}
+                  >
+                    {verb}
                   </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => onEdit(t)}>Edit</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => rescan.mutate(t)}>Rescan</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(t)}>
+                  Remove
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           ))}
-        </div>
-      </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onAdd}>Add source</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <ConfirmDialog
         open={!!removing}

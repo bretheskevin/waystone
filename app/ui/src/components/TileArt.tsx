@@ -38,7 +38,7 @@ export function TileArt({ targetId, groupKey, name, system, size, className }: P
       ) : (
         <span className={cn("font-semibold text-white/[0.92]", TEXT[size])}>{initials(name)}</span>
       )}
-      {size !== "small" && (
+      {size === "grid" && (
         <span className="absolute bottom-2 left-3 text-micro font-medium text-white/80">{systemShort(system)}</span>
       )}
     </div>

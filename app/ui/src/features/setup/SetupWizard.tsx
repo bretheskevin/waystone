@@ -112,7 +112,7 @@ export function SetupWizard({ onDone, onVaultExists }: Props) {
             <Field id="setup-user" label="WebDAV username" hint={NO_SIGN_IN_HINT}>
               <Input id="setup-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
             </Field>
-            <Field id="setup-pass" label="WebDAV password" hint={NO_SIGN_IN_HINT}>
+            <Field id="setup-pass" label="WebDAV password">
               <Input
                 id="setup-pass"
                 type="password"
