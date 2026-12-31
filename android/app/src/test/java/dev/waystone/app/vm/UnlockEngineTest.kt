@@ -2,17 +2,12 @@ package dev.waystone.app.vm
 
 import dev.waystone.data.config.Settings
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.waystone_mobile.Vault
 import uniffi.waystone_mobile.WebDav
-import uniffi.waystone_mobile.vaultInit
-import uniffi.waystone_mobile.vaultPlain
 
-private const val PASSPHRASE = "correct horse battery staple"
 private const val DAV_PASSWORD = "dav-secret"
 
 private class FakeSettingsProvider(private val settings: Settings) : SettingsProvider {
@@ -37,21 +32,21 @@ class UnlockEngineTest {
     private val settings = Settings(deviceId = "device-1", serverUrl = "https://dav.example", username = "alice")
 
     private fun engine(
-        store: FakeSessionVaultStore,
+        store: FakeSessionCredStore,
         dav: WebDav = FakeWebDav(),
         factory: DavFactory = RecordingDavFactory(dav),
         current: DavProvider = davProviderOf(dav),
     ) = UnlockEngine(
         settings = FakeSettingsProvider(settings),
-        sessionVaultStore = store,
+        sessionCredStore = store,
         davProvider = current,
         davFactory = factory,
         log = {},
     )
 
     @Test
-    fun autoUnlockWithoutStoredCredsShowsWebdavField() = runTest {
-        val store = FakeSessionVaultStore(mdk = ByteArray(32) { 1 }, creds = null)
+    fun autoSignInWithoutStoredCredsShowsPasswordForm() = runTest {
+        val store = FakeSessionCredStore(creds = null)
         val engine = engine(store)
 
         val result = engine.attemptAutoUnlock()
@@ -59,38 +54,27 @@ class UnlockEngineTest {
         assertEquals(UnlockResult.Form(clearedStoredSession = false), result)
         assertTrue(engine.needsWebdavPassword.value)
         assertEquals(0, store.clearCount)
-        assertEquals(0, store.wrapCount)
     }
 
     @Test
-    fun autoUnlockWithoutMdkShowsForm() = runTest {
-        val store = FakeSessionVaultStore(mdk = null, creds = null)
-        val engine = engine(store)
-
-        val result = engine.attemptAutoUnlock()
-
-        assertEquals(UnlockResult.Form(clearedStoredSession = false), result)
-        assertTrue(engine.needsWebdavPassword.value)
-    }
-
-    @Test
-    fun autoUnlockWithStoredCredsUnlocksFromMdk() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore(mdk = init.vault.exportMdk(), creds = "alice" to DAV_PASSWORD.toCharArray())
-        val engine = engine(store, dav = FakeWebDav(keysJson = init.keysJson))
+    fun autoSignInWithStoredCredsChecksTheServerAndOpensTheSession() = runTest {
+        val store = FakeSessionCredStore(creds = "alice" to DAV_PASSWORD.toCharArray())
+        val dav = FakeWebDav()
+        val engine = engine(store, dav = dav)
 
         val result = engine.attemptAutoUnlock()
 
         assertTrue(result is UnlockResult.Unlocked)
+        assertEquals(listOf("/"), dav.propfinds)
+        assertTrue(dav.gets.none { it.contains("keys.json") })
         assertFalse(engine.needsWebdavPassword.value)
         assertEquals(0, store.clearCount)
     }
 
     @Test
-    fun autoUnlockServerRejectingStoredCredsClearsSession() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore(mdk = init.vault.exportMdk(), creds = "alice" to DAV_PASSWORD.toCharArray())
-        val engine = engine(store, dav = FakeWebDav(rejectGet = true))
+    fun autoSignInRejectedByTheServerClearsStoredCreds() = runTest {
+        val store = FakeSessionCredStore(creds = "alice" to DAV_PASSWORD.toCharArray())
+        val engine = engine(store, dav = FakeWebDav(rejectAuth = true))
 
         val result = engine.attemptAutoUnlock()
 
@@ -100,15 +84,14 @@ class UnlockEngineTest {
     }
 
     @Test
-    fun submitWithWebdavPasswordUnlocksAndPersistsCreds() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore()
-        val factory = RecordingDavFactory(FakeWebDav(keysJson = init.keysJson))
+    fun submitWithPasswordSignsInAndPersistsCreds() = runTest {
+        val store = FakeSessionCredStore()
+        val factory = RecordingDavFactory(FakeWebDav())
         val engine = engine(store, factory = factory, current = davProviderOf(null))
         engine.attemptAutoUnlock()
         engine.updateWebdavPassword(DAV_PASSWORD)
 
-        val result = engine.submit(PASSPHRASE, recovery = false)
+        val result = engine.submit()
 
         assertTrue(result is UnlockResult.Unlocked)
         assertEquals(listOf(Triple("https://dav.example", "alice", DAV_PASSWORD)), factory.created)
@@ -118,34 +101,38 @@ class UnlockEngineTest {
     }
 
     @Test
-    fun submitFailureDoesNotPersistCredsAndZeroizesPassword() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore()
-        val engine = engine(store, dav = FakeWebDav(keysJson = init.keysJson), current = davProviderOf(null))
+    fun submitWithWrongPasswordFailsWithoutPersistingCreds() = runTest {
+        val store = FakeSessionCredStore()
+        val engine = engine(store, dav = FakeWebDav(rejectAuth = true), current = davProviderOf(null))
         engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
+        engine.updateWebdavPassword("wrong")
 
-        val result = engine.submit("wrong passphrase", recovery = false)
+        val result = engine.submit()
 
         assertTrue(result is UnlockResult.Failed)
+        assertTrue((result as UnlockResult.Failed).message.contains("401"))
         assertTrue(store.savedCreds.isEmpty())
         assertTrue(engine.webdavPasswordRef().all { it == '\u0000' })
     }
 
     @Test
-    fun submitWithWebdavFieldVisibleButEmptyRequiresPassword() = runTest {
-        val store = FakeSessionVaultStore()
-        val engine = engine(store, current = davProviderOf(null))
+    fun submitWithPasswordFormVisibleButEmptyRequiresPassword() = runTest {
+        val engine = engine(FakeSessionCredStore(), current = davProviderOf(null))
         engine.attemptAutoUnlock()
 
-        val result = engine.submit(PASSPHRASE, recovery = false)
+        assertEquals(UnlockResult.Failed("WebDAV password is required"), engine.submit())
+    }
 
-        assertEquals(UnlockResult.Failed("WebDAV password is required"), result)
+    @Test
+    fun submitWithoutStoredCredsOrPasswordReportsServerNotConfigured() = runTest {
+        val engine = engine(FakeSessionCredStore(creds = null), current = davProviderOf(null))
+
+        assertEquals(UnlockResult.Failed("Server is not configured"), engine.submit())
     }
 
     @Test
     fun updateWebdavPasswordZeroizesPreviousValue() = runTest {
-        val engine = engine(FakeSessionVaultStore())
+        val engine = engine(FakeSessionCredStore())
         engine.updateWebdavPassword("first")
         val first = engine.webdavPasswordRef()
 
@@ -153,148 +140,5 @@ class UnlockEngineTest {
 
         assertTrue(first.all { it == '\u0000' })
         assertEquals("second", engine.webdavPasswordRef().concatToString())
-    }
-
-    @Test
-    fun recoveryUnlockUsesRecoveryKey() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore()
-        val factory = RecordingDavFactory(FakeWebDav(keysJson = init.keysJson))
-        val engine = engine(store, factory = factory, current = davProviderOf(null))
-        engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
-
-        val result = engine.submit(init.recoveryHex, recovery = true)
-
-        assertTrue(result is UnlockResult.Unlocked)
-        assertEquals(listOf("alice"), store.savedCreds.map { it.first })
-        assertEquals(listOf(DAV_PASSWORD.toCharArray().toList()), store.savedCreds.map { it.second.toList() })
-    }
-
-    @Test
-    fun submitWithoutStoredCredsOrPasswordReportsServerNotConfigured() = runTest {
-        val store = FakeSessionVaultStore(creds = null)
-        val engine = engine(store, current = davProviderOf(null))
-
-        val result = engine.submit(PASSPHRASE, recovery = false)
-
-        assertEquals(UnlockResult.Failed("Server is not configured"), result)
-    }
-
-    @Test
-    fun vaultUnlockedFromMdkMatchesExportedMdk() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore(mdk = init.vault.exportMdk(), creds = "alice" to DAV_PASSWORD.toCharArray())
-        val engine = engine(store, dav = FakeWebDav(keysJson = init.keysJson))
-
-        val result = engine.attemptAutoUnlock() as UnlockResult.Unlocked
-
-        // Round-trip: unlock a fresh handle from the stored MDK and re-export.
-        val fromMdk = Vault.unlockWithPassphrase(PASSPHRASE, init.keysJson)
-        assertArrayEquals(fromMdk.exportMdk(), result.vault.exportMdk())
-    }
-
-    @Test
-    fun autoUnlockPlainServerNeedsNoMdk() = runTest {
-        val store = FakeSessionVaultStore(mdk = null, creds = "alice" to DAV_PASSWORD.toCharArray())
-        val engine = engine(store, dav = FakeWebDav(keysJson = vaultPlain().keysJson()))
-
-        val result = engine.attemptAutoUnlock()
-
-        assertTrue(result is UnlockResult.Unlocked)
-        assertFalse((result as UnlockResult.Unlocked).vault.isEncrypted())
-        assertEquals(0, store.wrapCount)
-        assertEquals(0, store.clearCount)
-    }
-
-    @Test
-    fun autoUnlockEncryptedServerWithoutMdkShowsForm() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore(mdk = null, creds = "alice" to DAV_PASSWORD.toCharArray())
-        val engine = engine(store, dav = FakeWebDav(keysJson = init.keysJson))
-
-        val result = engine.attemptAutoUnlock()
-
-        assertEquals(UnlockResult.Form(clearedStoredSession = false), result)
-        assertEquals(0, store.clearCount)
-    }
-
-    @Test
-    fun plainSubmitWithEmptySecretUnlocksAndPersistsCreds() = runTest {
-        val store = FakeSessionVaultStore()
-        val factory = RecordingDavFactory(FakeWebDav(keysJson = vaultPlain().keysJson()))
-        val engine = engine(store, factory = factory, current = davProviderOf(null))
-        engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
-
-        val result = engine.submit("", recovery = false)
-
-        assertTrue(result is UnlockResult.Unlocked)
-        assertEquals(0, store.wrapCount)
-        assertEquals(listOf("alice"), store.savedCreds.map { it.first })
-    }
-
-    @Test
-    fun autoUnlockRefusesPlainServerWhileHoldingEncryptedSession() = runTest {
-        val store = FakeSessionVaultStore(mdk = ByteArray(32) { 7 }, creds = "alice" to DAV_PASSWORD.toCharArray())
-        val engine = engine(store, dav = FakeWebDav(keysJson = vaultPlain().keysJson()))
-
-        val result = engine.attemptAutoUnlock()
-
-        assertEquals(UnlockResult.Form(clearedStoredSession = false), result)
-        assertEquals(0, store.clearCount)
-    }
-
-    @Test
-    fun submitRefusesPlainServerWhileHoldingEncryptedSession() = runTest {
-        val store = FakeSessionVaultStore(mdk = ByteArray(32) { 7 })
-        val factory = RecordingDavFactory(FakeWebDav(keysJson = vaultPlain().keysJson()))
-        val engine = engine(store, factory = factory, current = davProviderOf(null))
-        engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
-
-        val result = engine.submit(PASSPHRASE, recovery = false)
-
-        assertEquals(UnlockResult.Failed(DOWNGRADE_ERROR), result)
-        assertTrue(store.savedCreds.isEmpty())
-    }
-
-    @Test
-    fun encryptedSubmitAcceptsWhitespacePassphraseSetupAllows() = runTest {
-        val init = vaultInit("   ")
-        val store = FakeSessionVaultStore()
-        val engine = engine(store, dav = FakeWebDav(keysJson = init.keysJson), current = davProviderOf(null))
-        engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
-
-        val result = engine.submit("   ", recovery = false)
-
-        assertTrue(result is UnlockResult.Unlocked)
-        assertEquals(1, store.wrapCount)
-    }
-
-    @Test
-    fun encryptedSubmitWithEmptySecretFails() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val store = FakeSessionVaultStore()
-        val engine = engine(store, dav = FakeWebDav(keysJson = init.keysJson), current = davProviderOf(null))
-        engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
-
-        val result = engine.submit("", recovery = false)
-
-        assertEquals(UnlockResult.Failed("Passphrase is required"), result)
-        assertTrue(store.savedCreds.isEmpty())
-        assertEquals(0, store.wrapCount)
-    }
-
-    @Test
-    fun encryptedRecoverySubmitWithEmptySecretAsksForTheRecoveryKey() = runTest {
-        val init = vaultInit(PASSPHRASE)
-        val engine = engine(FakeSessionVaultStore(), dav = FakeWebDav(keysJson = init.keysJson), current = davProviderOf(null))
-        engine.attemptAutoUnlock()
-        engine.updateWebdavPassword(DAV_PASSWORD)
-
-        assertEquals(UnlockResult.Failed("Recovery key is required"), engine.submit("", recovery = true))
     }
 }

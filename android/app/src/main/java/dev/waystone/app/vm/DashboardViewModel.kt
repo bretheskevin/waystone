@@ -286,7 +286,7 @@ class DashboardViewModel(
         if (settings.load().conflictPolicy == "prompt") ConflictPolicy.PROMPT else ConflictPolicy.NEWEST_WINS
 
     private fun requireRepo(): SyncRepository =
-        session.syncRepo() ?: error("Vault is locked")
+        session.syncRepo() ?: error("Not signed in")
 
     private companion object {
         const val TAG = "WS:DASHBOARD"

@@ -50,7 +50,7 @@ class SnapshotsViewModel(
                 val (folder, save) = saveSourceProvider.findSave(loaded, groupKey)
                     ?: error("Save no longer available: $groupKey")
                 val files = snapshotStoreProvider.readSnapshot(groupKey, snapshotId)
-                val repo = session.syncRepo() ?: error("Vault is locked")
+                val repo = session.syncRepo() ?: error("Not signed in")
                 restoreIntoSource(
                     repo = repo,
                     save = save,

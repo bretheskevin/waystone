@@ -19,12 +19,11 @@ import uniffi.waystone_mobile.NormalizedSave
 import uniffi.waystone_mobile.PlanAction
 import uniffi.waystone_mobile.PushOutcome
 import uniffi.waystone_mobile.SyncDecision
-import uniffi.waystone_mobile.Vault
 import uniffi.waystone_mobile.decidePull
 import uniffi.waystone_mobile.localHash
+import uniffi.waystone_mobile.pathSegment
 import uniffi.waystone_mobile.pushOne
 import uniffi.waystone_mobile.readRemoteHeads
-import uniffi.waystone_mobile.vaultInit
 
 class SyncRepositoryTest {
 
@@ -48,11 +47,9 @@ class SyncRepositoryTest {
         files = listOf(FileEntry("save.dat", content)),
     )
 
-    private fun newVault(passphrase: String): Vault = vaultInit(passphrase).vault
-
     @Test
     fun `status reports InSync after push`() = runBlocking {
-        val repo = SyncRepository(newVault("t1"), FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val save = makeSave("hello".toByteArray(), "2026-01-01T00:00:00Z")
 
         assertEquals(PushOutcome.PUSHED, repo.pushOne(save))
@@ -61,8 +58,8 @@ class SyncRepositoryTest {
     }
 
     @Test
-    fun `restoreHash round-trips content through the real vault`() = runBlocking {
-        val repo = SyncRepository(newVault("t2"), FakeWebDav(), "dev1")
+    fun `restoreHash round-trips content through the real engine`() = runBlocking {
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val save = makeSave("remote-content".toByteArray(), "2026-01-01T00:00:00Z")
         repo.pushOne(save)
 
@@ -76,16 +73,15 @@ class SyncRepositoryTest {
 
     @Test
     fun `conflict surfaces under Prompt when a foreign head exists`() = runBlocking {
-        val vault = newVault("t3")
         val dav = FakeWebDav()
-        val repo = SyncRepository(vault, dav, "dev1")
+        val repo = SyncRepository(dav, "dev1")
         // Never pushed locally; a foreign head sits on the remote with a different hash.
         val save = makeSave("local-content".toByteArray(), "2026-01-01T00:00:00Z")
         val foreignHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         val headJson =
             """{"device_id":"other","hash":"$foreignHash","mtime":"2026-01-02T00:00:00Z"}"""
-        val base = listOf("switch", "TEST_GAME", "main").joinToString("/") { vault.pathSegment(it) }
-        dav.put("$base/heads/other.json", vault.encryptHeads(headJson.toByteArray()))
+        val base = listOf("switch", "TEST_GAME", "main").joinToString("/") { pathSegment(it) }
+        dav.put("$base/heads/other.json", headJson.toByteArray())
 
         assertEquals(SourceStatus.Conflict, repo.planOne(save, ConflictPolicy.PROMPT).status)
 
@@ -99,7 +95,7 @@ class SyncRepositoryTest {
 
     @Test
     fun `status reports Error when hashing fails`() = runBlocking {
-        val repo = SyncRepository(newVault("t5"), FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val bad = makeSave("x".toByteArray(), "2026-01-01T00:00:00Z").copy(system = "megadrive")
 
         assertEquals(PlanAction.ERROR, repo.planOne(bad, ConflictPolicy.PROMPT).action)
@@ -107,7 +103,7 @@ class SyncRepositoryTest {
 
     @Test
     fun `guardedRestore aborts when safety snapshot fails`() = runBlocking {
-        val repo = SyncRepository(newVault("t6"), FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val save = makeSave("old".toByteArray(), "2026-01-01T00:00:00Z")
         val store = SnapshotStore(File("/nonexistent_waystone_guard_test/backups"))
         val writes = mutableListOf<List<FileEntry>>()
@@ -128,7 +124,7 @@ class SyncRepositoryTest {
 
     @Test
     fun `guardedRestore proceeds without safety backup`() = runBlocking {
-        val repo = SyncRepository(newVault("t7"), FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val save = makeSave("old".toByteArray(), "2026-01-01T00:00:00Z")
         val store = SnapshotStore(File("/nonexistent_waystone_guard_test/backups"))
         val writes = mutableListOf<List<FileEntry>>()
@@ -149,7 +145,7 @@ class SyncRepositoryTest {
 
     @Test
     fun `prune runs after successful guardedRestore`() = runBlocking {
-        val repo = SyncRepository(newVault("t8"), FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val save = makeSave("old".toByteArray(), "2026-01-01T00:00:00Z")
         val root = tmp.newFolder("backups")
         val store = SnapshotStore(root)
@@ -173,7 +169,7 @@ class SyncRepositoryTest {
 
     @Test
     fun `guardedRestore skips the snapshot when there is no local save`() = runBlocking {
-        val repo = SyncRepository(newVault("t10"), FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val save = makeSave("x".toByteArray(), "2026-01-01T00:00:00Z")
         var snapshots = 0
         val ok = repo.guardedRestore(

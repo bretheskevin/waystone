@@ -13,7 +13,7 @@ import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** Activity-scoped owner of the self-update flow, shared by Settings, Unlock and Setup. */
+/** Activity-scoped owner of the self-update flow, shared by Settings, Sign in and Setup. */
 class UpdateViewModel(
     application: Application,
     appVersion: String,

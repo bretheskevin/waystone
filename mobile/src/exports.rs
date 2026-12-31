@@ -4,7 +4,6 @@ use crate::types::{
     Confidence, DeviceHead, FileEntry, HistoryEntry, NormalizedSave, RawFileEntry, RawTree,
     RomPairing,
 };
-use crate::vault::Vault;
 use crate::webdav::{WebDav, WebDavBridge};
 use std::sync::Arc;
 use waystone_core::adapters::Adapter;
@@ -222,14 +221,13 @@ pub fn checkpoint_to_native(save: NormalizedSave) -> Result<RawTree, WaystoneErr
 
 #[uniffi::export]
 pub fn push_one(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     device_id: String,
     dav: Arc<dyn WebDav>,
 ) -> Result<PushOutcome, WaystoneError> {
     let core_save = to_core_save(&save)?;
     let bridge = WebDavBridge { inner: dav };
-    let outcome = waystone_sync::push_one(vault.core_vault(), &core_save, &device_id, &bridge)?;
+    let outcome = waystone_sync::push_one(&core_save, &device_id, &bridge)?;
     Ok(match outcome {
         waystone_sync::PushOutcome::Pushed => PushOutcome::Pushed,
         waystone_sync::PushOutcome::BlobExisted => PushOutcome::BlobExisted,
@@ -238,7 +236,6 @@ pub fn push_one(
 
 #[uniffi::export]
 pub fn pull_one(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     device_id: String,
     dav: Arc<dyn WebDav>,
@@ -246,13 +243,8 @@ pub fn pull_one(
 ) -> Result<PullOutcome, WaystoneError> {
     let core_save = to_core_save(&save)?;
     let bridge = WebDavBridge { inner: dav };
-    let outcome = waystone_sync::pull_one(
-        vault.core_vault(),
-        &core_save,
-        &device_id,
-        map_conflict_policy(policy),
-        &bridge,
-    )?;
+    let outcome =
+        waystone_sync::pull_one(&core_save, &device_id, map_conflict_policy(policy), &bridge)?;
     Ok(PullOutcome {
         decision: from_core_decision(&outcome.decision),
         files: outcome.files.map(|fs| {
@@ -268,41 +260,32 @@ pub fn pull_one(
 
 #[uniffi::export]
 pub fn read_remote_heads(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     dav: Arc<dyn WebDav>,
 ) -> Result<Vec<DeviceHead>, WaystoneError> {
     let core_save = to_core_save(&save)?;
-    let heads = waystone_sync::read_remote_heads(
-        vault.core_vault(),
-        &core_save,
-        &WebDavBridge { inner: dav },
-    )?;
+    let heads = waystone_sync::read_remote_heads(&core_save, &WebDavBridge { inner: dav })?;
     Ok(heads.into_iter().map(DeviceHead::from).collect())
 }
 
 #[uniffi::export]
 pub fn list_history(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     dav: Arc<dyn WebDav>,
 ) -> Result<Vec<HistoryEntry>, WaystoneError> {
     let core_save = to_core_save(&save)?;
-    let entries =
-        waystone_sync::list_history(vault.core_vault(), &core_save, &WebDavBridge { inner: dav })?;
+    let entries = waystone_sync::list_history(&core_save, &WebDavBridge { inner: dav })?;
     Ok(entries.into_iter().map(HistoryEntry::from).collect())
 }
 
 #[uniffi::export]
 pub fn fetch_blob(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     hash: String,
     dav: Arc<dyn WebDav>,
 ) -> Result<Vec<u8>, WaystoneError> {
     let core_save = to_core_save(&save)?;
     Ok(waystone_sync::fetch_blob(
-        vault.core_vault(),
         &core_save,
         &hash,
         &WebDavBridge { inner: dav },
@@ -345,6 +328,12 @@ pub fn local_hash(save: NormalizedSave) -> Result<String, WaystoneError> {
     let core_save = to_core_save(&save)?;
     let (_, zip) = waystone_core::packaging::package(&core_save);
     Ok(waystone_core::packaging::content_hash(&zip))
+}
+
+/// One server path segment for `name` (cross-device contract, see `waystone_core::path`).
+#[uniffi::export]
+pub fn path_segment(name: String) -> String {
+    waystone_core::path::path_segment(&name)
 }
 
 fn parse_rom_system(s: &str) -> Result<core_model::SystemId, WaystoneError> {

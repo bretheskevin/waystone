@@ -7,45 +7,38 @@ import dev.waystone.data.sync.SyncRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import uniffi.waystone_mobile.Vault
 import uniffi.waystone_mobile.WebDav
 
 sealed interface SessionState {
-    data object NoVault : SessionState
-    data object Locked : SessionState
-    data object Unlocked : SessionState
+    data object NoSession : SessionState
+    data object Ready : SessionState
 }
 
 class SessionViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _sessionState = MutableStateFlow<SessionState>(SessionState.NoVault)
+    private val _sessionState = MutableStateFlow<SessionState>(SessionState.NoSession)
     val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
     // Handles never enter state objects; only the enum does.
-    private var vault: Vault? = null
     private var dav: WebDav? = null
     private var sync: SyncRepository? = null
-
-    fun unlockedVault(): Vault? = vault
 
     fun currentDav(): WebDav? = dav
 
     fun syncRepo(): SyncRepository? = sync
 
-    fun attach(newVault: Vault, newDav: WebDav, newSync: SyncRepository) {
-        vault = newVault
+    fun attach(newDav: WebDav, newSync: SyncRepository) {
         dav = newDav
         sync = newSync
-        _sessionState.value = SessionState.Unlocked
-        Log.i(TAG, "session attached, state=Unlocked")
+        _sessionState.value = SessionState.Ready
+        Log.i(TAG, "[session] attached, state=Ready")
     }
 
     fun clear() {
-        vault = null
         dav = null
         sync = null
-        _sessionState.value = SessionState.NoVault
-        Log.i(TAG, "session cleared, state=NoVault")
+        _sessionState.value = SessionState.NoSession
+        Log.i(TAG, "[session] cleared, state=NoSession")
     }
 
     private companion object {

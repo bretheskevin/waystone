@@ -39,7 +39,7 @@ class HistoryViewModel(
             _uiState.value = UiState.Loading
             runCatching {
                 val loaded = settings.load()
-                val repo = session.syncRepo() ?: error("Vault is locked")
+                val repo = session.syncRepo() ?: error("Not signed in")
                 val save = saveSourceProvider.findSave(loaded, groupKey)?.second
                     ?: error("Save not found: $groupKey")
                 repo.history(save).map { HistoryItem(it.timestamp, it.deviceId, it.hash, it.mtime) }
@@ -60,7 +60,7 @@ class HistoryViewModel(
                 val loaded = settings.load()
                 val (folder, save) = saveSourceProvider.findSave(loaded, groupKey)
                     ?: error("Save not found: $groupKey")
-                val repo = session.syncRepo() ?: error("Vault is locked")
+                val repo = session.syncRepo() ?: error("Not signed in")
                 repo.restoreHash(save, hash) { files ->
                     restoreIntoSource(
                         repo = repo,

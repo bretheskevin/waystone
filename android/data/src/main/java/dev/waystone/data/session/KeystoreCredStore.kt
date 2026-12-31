@@ -13,14 +13,13 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * AndroidKeyStore-backed [SessionStore]. AES-256/GCM key (alias "waystone_session",
- * no user-auth requirement so auto-unlock survives biometric changes); 12-byte IV is
- * prepended to each ciphertext blob under filesDir/session/.
+ * no user-auth requirement so auto sign-in survives biometric changes) encrypting the WebDAV
+ * credentials; 12-byte IV is prepended to the ciphertext blob under filesDir/session/.
  */
-class KeystoreVaultStore(context: Context) : SessionStore {
+class KeystoreCredStore(context: Context) : SessionStore {
 
-    private val log = Logger.getLogger(KeystoreVaultStore::class.java.name)
+    private val log = Logger.getLogger(KeystoreCredStore::class.java.name)
     private val sessionDir = File(context.filesDir, "session")
-    private val mdkFile get() = File(sessionDir, "mdk.bin")
     private val credsFile get() = File(sessionDir, "creds.bin")
 
     private fun secretKey(): java.security.Key {
@@ -38,7 +37,7 @@ class KeystoreVaultStore(context: Context) : SessionStore {
                 .setUserAuthenticationRequired(false)
                 .build(),
         )
-        log.info("generated new session key (alias=$ALIAS)")
+        log.info("[session] generated new session key (alias=$ALIAS)")
         return kg.generateKey()
     }
 
@@ -57,39 +56,15 @@ class KeystoreVaultStore(context: Context) : SessionStore {
         return cipher.doFinal(blob, IV_LEN, blob.size - IV_LEN)
     }
 
-    override fun wrapMdk(mdk: ByteArray): Boolean {
-        return try {
-            sessionDir.mkdirs()
-            mdkFile.writeBytes(encrypt(mdk))
-            log.info("mdk wrapped -> ${mdkFile.path}")
-            true
-        } catch (e: Exception) {
-            log.log(Level.WARNING, "wrapMdk failed", e)
-            false
-        } finally {
-            mdk.fill(0)
-        }
-    }
-
-    override fun unwrapMdk(): ByteArray? {
-        if (!mdkFile.exists()) return null
-        return try {
-            decrypt(mdkFile.readBytes())
-        } catch (e: Exception) {
-            log.log(Level.WARNING, "unwrapMdk failed; caller falls back to passphrase", e)
-            null
-        }
-    }
-
     override fun saveCreds(username: String, password: CharArray): Boolean {
         return try {
             val payload = (username + "\n" + String(password)).toByteArray()
             sessionDir.mkdirs()
             credsFile.writeBytes(encrypt(payload))
-            log.info("creds saved -> ${credsFile.path}")
+            log.info("[session] creds saved -> ${credsFile.path}")
             true
         } catch (e: Exception) {
-            log.log(Level.WARNING, "saveCreds failed", e)
+            log.log(Level.WARNING, "[session] saveCreds failed", e)
             false
         } finally {
             password.fill('\u0000')
@@ -102,22 +77,20 @@ class KeystoreVaultStore(context: Context) : SessionStore {
             val text = String(decrypt(credsFile.readBytes()))
             val idx = text.indexOf('\n')
             if (idx < 0) {
-                log.warning("creds blob malformed")
+                log.warning("[session] creds blob malformed")
                 null
             } else {
                 text.substring(0, idx) to text.substring(idx + 1).toCharArray()
             }
         } catch (e: Exception) {
-            log.log(Level.WARNING, "loadCreds failed", e)
+            log.log(Level.WARNING, "[session] loadCreds failed", e)
             null
         }
     }
 
     override fun clear() {
-        for (f in listOf(mdkFile, credsFile)) {
-            if (f.exists() && !f.delete()) log.warning("failed to delete ${f.path}")
-        }
-        log.info("session cleared")
+        if (credsFile.exists() && !credsFile.delete()) log.warning("[session] failed to delete ${credsFile.path}")
+        log.info("[session] cleared")
     }
 
     companion object {

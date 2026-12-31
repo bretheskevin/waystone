@@ -17,7 +17,7 @@ import dev.waystone.app.ui.theme.LocalWaystoneSpacing
 import dev.waystone.app.vm.UpdatePhase
 import dev.waystone.app.vm.UpdateViewModel
 
-/** Binds the shared activity-scoped [UpdateViewModel]; Settings, Unlock and Setup all render this. */
+/** Binds the shared activity-scoped [UpdateViewModel]; Settings, Sign in and Setup all render this. */
 @Composable
 fun UpdateSection(vm: UpdateViewModel) {
     val phase by vm.phase.collectAsState()

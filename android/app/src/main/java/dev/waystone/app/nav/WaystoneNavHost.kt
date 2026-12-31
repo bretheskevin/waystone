@@ -85,7 +85,7 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                     SetupViewModel(
                         activity.application,
                         ServiceLocator.settingsProvider,
-                        ServiceLocator.sessionVaultStore,
+                        ServiceLocator.sessionCredStore,
                         ServiceLocator.davFactory,
                         session,
                     )
@@ -99,7 +99,6 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                 state = state,
                 prefill = prefill,
                 onSubmit = vm::submit,
-                onRecoveryAcknowledged = vm::acknowledgeRecovery,
                 updates = updateSection,
             )
         }
@@ -110,7 +109,7 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                     UnlockViewModel(
                         activity.application,
                         ServiceLocator.settingsProvider,
-                        ServiceLocator.sessionVaultStore,
+                        ServiceLocator.sessionCredStore,
                         ServiceLocator.davProvider,
                         ServiceLocator.davFactory,
                         session,
@@ -119,17 +118,11 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                 },
             )
             val state by vm.uiState.collectAsState()
-            val passphrase by vm.passphrase.collectAsState()
-            val useRecovery by vm.useRecoveryKey.collectAsState()
             val needsWebdav by vm.needsWebdavPassword.collectAsState()
             NavEventEffect(vm.navigateTo, navController, vm::consumeNavigation)
             UnlockScreen(
                 state = state,
-                passphrase = passphrase,
-                useRecoveryKey = useRecovery,
                 needsWebdavPassword = needsWebdav,
-                onToggleRecovery = { vm.useRecoveryKey.value = it },
-                onSecretChange = { vm.passphrase.value = it },
                 onWebdavPasswordChange = vm::updateWebdavPassword,
                 onSubmit = vm::submit,
                 onForgetServer = vm::forgetServer,
@@ -246,7 +239,7 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                     SettingsViewModel(
                         activity.application,
                         ServiceLocator.settingsProvider,
-                        ServiceLocator.sessionVaultStore,
+                        ServiceLocator.sessionCredStore,
                         session,
                         BuildConfig.VERSION_NAME,
                     )

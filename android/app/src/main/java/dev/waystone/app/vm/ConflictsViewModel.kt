@@ -64,7 +64,7 @@ class ConflictsViewModel(
     fun keepRemote(groupKey: String) = inbox.resolve(groupKey, keepRemote = true)
     fun consumeNavigation() { _navigateTo.value = null }
 
-    private fun requireRepo(): SyncRepository = session.syncRepo() ?: error("Vault is locked")
+    private fun requireRepo(): SyncRepository = session.syncRepo() ?: error("Not signed in")
 
     private companion object { const val TAG = "WS:CONFLICTS" }
 }

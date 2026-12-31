@@ -13,7 +13,6 @@ import uniffi.waystone_mobile.NormalizedSave
 import uniffi.waystone_mobile.PlanAction
 import uniffi.waystone_mobile.engineForcedPush
 import uniffi.waystone_mobile.readRemoteHeads
-import uniffi.waystone_mobile.vaultInit
 
 class EngineBindingTest {
     private fun save(key: String, content: String, mtime: String = "2026-01-01T00:00:00Z") = NormalizedSave(
@@ -25,10 +24,9 @@ class EngineBindingTest {
 
     @Test
     fun `execute streams Started, phases and Done and a pull writes this device's head`() = runBlocking {
-        val v = vaultInit("b1").vault
         val dav = FakeWebDav()
-        val dev1 = SyncRepository(v, dav, "dev1")
-        val dev2 = SyncRepository(v, dav, "dev2")
+        val dev1 = SyncRepository(dav, "dev1")
+        val dev2 = SyncRepository(dav, "dev2")
         val old = save("G", "old")
         dev1.pushOne(old)
         dev2.pushOne(old.copy(files = listOf(FileEntry("save.dat", "new".toByteArray())), mtime = "2026-02-01T00:00:00Z"))
@@ -44,14 +42,13 @@ class EngineBindingTest {
         assertEquals(1u, done.summary.pushed)
         assertEquals(listOf(0), restored)
         assertEquals("Done — 1 uploaded, 1 downloaded", done.summary.headline())
-        val heads = readRemoteHeads(v, old, dav)
+        val heads = readRemoteHeads(old, dav)
         assertTrue(heads.any { it.deviceId == "dev1" && it.mtime == "2026-02-01T00:00:00Z" })
     }
 
     @Test
     fun `cancel stops after the current save`() = runBlocking {
-        val v = vaultInit("b2").vault
-        val repo = SyncRepository(v, FakeWebDav(), "dev1")
+        val repo = SyncRepository(FakeWebDav(), "dev1")
         val plan = listOf("A", "B", "C").mapNotNull { engineForcedPush(save(it, it)) }
         var n = 0
         val done = repo.execute(plan, write = { _, _, _ -> true }, cancelled = { n++ >= 1 }).toList().last() as SyncProgress.Done
@@ -60,12 +57,11 @@ class EngineBindingTest {
 
     @Test
     fun `a throwing restore counts as an error and the run continues`() = runBlocking {
-        val v = vaultInit("b3").vault
         val dav = FakeWebDav()
-        val dev1 = SyncRepository(v, dav, "dev1")
+        val dev1 = SyncRepository(dav, "dev1")
         val old = save("G", "old")
         dev1.pushOne(old)
-        SyncRepository(v, dav, "dev2")
+        SyncRepository(dav, "dev2")
             .pushOne(old.copy(files = listOf(FileEntry("save.dat", "new".toByteArray())), mtime = "2026-02-01T00:00:00Z"))
         val plan = dev1.plan(listOf(old, save("FRESH", "x")), ConflictPolicy.PROMPT)
 

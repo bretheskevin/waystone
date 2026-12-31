@@ -1,16 +1,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use waystone_core::crypto::PLAIN_KEYS_JSON;
 use waystone_mobile::decision::{ConflictPolicy, PushOutcome, SyncDecision};
 use waystone_mobile::error::WaystoneError;
 use waystone_mobile::exports::{
-    decide_pull, fetch_blob, fold_heads, jksv_normalize, list_history, local_hash, pull_one,
-    push_one, read_remote_heads,
+    decide_pull, fetch_blob, fold_heads, jksv_normalize, list_history, local_hash, path_segment,
+    pull_one, push_one, read_remote_heads,
 };
 use waystone_mobile::types::{
     Confidence, DeviceHead, FileEntry, NormalizedSave, RawFileEntry, RawTree,
 };
-use waystone_mobile::vault::{KeysMode, Vault, keys_mode, vault_from_mdk, vault_plain};
 use waystone_mobile::webdav::WebDav;
 
 struct MockWebDav {
@@ -83,55 +81,17 @@ fn make_mobile_save(content: &[u8], mtime: &str) -> NormalizedSave {
 }
 
 #[test]
-fn vault_init_and_unlock_round_trip() {
-    let init_result = Vault::init("test-passphrase".into()).unwrap();
-    let vault1 = init_result.vault;
-    let keys_json = init_result.keys_json;
-    let recovery_hex = init_result.recovery_hex;
-
-    let vault2 =
-        Vault::unlock_with_passphrase("test-passphrase".into(), keys_json.clone()).unwrap();
-
-    let plaintext = b"hello vault".to_vec();
-    let encrypted = vault1.encrypt_blob(plaintext.clone()).unwrap();
-    let decrypted = vault2.decrypt_blob(encrypted).unwrap();
-    assert_eq!(decrypted, plaintext);
-
-    let vault3 = Vault::unlock_with_recovery(recovery_hex, keys_json).unwrap();
-    let encrypted2 = vault3.encrypt_blob(plaintext.clone()).unwrap();
-    let decrypted2 = vault1.decrypt_blob(encrypted2).unwrap();
-    assert_eq!(decrypted2, plaintext);
-}
-
-#[test]
-fn vault_blob_name_deterministic() {
-    let init = Vault::init("det-test".into()).unwrap();
-    let name1 = init.vault.blob_name("hash123".into());
-    let name2 = init.vault.blob_name("hash123".into());
-    assert_eq!(name1, name2);
-    assert!(!name1.is_empty());
-}
-
-#[test]
 fn mobile_push_and_pull_round_trip() {
-    let init = Vault::init("mobile-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
 
     let save = make_mobile_save(b"mobile-content", "2026-01-01T00:00:00Z");
-    let outcome = push_one(
-        init.vault.clone(),
-        save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    let outcome = push_one(save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
     assert!(matches!(outcome, PushOutcome::Pushed));
 
     let save_v2 = make_mobile_save(b"updated-content", "2026-01-02T00:00:00Z");
-    push_one(init.vault.clone(), save_v2, "dev1".into(), Arc::clone(&dav)).unwrap();
+    push_one(save_v2, "dev1".into(), Arc::clone(&dav)).unwrap();
 
     let pull_result = pull_one(
-        init.vault.clone(),
         save.clone(),
         "dev2".into(),
         Arc::clone(&dav),
@@ -171,45 +131,24 @@ fn jksv_normalize_produces_saves() {
 
 #[test]
 fn push_blob_existed_on_second_identical_push() {
-    let init = Vault::init("dedup-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let save = make_mobile_save(b"same-content", "2026-01-01T00:00:00Z");
 
-    let first = push_one(
-        init.vault.clone(),
-        save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    let first = push_one(save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
     assert!(matches!(first, PushOutcome::Pushed));
 
-    let second = push_one(
-        init.vault.clone(),
-        save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    let second = push_one(save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
     assert!(matches!(second, PushOutcome::BlobExisted));
 }
 
 #[test]
 fn pull_in_sync_when_already_up_to_date() {
-    let init = Vault::init("insync-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let save = make_mobile_save(b"same-content", "2026-01-01T00:00:00Z");
 
-    push_one(
-        init.vault.clone(),
-        save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    push_one(save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
 
     let result = pull_one(
-        init.vault.clone(),
         save.clone(),
         "dev1".into(),
         Arc::clone(&dav),
@@ -223,11 +162,10 @@ fn pull_in_sync_when_already_up_to_date() {
 // Fix 1: parse_system must error on unknown system strings.
 #[test]
 fn parse_system_errors_on_unknown_system() {
-    let init = Vault::init("err-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let mut save = make_mobile_save(b"content", "2026-01-01T00:00:00Z");
     save.system = "megadrive".into();
-    let result = push_one(init.vault, save, "dev1".into(), dav);
+    let result = push_one(save, "dev1".into(), dav);
     assert!(matches!(result, Err(WaystoneError::InvalidSystem { .. })));
 }
 
@@ -235,29 +173,15 @@ fn parse_system_errors_on_unknown_system() {
 // Push a newer version with dev1, then pull with dev2 holding an older version.
 #[test]
 fn pull_one_accepts_conflict_policy_newest_wins() {
-    let init = Vault::init("policy-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
 
     let old_save = make_mobile_save(b"old-content", "2026-01-01T00:00:00Z");
-    push_one(
-        init.vault.clone(),
-        old_save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    push_one(old_save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
 
     let new_save = make_mobile_save(b"new-content", "2026-01-02T00:00:00Z");
-    push_one(
-        init.vault.clone(),
-        new_save,
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    push_one(new_save, "dev1".into(), Arc::clone(&dav)).unwrap();
 
     let result = pull_one(
-        init.vault,
         old_save,
         "dev2".into(),
         Arc::clone(&dav),
@@ -312,23 +236,16 @@ fn jksv_normalize_populates_confidence_from_adapter() {
 }
 
 #[test]
-fn read_remote_heads_lists_and_decrypts() {
-    let init = Vault::init("heads-test".into()).unwrap();
+fn read_remote_heads_lists_device_heads() {
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let save = jksv_normalize("switch".into(), make_jksv_raw())
         .unwrap()
         .pop()
         .unwrap();
 
-    push_one(
-        init.vault.clone(),
-        save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    push_one(save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
 
-    let heads = read_remote_heads(init.vault, save.clone(), Arc::clone(&dav)).unwrap();
+    let heads = read_remote_heads(save.clone(), Arc::clone(&dav)).unwrap();
     assert_eq!(heads.len(), 1);
     assert_eq!(heads[0].device_id, "dev1");
     assert_eq!(heads[0].hash, local_hash(save).unwrap());
@@ -338,22 +255,15 @@ fn read_remote_heads_lists_and_decrypts() {
 // must land in a later second for newest-first ordering to be observable.
 #[test]
 fn list_history_returns_newest_first() {
-    let init = Vault::init("history-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
 
     let save1 = make_mobile_save(b"history-old", "2026-01-01T00:00:00Z");
-    push_one(init.vault.clone(), save1, "dev1".into(), Arc::clone(&dav)).unwrap();
+    push_one(save1, "dev1".into(), Arc::clone(&dav)).unwrap();
     std::thread::sleep(std::time::Duration::from_secs(1));
     let save2 = make_mobile_save(b"history-new", "2026-01-02T00:00:00Z");
-    push_one(
-        init.vault.clone(),
-        save2.clone(),
-        "dev2".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
+    push_one(save2.clone(), "dev2".into(), Arc::clone(&dav)).unwrap();
 
-    let entries = list_history(init.vault, save2.clone(), Arc::clone(&dav)).unwrap();
+    let entries = list_history(save2.clone(), Arc::clone(&dav)).unwrap();
     assert_eq!(entries.len(), 2);
     assert!(entries[0].timestamp >= entries[1].timestamp);
     assert_eq!(entries[0].device_id, "dev2");
@@ -362,31 +272,18 @@ fn list_history_returns_newest_first() {
 
 #[test]
 fn fetch_blob_hit_and_miss() {
-    let init = Vault::init("blob-test".into()).unwrap();
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let save = make_mobile_save(b"blob-content", "2026-01-01T00:00:00Z");
     let hash = local_hash(save.clone()).unwrap();
 
-    let miss = fetch_blob(
-        init.vault.clone(),
-        save.clone(),
-        hash.clone(),
-        Arc::clone(&dav),
-    );
+    let miss = fetch_blob(save.clone(), hash.clone(), Arc::clone(&dav));
     assert!(
         miss.unwrap_err().to_string().contains("blob not found"),
         "expected BlobNotFound message"
     );
 
-    push_one(
-        init.vault.clone(),
-        save.clone(),
-        "dev1".into(),
-        Arc::clone(&dav),
-    )
-    .unwrap();
-    // waystone_sync::fetch_blob already decrypts; returned bytes are the zip.
-    let zip = fetch_blob(init.vault.clone(), save, hash.clone(), Arc::clone(&dav)).unwrap();
+    push_one(save.clone(), "dev1".into(), Arc::clone(&dav)).unwrap();
+    let zip = fetch_blob(save, hash.clone(), Arc::clone(&dav)).unwrap();
     assert_eq!(waystone_core::packaging::content_hash(&zip), hash);
 }
 
@@ -460,69 +357,30 @@ fn fold_heads_picks_newest_mtime() {
 }
 
 #[test]
-fn mdk_round_trip_matches_passphrase_unlock() {
-    let init = Vault::init("mdk-test".into()).unwrap();
-    let payload = b"mdk payload".to_vec();
-    let encrypted = init.vault.encrypt_blob(payload.clone()).unwrap();
-
-    let mdk = init.vault.export_mdk().expect("encrypted vault has an mdk");
-    assert_eq!(mdk.len(), 32);
-
-    let from_mdk = vault_from_mdk(mdk).unwrap();
-    assert_eq!(from_mdk.decrypt_blob(encrypted.clone()).unwrap(), payload);
+fn path_segment_matches_the_cross_device_contract() {
     assert_eq!(
-        from_mdk.blob_name("h".into()),
-        init.vault.blob_name("h".into())
+        path_segment("Pokemon Emerald (U)".into()),
+        "Pokemon_Emerald_U-3531057c"
     );
-    assert_eq!(
-        from_mdk.path_segment("n".into()),
-        init.vault.path_segment("n".into())
-    );
-
-    let unlocked =
-        Vault::unlock_with_passphrase("mdk-test".into(), init.vault.keys_json().unwrap()).unwrap();
-    assert_eq!(unlocked.decrypt_blob(encrypted).unwrap(), payload);
-
-    assert!(vault_from_mdk(vec![1, 2, 3]).is_err());
+    assert_eq!(path_segment("TEST_GAME".into()), "TEST_GAME");
 }
 
 #[test]
-fn keys_mode_maps_core_modes() {
-    let init = Vault::init("mode".into()).unwrap();
+fn push_stores_a_plain_zip_blob_and_no_keys_json() {
+    let mock = Arc::new(MockWebDav::new());
+    let dav: Arc<dyn WebDav> = mock.clone();
+    let save = make_mobile_save(b"plain-content", "2026-01-01T00:00:00Z");
+    let hash = local_hash(save.clone()).unwrap();
+    push_one(save, "dev1".into(), dav).unwrap();
+
+    let store = mock.store.lock().unwrap();
+    let blob_key = store
+        .keys()
+        .find(|k| k.ends_with(&format!("/blobs/{hash}.zip")))
+        .expect("blob stored under blobs/<sha256>.zip");
     assert_eq!(
-        keys_mode(PLAIN_KEYS_JSON.to_vec()).unwrap(),
-        KeysMode::Plain
+        waystone_core::packaging::content_hash(&store[blob_key]),
+        hash
     );
-    assert_eq!(keys_mode(init.keys_json).unwrap(), KeysMode::Encrypted);
-    assert!(matches!(
-        keys_mode(b"garbage".to_vec()),
-        Err(WaystoneError::Crypto { .. })
-    ));
-}
-
-#[test]
-fn vault_plain_is_unencrypted_without_mdk() {
-    let v = vault_plain();
-    assert!(!v.is_encrypted());
-    assert!(v.export_mdk().is_none());
-    assert_eq!(v.keys_json().unwrap(), PLAIN_KEYS_JSON);
-    assert_eq!(v.encrypt_blob(b"x".to_vec()).unwrap(), b"x");
-}
-
-#[test]
-fn vault_open_plain_and_encrypted() {
-    let plain = Vault::open(PLAIN_KEYS_JSON.to_vec(), None, false).unwrap();
-    assert!(!plain.is_encrypted());
-
-    let init = Vault::init("open-pass".into()).unwrap();
-    let ct = init.vault.encrypt_blob(b"payload".to_vec()).unwrap();
-    assert!(matches!(
-        Vault::open(init.keys_json.clone(), None, false),
-        Err(WaystoneError::Crypto { .. })
-    ));
-    let by_pass = Vault::open(init.keys_json.clone(), Some("open-pass".into()), false).unwrap();
-    assert!(by_pass.is_encrypted());
-    assert_eq!(by_pass.decrypt_blob(ct.clone()).unwrap(), b"payload");
-    let by_rec = Vault::open(init.keys_json, Some(init.recovery_hex), true).unwrap();
-    assert_eq!(by_rec.decrypt_blob(ct).unwrap(), b"payload");
+    assert!(!store.keys().any(|k| k.contains("keys.json")));
 }

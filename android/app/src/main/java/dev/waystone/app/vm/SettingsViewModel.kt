@@ -26,7 +26,7 @@ data class SettingsReady(
 class SettingsViewModel(
     application: Application,
     private val settings: SettingsProvider,
-    private val sessionVaultStore: SessionVaultStore,
+    private val sessionCredStore: SessionCredStore,
     private val session: SessionViewModel,
     private val appVersion: String,
 ) : AndroidViewModel(application) {
@@ -75,7 +75,7 @@ class SettingsViewModel(
 
     fun setSafetyBackup(enabled: Boolean) = update { it.copy(safetyBackup = enabled) }
 
-    // Changing the server invalidates the wrapped MDK and stored WebDAV creds.
+    // Changing the server invalidates the stored WebDAV creds.
     fun changeServer(serverUrl: String, username: String, password: String) {
         viewModelScope.launch {
             runCatchingCancellable {
@@ -83,14 +83,14 @@ class SettingsViewModel(
                 val new = old.copy(serverUrl = serverUrl.trim(), username = username)
                 if (dev.waystone.data.config.SettingsStore.serverChanged(old, new)) {
                     Log.i(TAG, "server changed: ${redactUrl(old.serverUrl)} -> ${redactUrl(new.serverUrl)}")
-                    forgetSession(sessionVaultStore, session::clear) { Log.i(TAG, it) }
+                    forgetSession(sessionCredStore, session::clear) { Log.i(TAG, it) }
                 }
                 settings.save(new)
                 new.toReady()
             }.onSuccess { ready ->
                 _uiState.value = UiState.Ready(ready)
                 if (password.isNotEmpty()) {
-                    sessionVaultStore.saveCreds(username, password.toCharArray())
+                    sessionCredStore.saveCreds(username, password.toCharArray())
                 }
                 _navigateTo.value = "unlock"
             }.onFailure { e ->
@@ -104,7 +104,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             Log.i(TAG, "logout requested")
             runCatchingCancellable {
-                forgetSession(sessionVaultStore, session::clear) { Log.i(TAG, it) }
+                forgetSession(sessionCredStore, session::clear) { Log.i(TAG, it) }
             }.onSuccess {
                 Log.i(TAG, "logged out, session credentials cleared")
                 _navigateTo.value = "unlock"

@@ -19,9 +19,7 @@ interface SettingsProvider {
     suspend fun save(settings: Settings)
 }
 
-interface SessionVaultStore {
-    suspend fun unwrapMdk(): ByteArray?
-    suspend fun wrapMdk(mdk: ByteArray): Boolean
+interface SessionCredStore {
     suspend fun loadCreds(): Pair<String, CharArray>?
     suspend fun saveCreds(username: String, password: CharArray): Boolean
     suspend fun clear()
