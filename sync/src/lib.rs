@@ -3,6 +3,7 @@ pub mod orchestration;
 pub mod remote_only;
 pub mod testing;
 pub mod title_index;
+pub mod users;
 
 use std::fmt;
 

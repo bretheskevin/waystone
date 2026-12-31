@@ -245,6 +245,31 @@ char *ws_rom_psx_identity(WsReadAtFn read_cb,
  char *ws_redact_url(const char *url);
 
 /**
+ * Folder name (`users/<slug>`) of the user called `name` (trimmed). Free with `ws_string_free`.
+ * Returns null (last error set) on a blank name, a null pointer or bad UTF-8.
+ */
+ char *ws_user_slug(const char *name);
+
+/**
+ * WebDAV base URL of a user's save space: `<server_url>/users/<slug>`. Free with
+ * `ws_string_free`. Returns null (last error set) on a null pointer or bad UTF-8.
+ */
+ char *ws_user_base_url(const char *server_url, const char *slug);
+
+/**
+ * Contents of a user's `user.json` (`{"name":"<trimmed name>"}`). Free with `ws_buf_free`.
+ * Returns a null buffer (last error set) on a null pointer or bad UTF-8.
+ */
+ struct WsBuf ws_user_json(const char *name);
+
+/**
+ * Display name stored in a `user.json` of `len` bytes at `ptr`. Free with `ws_string_free`.
+ * Returns null when the bytes hold no name (unreadable JSON or a blank name); a null `ptr`
+ * also sets the last error.
+ */
+ char *ws_user_name_from_json(const uint8_t *ptr, uintptr_t len);
+
+/**
  * NULL or non-UTF-8 arguments compare as "".
  */
  bool ws_version_newer(const char *latest, const char *current);
