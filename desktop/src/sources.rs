@@ -4,7 +4,7 @@ use crate::config::{SyncTarget, WaystoneConfig, validate_sync_target};
 use crate::detect::detect_folder_layout;
 use crate::helpers::same_path;
 use crate::model::{FolderLayout, TargetInput, adapter_label, target_from_input};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SourceError {
@@ -72,11 +72,20 @@ pub struct AddSource {
     pub save_dir: Option<PathBuf>,
 }
 
-/// The source `add` describes: its adapter and system come from the folder's layout
-/// (`detect_folder_layout`) unless given.
+/// `path` made absolute against the current folder (symlinks kept, as the app keeps them): the
+/// config is read by processes started elsewhere (the app, a `waystone watch` service).
+fn absolute(path: &Path) -> Result<PathBuf, SourceError> {
+    std::path::absolute(path)
+        .map_err(|e| refused(format!("Cannot resolve {}: {e}", path.display())))
+}
+
+/// The source `add` describes, with absolute folders: its adapter and system come from the
+/// folder's layout (`detect_folder_layout`) unless given.
 pub fn input_for_add(add: &AddSource) -> Result<TargetInput, SourceError> {
-    let shown = add.path.display();
-    let (adapter, system) = match detect_folder_layout(&add.path) {
+    let path = absolute(&add.path)?;
+    let save_dir = add.save_dir.as_deref().map(absolute).transpose()?;
+    let shown = path.display();
+    let (adapter, system) = match detect_folder_layout(&path) {
         FolderLayout::Missing => return Err(refused(format!("No folder at {shown}."))),
         FolderLayout::Unreadable { error } => {
             return Err(refused(format!("Cannot read {shown}: {error}")));
@@ -118,11 +127,11 @@ pub fn input_for_add(add: &AddSource) -> Result<TargetInput, SourceError> {
             .name
             .clone()
             .unwrap_or_else(|| adapter_label(&adapter).to_string()),
-        path: add.path.display().to_string(),
+        path: path.display().to_string(),
         adapter,
         system,
         preset: add.preset.clone(),
-        save_dir: add.save_dir.as_ref().map(|d| d.display().to_string()),
+        save_dir: save_dir.map(|d| d.display().to_string()),
     })
 }
 
@@ -143,17 +152,15 @@ pub fn add_source(
         .targets
         .iter()
         .enumerate()
-        .find(|(_, t)| t.adapter == input.adapter && same_path(&t.path, &add.path))
+        .find(|(_, t)| t.adapter == input.adapter && same_path(&t.path, Path::new(&input.path)))
     {
         return Err(refused(format!(
             "{} is already source #{id} \"{}\".",
-            add.path.display(),
-            t.name
+            input.path, t.name
         )));
     }
     let next = with_upserted_target(config, None, input)?;
     let id = next.targets.len() - 1;
-    log::info!("[saves] source #{id} added: {}", next.targets[id].name);
     Ok((next, id))
 }
 
@@ -205,8 +212,6 @@ pub fn source_line(id: usize, t: &SyncTarget) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::adapter_label;
-    use std::path::Path;
 
     fn input(name: &str, path: &str) -> TargetInput {
         serde_json::from_value(serde_json::json!({
@@ -317,6 +322,24 @@ mod tests {
         assert_eq!(input.system, "switch");
         assert_eq!(input.name, adapter_label("lichii"));
         assert_eq!(input.path, dir.path().display().to_string());
+    }
+
+    #[test]
+    fn relative_folders_are_stored_absolute() {
+        let forced = AddSource {
+            path: PathBuf::from("."),
+            adapter: Some("mgba".into()),
+            system: Some("gba".into()),
+            save_dir: Some(PathBuf::from("saves")),
+            ..Default::default()
+        };
+        let input = input_for_add(&forced).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(input.path, cwd.display().to_string());
+        assert_eq!(
+            input.save_dir,
+            Some(cwd.join("saves").display().to_string())
+        );
     }
 
     #[test]

@@ -9,9 +9,9 @@
   subsystem; `main.rs` `attach_parent_console` attaches the parent console only when stdout has
   no handle, so piped output (`waystone.exe --version | ...`) still reaches the pipe.
 - **Gotcha:** the last `SessionCreds` / `BlockingWebDav` must be dropped on a blocking thread
-  (reqwest's blocking client panics when dropped inside the tokio runtime). In
-  `app/src/state.rs`: `AppState::replace_session` / `forget_session` drop the old session via
-  `drop_off_runtime`, and commands hold their clone in `HeldSession`, whose `Drop` does the same.
+  (reqwest's blocking client panics when dropped inside the tokio runtime): `desktop::actions`
+  `drop_off_runtime` / `HeldSession` (whose `Drop` does the same), shared by the app
+  (`AppState::replace_session` / `forget_session`, commands, auto sync) and `waystone watch`.
 - `app/tauri.conf.json` `version` must equal the repo-root `VERSION`: `app/build.rs` fails the
   build otherwise (and a unit test in `main.rs` checks it). Bump both on release.
 - Tauri CLI layout: `tauri.conf.json` sits directly in `app/` (no `src-tauri`); the CLI runs
@@ -91,11 +91,13 @@
   `desktop::sync_lock` is the cross-process sync lock (`<config dir>/sync.lock`, std
   `File::try_lock`, flock on Linux: two opens in the same process also conflict), held per run
   by every writing operation. `desktop::sources` holds the source list edits shared by the app
-  and `waystone source` (`add_source` auto-detects the adapter via `detect_folder_layout`).
+  and `waystone source` (`add_source` auto-detects the adapter via `detect_folder_layout` and
+  stores absolute folders: the config is read by processes started in other folders).
 - `waystone watch` is `desktop/src/watch.rs` `CliHost` over the same engine (user's choices: it
   ignores the config's `auto_sync`; never prompts). Its session comes from
   `cli_session::open_headless`: keychain session, else env secrets (`secret_from`: `NAME` or
-  `NAME_FILE`); `Ok(None)` = offline (retried), `Err` = fatal, exit 1. `--no-keychain` /
+  `NAME_FILE`); `Ok(None)` = offline or `is_transient` (no answer, HTTP 408/429/5xx: matched on
+  the WebDAV error text, which carries no typed status), retried; `Err` = fatal, exit 1. `--no-keychain` /
   `WAYSTONE_NO_KEYCHAIN` swaps in `keychain::NoKeychain` (a locked Secret Service can block on
   an unlock prompt). Its bool needs clap's `FalseyValueParser`: SetTrue's default parser
   refuses `1`. A second `notify` watcher on the config dir reloads `config.json` (500 ms

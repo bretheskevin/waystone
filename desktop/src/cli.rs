@@ -790,7 +790,8 @@ async fn run(cli: Cli) -> Result<()> {
                         blocking: blocking_dav,
                     } = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
                     let safety_backup = cfg.safety_backup;
-                    let lock = sync_lock_for_writing()?;
+                    // Held until the restore ends (see `run_planned`).
+                    let _lock = sync_lock_for_writing()?;
 
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         let saves = helpers::load_target_saves(&target)?;
@@ -823,7 +824,6 @@ async fn run(cli: Cli) -> Result<()> {
                         Ok(())
                     })
                     .await??;
-                    drop(lock);
                     Ok(())
                 }
             }
@@ -870,7 +870,8 @@ async fn run(cli: Cli) -> Result<()> {
                 } => {
                     let safety_backup = cfg.safety_backup;
                     let target = cli_target(&cfg, &dest, &adapter, &system);
-                    let lock = sync_lock_for_writing()?;
+                    // Held until the restore ends (see `run_planned`).
+                    let _lock = sync_lock_for_writing()?;
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         let saves = helpers::load_target_saves(&target)?;
                         if saves.is_empty() {
@@ -899,7 +900,6 @@ async fn run(cli: Cli) -> Result<()> {
                         Ok(())
                     })
                     .await??;
-                    drop(lock);
                     Ok(())
                 }
             }

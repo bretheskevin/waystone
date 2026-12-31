@@ -125,11 +125,7 @@ pub async fn open_headless(
     cfg: &WaystoneConfig,
     store: &dyn SecretStore,
 ) -> Result<Option<SessionCreds>> {
-    let url = cfg.server_url.as_str();
-    if url.is_empty() {
-        log::error!("[vault] headless open: no server configured");
-        anyhow::bail!(NO_SERVER);
-    }
+    let url = require_server(cfg)?;
     log::info!("[net] headless open: probing {}", redact_userinfo(url));
     if let Some(reason) = actions::offline_reason(url.to_string()).await {
         log::info!(
@@ -165,10 +161,7 @@ pub async fn open_headless(
             log::info!("[vault] headless open: unlocked");
             Ok(Some(creds))
         }
-        Err(e)
-            if e.chain()
-                .any(|c| c.to_string() == vault_ops::PASSPHRASE_REQUIRED) =>
-        {
+        Err(e) if vault_ops::is_passphrase_required(&e) => {
             log::error!("[vault] headless open: encrypted server, no secret given");
             anyhow::bail!(
                 "the server is encrypted: set WAYSTONE_PASSPHRASE(_FILE) or WAYSTONE_RECOVERY_KEY(_FILE)"
@@ -182,6 +175,10 @@ pub async fn open_headless(
                 );
                 return Ok(None);
             }
+            if is_transient(&e) {
+                log::warn!("[net] headless open: server trouble ({e:#}), will retry");
+                return Ok(None);
+            }
             log::error!("[vault] headless open: unlock failed: {e:#}");
             Err(e.context("unlocking the vault"))
         }
@@ -190,6 +187,31 @@ pub async fn open_headless(
 
 /// The fatal error of a headless command (`waystone watch`) without a configured server.
 pub const NO_SERVER: &str = "no server configured: run `waystone init --server <url>` first";
+
+/// The configured server URL; Err(NO_SERVER) when there is none.
+pub fn require_server(cfg: &WaystoneConfig) -> Result<&str> {
+    if cfg.server_url.is_empty() {
+        log::error!("[vault] no server configured");
+        anyhow::bail!(NO_SERVER);
+    }
+    Ok(&cfg.server_url)
+}
+
+/// Whether an unlock error is passing server or network trouble, retried rather than fatal: no
+/// answer in time, or an HTTP 408, 429 or 5xx (e.g. a proxy in front of a restarting server).
+pub fn is_transient(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| match c.downcast_ref::<reqwest::Error>() {
+        Some(r) => r.is_timeout() || r.is_connect() || r.is_request(),
+        None => http_status_of(&c.to_string())
+            .is_some_and(|s| s == 408 || s == 429 || (500..600).contains(&s)),
+    })
+}
+
+/// The status in a WebDAV error message (`GET /keys.json returned 503 Service Unavailable`).
+fn http_status_of(message: &str) -> Option<u16> {
+    let (_, rest) = message.rsplit_once(" returned ")?;
+    rest.get(..3)?.parse().ok()
+}
 
 /// The keychain session for `server_url` and its vault; None when absent, foreign or unusable.
 pub fn keychain_vault(store: &dyn SecretStore, server_url: &str) -> Option<(Vault, StoredSession)> {
@@ -653,6 +675,41 @@ mod tests {
             err,
             "no server configured: run `waystone init --server <url>` first"
         );
+    }
+
+    #[test]
+    fn require_server_returns_the_configured_url() {
+        assert_eq!(require_server(&cfg("http://nas")).unwrap(), "http://nas");
+        assert_eq!(require_server(&cfg("")).unwrap_err().to_string(), NO_SERVER);
+    }
+
+    #[test]
+    fn server_errors_and_rate_limits_are_transient_credential_refusals_are_not() {
+        let unlock_error = |m: &str| anyhow::anyhow!(m.to_string()).context("unlocking the vault");
+        for transient in [
+            "GET /keys.json returned 502 Bad Gateway",
+            "GET /keys.json returned 503 Service Unavailable",
+            "GET /keys.json returned 429 Too Many Requests",
+            "GET /keys.json returned 408 Request Timeout",
+        ] {
+            assert!(is_transient(&unlock_error(transient)), "{transient}");
+        }
+        for fatal in [
+            "GET /keys.json returned 401 Unauthorized",
+            "GET /keys.json returned 403 Forbidden",
+            "no keys.json on server -- run `waystone init` first",
+            vault_ops::PASSPHRASE_REQUIRED,
+            "wrong passphrase",
+        ] {
+            assert!(!is_transient(&unlock_error(fatal)), "{fatal}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_connection_is_transient() {
+        let dav = WebDavClient::new("http://127.0.0.1:1", None, None);
+        let err = dav.get("/keys.json").await.unwrap_err();
+        assert!(is_transient(&err), "{err:#}");
     }
 
     #[test]

@@ -985,8 +985,6 @@ mod tests {
         fn notice(&self, _: &SyncSummary) {}
     }
 
-    fn assert_send<T: Send>(_: &T) {}
-
     #[tokio::test]
     async fn stop_ends_a_runner_waiting_out_its_backoff() {
         let auto = AutoSync::new();
@@ -1013,11 +1011,15 @@ mod tests {
             fatal: false,
             enabled: false,
         };
-        let run = auto.run(&host);
-        assert_send(&run);
+        let runner = {
+            let auto = auto.clone();
+            tokio::spawn(async move { auto.run(&host).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!runner.is_finished(), "off: waits for a wake-up");
         auto.stop();
-        let ended = tokio::time::timeout(s(2), run).await;
-        assert!(ended.expect("stopped in time").is_ok());
+        let ended = tokio::time::timeout(s(2), runner).await;
+        assert!(ended.expect("stopped in time").unwrap().is_ok());
     }
 
     #[tokio::test]

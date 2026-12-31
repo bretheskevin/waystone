@@ -4,11 +4,10 @@
 use crate::background;
 use crate::commands::restore_into;
 use crate::progress::TauriSink;
-use crate::state::{AppState, BusyGuard, HeldSession};
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use crate::state::{AppState, BusyGuard};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
+use waystone_desktop::actions::HeldSession;
 use waystone_desktop::auto_sync::{AutoSync, AutoSyncHost};
 use waystone_desktop::config::WaystoneConfig;
 use waystone_sync::engine::SyncSummary;
@@ -108,7 +107,6 @@ pub async fn reconfigure(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.lock().await.clone();
     state.set_auto_sync(config.auto_sync);
-    let folders: BTreeSet<PathBuf> = config.targets.iter().map(|t| t.path.clone()).collect();
     // Watching walks every folder tree: off the async workers.
     let engine = Arc::clone(&service.engine);
     let targets = config.targets.clone();
@@ -121,7 +119,7 @@ pub async fn reconfigure(app: &AppHandle) {
     log::info!(
         "[sync] auto sync reconfigured (on={}, {} source(s))",
         config.auto_sync,
-        folders.len()
+        config.targets.len()
     );
 }
 

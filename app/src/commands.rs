@@ -3,7 +3,7 @@
 
 use crate::error::CmdError;
 use crate::progress::TauriSink;
-use crate::state::{AppState, BusyGuard, HeldSession, drop_off_runtime};
+use crate::state::{AppState, BusyGuard};
 use crate::{auto_sync, background};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
+use waystone_desktop::actions::{HeldSession, drop_off_runtime};
 use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{

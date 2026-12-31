@@ -62,12 +62,13 @@ struct FileLogger {
 }
 
 impl FileLogger {
-    fn emit(&self, line: &str, console: &mut dyn Write) {
+    /// Writes `line` to the file, and to `console()` when echoing (stdout is only locked then).
+    fn emit<W: Write>(&self, line: &str, console: impl FnOnce() -> W) {
         if let Ok(mut f) = self.file.lock() {
             let _ = f.write_line(line);
         }
         if self.echo {
-            let _ = writeln!(console, "{line}");
+            let _ = writeln!(console(), "{line}");
         }
     }
 }
@@ -87,7 +88,7 @@ impl log::Log for FileLogger {
             r.level(),
             r.args()
         );
-        self.emit(&line, &mut std::io::stdout().lock());
+        self.emit(&line, || std::io::stdout().lock());
     }
 
     fn flush(&self) {}
@@ -99,6 +100,7 @@ pub fn init(dir: &Path, echo: bool) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(LOG_FILE_NAME);
     let file = RotatingFile::open(&path, LOG_MAX_BYTES)?;
+    // One logger for the whole process: `set_logger` takes a `'static` reference.
     log::set_logger(Box::leak(Box::new(FileLogger {
         file: Mutex::new(file),
         echo,
@@ -152,7 +154,7 @@ mod tests {
     fn echo_copies_each_line_to_the_console_as_well() {
         let dir = tempfile::tempdir().unwrap();
         let mut console = Vec::new();
-        logger(dir.path(), true).emit("[sync] hello", &mut console);
+        logger(dir.path(), true).emit("[sync] hello", || &mut console);
         assert_eq!(String::from_utf8(console).unwrap(), "[sync] hello\n");
         assert_eq!(
             std::fs::read_to_string(dir.path().join(LOG_FILE_NAME)).unwrap(),
@@ -164,7 +166,7 @@ mod tests {
     fn without_echo_lines_only_reach_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut console = Vec::new();
-        logger(dir.path(), false).emit("[sync] quiet", &mut console);
+        logger(dir.path(), false).emit("[sync] quiet", || &mut console);
         assert!(console.is_empty());
         assert_eq!(
             std::fs::read_to_string(dir.path().join(LOG_FILE_NAME)).unwrap(),

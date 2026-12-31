@@ -99,10 +99,10 @@ Nobody types anything, so the secrets come from the environment. Each variable a
 Without `--no-keychain`, a session already in the keychain is used first. On a server, pass
 `--no-keychain`: a locked Secret Service could wait forever on an unlock prompt.
 
-Exit codes: 0 once stopped (SIGINT or SIGTERM end the current run first; a second signal
-exits at once with 130), 1 when it cannot go on without help: no server configured, a missing
-or wrong passphrase, a WebDAV user without a password. An unreachable server is not an error:
-watch retries, waiting longer each time (up to 10 minutes).
+Exit codes: 0 once stopped (SIGINT or SIGTERM stop it after the save being synced; a second
+signal exits at once with 130), 1 when it cannot go on without help: no server configured, a
+missing or wrong passphrase, a WebDAV user without a password. An unreachable or failing server
+(no answer, HTTP 5xx) is not an error: watch retries, waiting longer each time (up to 10 minutes).
 
 The app and `waystone watch` (and the writing commands: `sync`, `push`, `pull`, the restores)
 share a lock file, `sync.lock` in the config folder, so they never write saves at the same

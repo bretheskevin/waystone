@@ -3,10 +3,11 @@
 //! claims the cross-process sync lock, logs progress, and follows `config.json` edits.
 
 use crate::SessionCreds;
+use crate::actions::{HeldSession, drop_off_runtime};
 use crate::auto_sync::{AutoSync, AutoSyncHost};
 use crate::cli;
 use crate::cli_session;
-use crate::config::WaystoneConfig;
+use crate::config::{CONFIG_FILE_NAME, WaystoneConfig};
 use crate::keychain::{NoKeychain, OsKeychain, SecretStore};
 use crate::sync_lock::{self, SyncLock};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -18,7 +19,6 @@ use waystone_core::model::NormalizedSave;
 use waystone_core::url::redact_userinfo;
 use waystone_sync::engine::{SyncPhase, SyncProgressSink, SyncSummary};
 
-const CONFIG_FILE: &str = "config.json";
 /// Quiet time after the last `config.json` event before reloading it (editors write in steps).
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(500);
 
@@ -40,38 +40,6 @@ pub fn config_change(old: &WaystoneConfig, new: &WaystoneConfig) -> ConfigChange
         ConfigChange::Sources
     } else {
         ConfigChange::None
-    }
-}
-
-/// Drops `creds` on a blocking thread: reqwest's blocking client panics when dropped inside the
-/// async runtime.
-fn drop_off_runtime(creds: SessionCreds) {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            handle.spawn_blocking(move || drop(creds));
-        }
-        Err(_) => drop(creds),
-    }
-}
-
-/// The session held for one batch; drops its creds off the runtime.
-pub struct WatchSession(Option<SessionCreds>);
-
-impl std::ops::Deref for WatchSession {
-    type Target = SessionCreds;
-
-    fn deref(&self) -> &SessionCreds {
-        self.0
-            .as_ref()
-            .expect("a WatchSession holds creds until dropped")
-    }
-}
-
-impl Drop for WatchSession {
-    fn drop(&mut self) {
-        if let Some(creds) = self.0.take() {
-            drop_off_runtime(creds);
-        }
     }
 }
 
@@ -106,15 +74,15 @@ struct CliHost {
 }
 
 impl AutoSyncHost for CliHost {
-    type Session = WatchSession;
+    type Session = HeldSession;
     type Claim = Option<SyncLock>;
     type Sink = LogSink;
 
-    async fn session(&self) -> anyhow::Result<Option<WatchSession>> {
+    async fn session(&self) -> anyhow::Result<Option<HeldSession>> {
         // Held while opening: a config reload waits for it, then drops what it opened.
         let mut cached = self.session.lock().await;
         if let Some(creds) = cached.as_ref() {
-            return Ok(Some(WatchSession(Some(creds.clone()))));
+            return Ok(Some(HeldSession::new(creds.clone())));
         }
         let cfg = self.config.lock().await.clone();
         log::info!("[vault] watch: opening a session");
@@ -123,7 +91,7 @@ impl AutoSyncHost for CliHost {
         };
         log::info!("[vault] watch: session open and cached");
         *cached = Some(creds.clone());
-        Ok(Some(WatchSession(Some(creds))))
+        Ok(Some(HeldSession::new(creds)))
     }
 
     fn claim(&self) -> Option<Option<SyncLock>> {
@@ -150,7 +118,7 @@ impl AutoSyncHost for CliHost {
     fn finished(&self, _sink: &LogSink, summary: &SyncSummary) {
         log::info!("[sync] run summary: {}", summary.headline());
         for message in &summary.error_messages {
-            log::info!("[sync]   {message}");
+            log::warn!("[sync]   {message}");
         }
     }
 
@@ -205,9 +173,10 @@ async fn watch_sources(auto: &Arc<AutoSync>, targets: Vec<crate::config::SyncTar
     }
 }
 
-/// Watches the config folder; sends one message per `config.json` event. None when no watcher
-/// could be built (watch then keeps its first config).
-fn watch_config(dir: &Path, tx: mpsc::UnboundedSender<()>) -> Option<RecommendedWatcher> {
+/// Watches the config folder; signals `config.json` events (at most one pending: the reload
+/// reads the file anew anyway). None when no watcher could be built (watch then keeps its first
+/// config).
+fn watch_config(dir: &Path, tx: mpsc::Sender<()>) -> Option<RecommendedWatcher> {
     let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // No log for other files: the log file itself lives in this folder.
         let Ok(event) = event else { return };
@@ -217,9 +186,10 @@ fn watch_config(dir: &Path, tx: mpsc::UnboundedSender<()>) -> Option<Recommended
         if event
             .paths
             .iter()
-            .any(|p| p.file_name().is_some_and(|n| n == CONFIG_FILE))
+            .any(|p| p.file_name().is_some_and(|n| n == CONFIG_FILE_NAME))
         {
-            let _ = tx.send(());
+            // Full: a reload is already pending. Closed: watch is ending.
+            let _ = tx.try_send(());
         }
     });
     let mut watcher = match watcher {
@@ -235,7 +205,7 @@ fn watch_config(dir: &Path, tx: mpsc::UnboundedSender<()>) -> Option<Recommended
         Ok(()) => {
             log::info!(
                 "[saves] watch: following {}",
-                dir.join(CONFIG_FILE).display()
+                dir.join(CONFIG_FILE_NAME).display()
             );
             Some(watcher)
         }
@@ -250,7 +220,7 @@ fn watch_config(dir: &Path, tx: mpsc::UnboundedSender<()>) -> Option<Recommended
 }
 
 /// Reloads the config once its events stopped for `RELOAD_DEBOUNCE`.
-async fn reload_loop(host: Arc<CliHost>, mut rx: mpsc::UnboundedReceiver<()>) {
+async fn reload_loop(host: Arc<CliHost>, mut rx: mpsc::Receiver<()>) {
     while rx.recv().await.is_some() {
         loop {
             match tokio::time::timeout(RELOAD_DEBOUNCE, rx.recv()).await {
@@ -286,8 +256,8 @@ async fn next_signal(term: &mut Option<tokio::signal::unix::Signal>) -> &'static
     }
 }
 
-/// First SIGINT/SIGTERM: stop after the current run. Second: exit now.
-fn handle_signals(auto: Arc<AutoSync>) {
+/// First SIGINT/SIGTERM: stop after the save being synced. Second: exit now.
+fn handle_signals(auto: Arc<AutoSync>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         #[cfg(unix)]
         let mut term =
@@ -312,10 +282,10 @@ fn handle_signals(auto: Arc<AutoSync>) {
                 std::process::exit(130);
             }
             stopping = true;
-            log::info!("[sync] watch: stop requested ({name}), finishing the current run");
+            log::info!("[sync] watch: stop requested ({name}), stopping after the current save");
             auto.stop();
         }
-    });
+    })
 }
 
 /// `waystone watch`: a full sync at start, then pushes changed saves until stopped. Err: a fatal
@@ -323,14 +293,10 @@ fn handle_signals(auto: Arc<AutoSync>) {
 pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
     let config_dir = WaystoneConfig::config_dir()?;
     let cfg = WaystoneConfig::load()?;
-    if cfg.server_url.is_empty() {
-        log::error!("[sync] watch: no server configured");
-        anyhow::bail!(cli_session::NO_SERVER);
-    }
+    let server = redact_userinfo(cli_session::require_server(&cfg)?);
     log::info!(
-        "[sync] watch start: {} source(s), server {}, keychain {}",
+        "[sync] watch start: {} source(s), server {server}, keychain {}",
         cfg.targets.len(),
-        redact_userinfo(&cfg.server_url),
         if no_keychain { "off" } else { "on" }
     );
     log::info!(
@@ -354,8 +320,8 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
         store,
         config_dir: config_dir.clone(),
     });
-    handle_signals(auto.clone());
-    let (tx, rx) = mpsc::unbounded_channel();
+    let signals = handle_signals(auto.clone());
+    let (tx, rx) = mpsc::channel(1);
     let config_watcher = watch_config(&config_dir, tx);
     let reloader = tokio::spawn(reload_loop(host.clone(), rx));
     watch_sources(&auto, targets).await;
@@ -364,6 +330,7 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
 
     drop(config_watcher);
     reloader.abort();
+    signals.abort();
     if let Some(creds) = host.session.lock().await.take() {
         drop_off_runtime(creds);
     }

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use waystone_desktop::SessionCreds;
+use waystone_desktop::actions::{HeldSession, drop_off_runtime};
 use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::keychain::{self, SecretStore};
 use waystone_desktop::sync_lock::{self, SyncLock};
@@ -37,33 +38,6 @@ fn art_key(target: &SyncTarget, group_key: &str) -> ArtKey {
         target.path.clone(),
         group_key.to_string(),
     )
-}
-
-/// Drops session creds off the async runtime (see the module doc).
-pub fn drop_off_runtime(creds: SessionCreds) {
-    tauri::async_runtime::spawn_blocking(move || drop(creds));
-}
-
-/// A command's clone of the session; dropped on a blocking thread.
-#[derive(Clone)]
-pub struct HeldSession(Option<SessionCreds>);
-
-impl std::ops::Deref for HeldSession {
-    type Target = SessionCreds;
-    fn deref(&self) -> &SessionCreds {
-        // Only `drop` empties the option.
-        self.0
-            .as_ref()
-            .expect("HeldSession is filled until dropped")
-    }
-}
-
-impl Drop for HeldSession {
-    fn drop(&mut self) {
-        if let Some(creds) = self.0.take() {
-            drop_off_runtime(creds);
-        }
-    }
 }
 
 /// The claimed one-at-a-time slot (`AppState::claim_busy`) and the cross-process sync lock it
@@ -153,11 +127,7 @@ impl AppState {
     }
 
     pub async fn held_session(&self) -> Option<HeldSession> {
-        self.session
-            .read()
-            .await
-            .clone()
-            .map(|c| HeldSession(Some(c)))
+        self.session.read().await.clone().map(HeldSession::new)
     }
 
     /// Swaps the session; the previous one is dropped on a blocking thread.
