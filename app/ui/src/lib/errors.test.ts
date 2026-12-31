@@ -34,4 +34,13 @@ describe("isCommandError", () => {
     expect(isCommandError({ code: "locked", message: "x" })).toBe(true);
     expect(isCommandError({ code: "weird", message: "x" })).toBe(false);
   });
+
+  it("no longer knows the removed encryption codes", () => {
+    expect(isCommandError({ code: "vaultExists", message: "x" })).toBe(false);
+    expect(isCommandError({ code: "passphraseRequired", message: "x" })).toBe(false);
+  });
+
+  it("falls back to a sign-in message when not signed in", () => {
+    expect(errorMessage({ code: "locked", message: "" })).toBe("You are signed out. Sign in to continue.");
+  });
 });

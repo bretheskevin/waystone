@@ -34,7 +34,7 @@ describe("syncStore", () => {
   });
 
   it("clears the strip when the backend refuses to start", async () => {
-    mockApi.startSync.mockRejectedValue({ code: "locked", message: "Unlock Waystone first." });
+    mockApi.startSync.mockRejectedValue({ code: "locked", message: "Sign in to Waystone first." });
 
     store().start({ kind: "all" }, "sync");
 

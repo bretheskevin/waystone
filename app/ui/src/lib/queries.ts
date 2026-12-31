@@ -9,7 +9,7 @@ const PER_TARGET = { history: "load_history", snapshots: "load_snapshots", gameA
 export const keys = {
   appInfo: ["app_info"] as const,
   sessionRestore: ["session_restore"] as const,
-  unlockInfo: ["unlock_info"] as const,
+  signInInfo: ["sign_in_info"] as const,
   targets: ["list_targets"] as const,
   scans: ["scan_all"] as const,
   catalog: ["source_catalog"] as const,

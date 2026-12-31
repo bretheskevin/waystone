@@ -80,7 +80,7 @@
   the busy slot (retries after 5 s) and backs off 30 s doubling to 10 min when locked/offline; the
   slot is freed before a batch's last `sync://finished`, including a cancelled or offline early
   end. Any command that saves the sources or server must call `auto_sync::reconfigure` (it
-  rebuilds the watches off the async workers, one call at a time, and lifts the backoff); `unlock`
+  rebuilds the watches off the async workers, one call at a time, and lifts the backoff); `sign_in`
   calls `auto_sync::retry_now`. `sync://finished` carries `auto: true` for its runs. The window
   starts invisible (`tauri.conf.json` `visible: false`) and `setup` shows it unless hidden;
   closing it hides to the tray only while auto sync is on (`main.rs` `on_window_event`).
@@ -100,8 +100,9 @@
   stores absolute folders: the config is read by processes started in other folders).
 - `waystone watch` is `desktop/src/watch.rs` `CliHost` over the same engine (user's choices: it
   ignores the config's `auto_sync`; never prompts). Its session comes from
-  `cli_session::open_headless`: keychain session, else env secrets (`secret_from`: `NAME` or
-  `NAME_FILE`; tests inject the env through `open_headless_with` and a local stub HTTP server);
+  `cli_session::open_headless`: keychain session, else `WAYSTONE_WEBDAV_PASSWORD` (`secret_from`:
+  `NAME` or `NAME_FILE`; tests inject the env through `open_headless_with` and a local stub HTTP
+  server, `logged_stub_server` also records the request lines);
   `Ok(None)` = offline or `is_transient` (no answer, HTTP 408/429/5xx: matched on the WebDAV
   error text, which carries no typed status), retried; `Err` = fatal, exit 1 (an unreadable or
   empty `_FILE` too, where the other commands only warn about an unreadable WebDAV password
@@ -113,3 +114,9 @@
   not log for other files: `waystone.log` lives in the same dir. The writing CLI commands
   (`run_planned` unless dry run, history/snapshot restore) take `sync_lock` and refuse with
   `AnotherSyncRunning` when it is held.
+- No encryption (removed): a session is the WebDAV login only. `actions::setup` (GUI setup,
+  `waystone init`) runs `mkdir_p("/")` then a PROPFIND of the root (`check_login`) and remembers
+  the session; `actions::sign_in` (GUI sign-in screen, CLI `open_with` without a keychain session,
+  `open_headless`) only the PROPFIND. Nothing reads or writes `/keys.json`. An old keychain entry
+  carrying `mdk_hex` still loads (serde ignores the field). The GUI's "not signed in" error code is
+  still `locked`, and `AppInfo`/`SessionState` still say `unlocked` (= signed in).

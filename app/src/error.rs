@@ -5,8 +5,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
-    VaultExists,
-    PassphraseRequired,
+    /// Not signed in.
     Locked,
     Offline,
     Invalid,
@@ -29,7 +28,7 @@ impl CmdError {
     }
 
     pub fn locked() -> Self {
-        Self::new(ErrorCode::Locked, "Unlock Waystone first.")
+        Self::new(ErrorCode::Locked, "Sign in to Waystone first.")
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -45,13 +44,8 @@ impl From<anyhow::Error> for CmdError {
     fn from(e: anyhow::Error) -> Self {
         use waystone_desktop::cli_session::Offline;
         use waystone_desktop::detect::NotAnEmulator;
-        use waystone_desktop::vault_ops::{VaultExists, is_passphrase_required};
         let code = if e.downcast_ref::<NotAnEmulator>().is_some() {
             ErrorCode::Invalid
-        } else if e.downcast_ref::<VaultExists>().is_some() {
-            ErrorCode::VaultExists
-        } else if is_passphrase_required(&e) {
-            ErrorCode::PassphraseRequired
         } else if e.downcast_ref::<Offline>().is_some() {
             ErrorCode::Offline
         } else {
@@ -87,25 +81,6 @@ mod tests {
     use waystone_desktop::detect::NotAnEmulator;
     use waystone_desktop::net_status::NoInternetReason;
     use waystone_desktop::sources::SourceError;
-    use waystone_desktop::vault_ops::{PASSPHRASE_REQUIRED, VAULT_EXISTS, VaultExists};
-
-    fn code_of(e: anyhow::Error) -> ErrorCode {
-        CmdError::from(e).code
-    }
-
-    #[test]
-    fn vault_exists_maps_to_vault_exists_with_its_message() {
-        let e = CmdError::from(anyhow::Error::from(VaultExists));
-        assert_eq!(e, CmdError::new(ErrorCode::VaultExists, VAULT_EXISTS));
-    }
-
-    #[test]
-    fn passphrase_required_maps_even_under_context() {
-        let e = Err::<(), _>(anyhow::anyhow!(PASSPHRASE_REQUIRED))
-            .context("unlock")
-            .unwrap_err();
-        assert_eq!(code_of(e), ErrorCode::PassphraseRequired);
-    }
 
     #[test]
     fn offline_maps_to_offline() {
@@ -126,11 +101,11 @@ mod tests {
     #[test]
     fn anything_else_maps_to_failed_with_the_full_chain() {
         let e = Err::<(), _>(anyhow::anyhow!("401 Unauthorized"))
-            .context("fetching /keys.json")
+            .context("signing in to the server")
             .unwrap_err();
         let c = CmdError::from(e);
         assert_eq!(c.code, ErrorCode::Failed);
-        assert_eq!(c.message, "fetching /keys.json: 401 Unauthorized");
+        assert_eq!(c.message, "signing in to the server: 401 Unauthorized");
     }
 
     #[test]
@@ -149,11 +124,11 @@ mod tests {
     fn locked_and_serialization_use_camel_case_codes() {
         assert_eq!(
             serde_json::to_value(CmdError::locked()).unwrap(),
-            json!({"code": "locked", "message": "Unlock Waystone first."})
+            json!({"code": "locked", "message": "Sign in to Waystone first."})
         );
         assert_eq!(
-            serde_json::to_value(CmdError::new(ErrorCode::PassphraseRequired, "p")).unwrap()["code"],
-            "passphraseRequired"
+            serde_json::to_value(CmdError::new(ErrorCode::Offline, "o")).unwrap()["code"],
+            "offline"
         );
         assert_eq!(
             serde_json::to_value(CmdError::not_found("x")).unwrap()["code"],

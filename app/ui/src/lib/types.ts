@@ -15,26 +15,20 @@ export type AppInfo = {
 
 export type SessionState = { unlocked: boolean; offline: OfflineInfo | null };
 
-export type UnlockInfo = {
-  encrypted: boolean | null;
+export type SignInInfo = {
   needsWebdavPassword: boolean;
   offline: OfflineInfo | null;
 };
 
-export type UnlockArgs = {
-  secret: string | null;
+export type SignInArgs = {
   webdavPassword: string | null;
-  recovery: boolean;
 };
 
 export type SetupArgs = {
   serverUrl: string;
   username: string;
-  password: string;
-  passphrase: string | null;
+  webdavPassword: string;
 };
-
-export type SetupOutcome = { recoveryKey: string | null; joined: boolean; encrypted: boolean };
 
 export type Target = {
   id: number;
@@ -204,8 +198,6 @@ export type SyncSummary = {
 };
 
 export type ErrorCode =
-  | "vaultExists"
-  | "passphraseRequired"
   | "locked"
   | "offline"
   | "invalid"

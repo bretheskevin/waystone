@@ -3,13 +3,13 @@ import { useEffect, useState } from "react";
 import { MainLayout } from "@/features/shell/MainLayout";
 import { useSelection } from "@/features/shell/selection";
 import { SetupWizard } from "@/features/setup/SetupWizard";
-import { UnlockScreen } from "@/features/unlock/UnlockScreen";
+import { SignInScreen } from "@/features/signin/SignInScreen";
 import { api, logUi, onLocked } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { keys, useAppInfo } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 
-type Override = { screen: "unlock"; serverUrl?: string } | null;
+type Override = { screen: "signIn" } | null;
 
 function Busy() {
   return <div className="h-full" aria-busy="true" />;
@@ -38,19 +38,19 @@ export default function App() {
   useEffect(
     () =>
       onLocked(() => {
-        logUi("warn", "backend reported locked, showing unlock");
-        setOverride({ screen: "unlock" });
+        logUi("warn", "backend reported signed out, showing sign in");
+        setOverride({ screen: "signIn" });
       }),
     [],
   );
 
-  const lock = () => {
+  const signOut = () => {
     useSelection.getState().setSelected(null);
-    setOverride({ screen: "unlock" });
-    qc.removeQueries({ queryKey: keys.unlockInfo });
+    setOverride({ screen: "signIn" });
+    qc.removeQueries({ queryKey: keys.signInInfo });
   };
 
-  const unlocked = () => {
+  const signedIn = () => {
     setOverride(null);
     qc.removeQueries({ queryKey: keys.sessionRestore });
     qc.invalidateQueries();
@@ -69,26 +69,16 @@ export default function App() {
   }
 
   const app = info.data;
-  if (override?.screen === "unlock") {
-    return (
-      <UnlockScreen serverUrl={override.serverUrl ?? app.serverUrl} offline={null} onUnlocked={unlocked} />
-    );
+  if (override?.screen === "signIn") {
+    return <SignInScreen serverUrl={app.serverUrl} offline={null} onSignedIn={signedIn} />;
   }
   if (!app.configured) {
-    return (
-      <SetupWizard
-        onDone={unlocked}
-        onVaultExists={(serverUrl) => {
-          logUi("info", "setup found an existing vault, switching to unlock");
-          setOverride({ screen: "unlock", serverUrl });
-        }}
-      />
-    );
+    return <SetupWizard onDone={signedIn} />;
   }
   if (!app.unlocked) {
-    // A restored session waits for the refreshed app info instead of flashing the unlock form.
+    // A restored session waits for the refreshed app info instead of flashing the sign-in form.
     if (restore.isPending || restore.data?.unlocked) return <Busy />;
-    return <UnlockScreen serverUrl={app.serverUrl} offline={restore.data?.offline ?? null} onUnlocked={unlocked} />;
+    return <SignInScreen serverUrl={app.serverUrl} offline={restore.data?.offline ?? null} onSignedIn={signedIn} />;
   }
-  return <MainLayout serverUrl={app.serverUrl} onSessionCleared={lock} />;
+  return <MainLayout serverUrl={app.serverUrl} onSessionCleared={signOut} />;
 }

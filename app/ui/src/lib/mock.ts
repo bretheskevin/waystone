@@ -1,5 +1,5 @@
 // In-memory backend for previewing the UI in a plain browser (`pnpm dev` without Tauri).
-// `?mock=setup` starts on the setup wizard, `?mock=locked` on the unlock screen.
+// `?mock=setup` starts on the setup wizard, `?mock=locked` on the sign-in screen.
 import type { SyncEvents, Unlisten } from "./api";
 import { countOf } from "./format";
 import { shiftedTargetId } from "./scans";
@@ -186,7 +186,7 @@ export function createMockBackend() {
   });
 
   const requireUnlocked = () => {
-    if (!state.unlocked) throw { code: "locked", message: "Waystone is locked." };
+    if (!state.unlocked) throw { code: "locked", message: "Sign in to Waystone first." };
   };
 
   const runSync = (selection: SyncSelection, mode: SyncMode) => {
@@ -251,10 +251,9 @@ export function createMockBackend() {
       logDir: "/home/player/.local/state/waystone/logs",
     }),
     session_restore: () => ({ unlocked: state.unlocked, offline: null }),
-    unlock_info: () => ({ encrypted: true, needsWebdavPassword: false, offline: null }),
-    unlock: (a) => {
-      if (!a.secret) throw { code: "passphraseRequired", message: "Enter the passphrase for this server." };
-      if (a.secret === "wrong") throw { code: "failed", message: "That passphrase is not right." };
+    sign_in_info: () => ({ needsWebdavPassword: !!state.username, offline: null }),
+    sign_in: (a) => {
+      if (a.webdavPassword === "wrong") throw { code: "failed", message: "PROPFIND / returned 401 Unauthorized" };
       state.unlocked = true;
     },
     check_server_url: (a) => {
@@ -263,18 +262,12 @@ export function createMockBackend() {
       }
     },
     setup: (a) => {
-      if (String(a.serverUrl).includes("existing")) {
-        throw { code: "vaultExists", message: "This server already has saves. Enter its passphrase to join it." };
-      }
+      if (a.webdavPassword === "wrong") throw { code: "failed", message: "PROPFIND / returned 401 Unauthorized" };
       state.configured = true;
       state.unlocked = true;
       state.serverUrl = String(a.serverUrl);
       state.username = String(a.username);
-      return a.passphrase
-        ? { recoveryKey: "WSRK-7F3A-91C2-44DE-B0A8-5E61-C9D3-2F7B", joined: false, encrypted: true }
-        : { recoveryKey: null, joined: false, encrypted: false };
     },
-    save_recovery_file: () => "/home/player/Documents/waystone-recovery-key.txt",
     list_targets: () => (requireUnlocked(), state.targets),
     upsert_target: (a) => {
       const submitted = a.target as TargetInput;

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::lichii_games;
 use waystone_core::conflict::{ConflictPolicy, ConflictWinner, SyncDecision};
-use waystone_core::crypto::Vault;
 use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_sync::WebDav;
 use waystone_sync::engine::{
@@ -79,7 +78,6 @@ fn selected_targets(sel: &Selection, count: usize) -> Vec<usize> {
 fn remote_only_for(
     target: &SyncTarget,
     local: &[NormalizedSave],
-    vault: &Vault,
     dav: &dyn WebDav,
 ) -> Vec<NormalizedSave> {
     let roms = match helpers::scan_target_roms(target) {
@@ -98,14 +96,13 @@ fn remote_only_for(
         })
         .collect();
     let keys: BTreeSet<String> = local.iter().map(|s| s.group_key.clone()).collect();
-    remote_only_saves(vault, &refs, &keys, dav)
+    remote_only_saves(&refs, &keys, dav)
 }
 
 fn remote_only_lichii(
     target: &SyncTarget,
     local: &[NormalizedSave],
     titles: &BTreeMap<String, String>,
-    vault: &Vault,
     dav: &dyn WebDav,
 ) -> Vec<NormalizedSave> {
     let Some(installed) = helpers::lichii_installed_games(target) else {
@@ -123,7 +120,7 @@ fn remote_only_lichii(
         refs.len(),
         titles.len()
     );
-    remote_only_titles(vault, &refs, &keys, dav)
+    remote_only_titles(&refs, &keys, dav)
 }
 
 /// The mapped titles that are games in Lichii's game list. Only those get server-only slots, so
@@ -156,15 +153,14 @@ pub fn collect_saves_online(
     targets: &[SyncTarget],
     sel: &Selection,
     mode: RunMode,
-    vault: &Vault,
     dav: &dyn WebDav,
 ) -> Result<Collected> {
     if lichii_selected(targets, sel)
         && let Some(cache) = helpers::title_cache_path()
     {
-        refresh_title_index_at(vault, dav, &cache);
+        refresh_title_index_at(dav, &cache);
     }
-    let remote = wants_remote_only(mode).then_some((vault, dav));
+    let remote = wants_remote_only(mode).then_some(dav);
     collect_saves(targets, sel, remote)
 }
 
@@ -172,7 +168,7 @@ pub fn collect_saves_online(
 pub fn collect_saves(
     targets: &[SyncTarget],
     sel: &Selection,
-    remote: Option<(&Vault, &dyn WebDav)>,
+    remote: Option<&dyn WebDav>,
 ) -> Result<Collected> {
     let title_cache = if lichii_selected(targets, sel) {
         helpers::cached_titles()
@@ -186,7 +182,7 @@ pub fn collect_saves(
 pub fn collect_saves_with(
     targets: &[SyncTarget],
     sel: &Selection,
-    remote: Option<(&Vault, &dyn WebDav)>,
+    remote: Option<&dyn WebDav>,
     title_cache: &BTreeMap<String, String>,
 ) -> Result<Collected> {
     let mut out = Collected::default();
@@ -209,11 +205,11 @@ pub fn collect_saves_with(
                 continue;
             }
         };
-        if let Some((vault, dav)) = remote {
+        if let Some(dav) = remote {
             let extra = match &lichii_titles {
-                Some(titles) => remote_only_lichii(target, &saves, titles, vault, dav),
+                Some(titles) => remote_only_lichii(target, &saves, titles, dav),
                 None if helpers::is_rom_keyed(&target.adapter) => {
-                    remote_only_for(target, &saves, vault, dav)
+                    remote_only_for(target, &saves, dav)
                 }
                 None => Vec::new(),
             };
@@ -233,7 +229,6 @@ pub fn collect_saves_with(
 }
 
 pub fn plan_run(
-    vault: &Vault,
     collected: Collected,
     device_id: &str,
     policy: ConflictPolicy,
@@ -243,7 +238,7 @@ pub fn plan_run(
     let Collected { saves, scan_errors } = collected;
     let (owners, saves): (Vec<usize>, Vec<NormalizedSave>) = saves.into_iter().unzip();
     let (owners, entries) = match mode {
-        RunMode::Sync => (owners, engine::plan(vault, &saves, device_id, policy, dav)),
+        RunMode::Sync => (owners, engine::plan(&saves, device_id, policy, dav)),
         RunMode::Push => {
             let mut o = Vec::new();
             let mut e = Vec::new();
@@ -258,13 +253,13 @@ pub fn plan_run(
         RunMode::Pull => {
             let (o, e): (Vec<usize>, Vec<PlanEntry>) = owners
                 .into_iter()
-                .zip(engine::plan(vault, &saves, device_id, policy, dav))
+                .zip(engine::plan(&saves, device_id, policy, dav))
                 .filter(|(_, e)| e.action == engine::PlanAction::Pull)
                 .unzip();
             (o, e)
         }
         RunMode::AutoPush => {
-            auto_push_entries(owners, engine::plan(vault, &saves, device_id, policy, dav))
+            auto_push_entries(owners, engine::plan(&saves, device_id, policy, dav))
         }
     };
     PlannedRun {
@@ -319,9 +314,9 @@ fn auto_push_entries(owners: Vec<usize>, entries: Vec<PlanEntry>) -> (Vec<usize>
 /// Merges the Switch title index into the `cache` file (server names win); a failed or empty
 /// fetch keeps it. Cached names the server dropped stay: a game deleted from the console after
 /// its save moved to Lichii keeps its name.
-fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
+fn refresh_title_index_at(dav: &dyn WebDav, cache: &Path) {
     log::info!("[titles] refreshing title index -> {}", cache.display());
-    let fetched = match fetch_title_index(vault, dav, SystemId::Switch) {
+    let fetched = match fetch_title_index(dav, SystemId::Switch) {
         Ok(t) => t,
         Err(e) => {
             log::warn!("[titles] title index fetch failed: {e}; keeping the cached one");
@@ -359,7 +354,6 @@ fn refresh_title_index_at(vault: &Vault, dav: &dyn WebDav, cache: &Path) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn execute_run(
-    vault: &Vault,
     run: &PlannedRun,
     targets: &[SyncTarget],
     device_id: &str,
@@ -374,7 +368,7 @@ pub fn execute_run(
         safety_backup,
         backups_root,
     };
-    let mut summary = engine::execute(vault, &run.entries, device_id, dav, &io, progress);
+    let mut summary = engine::execute(&run.entries, device_id, dav, &io, progress);
     for e in &run.scan_errors {
         summary.errors += 1;
         if summary.error_messages.len() < MAX_ERROR_MESSAGES {
@@ -389,16 +383,11 @@ mod tests {
     use super::*;
     use waystone_sync::testing::MemoryDav;
 
-    fn vault() -> Vault {
-        Vault::init("sync-run-tests").unwrap().0
-    }
-
     fn target(dir: &Path) -> SyncTarget {
         SyncTarget::plain("GBA", dir, "mgba", "gba")
     }
 
     fn run(
-        v: &Vault,
         dav: &MemoryDav,
         device: &str,
         targets: &[SyncTarget],
@@ -406,10 +395,9 @@ mod tests {
         mode: RunMode,
     ) -> (PlannedRun, SyncSummary) {
         let collected = collect_saves(targets, &sel, None).unwrap();
-        let planned = plan_run(v, collected, device, ConflictPolicy::NewestWins, mode, dav);
+        let planned = plan_run(collected, device, ConflictPolicy::NewestWins, mode, dav);
         let backups = tempfile::tempdir().unwrap();
         let summary = execute_run(
-            v,
             &planned,
             targets,
             device,
@@ -423,11 +411,10 @@ mod tests {
 
     #[test]
     fn sync_pushes_a_fresh_local_save() {
-        let (v, dav) = (vault(), MemoryDav::new());
+        let dav = MemoryDav::new();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Game.sav"), b"v1").unwrap();
         let (planned, s) = run(
-            &v,
             &dav,
             "dev-a",
             &[target(dir.path())],
@@ -441,13 +428,12 @@ mod tests {
 
     #[test]
     fn pull_restores_newer_remote_and_writes_own_head() {
-        let (v, dav) = (vault(), MemoryDav::new());
+        let dav = MemoryDav::new();
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         for d in [&a, &b] {
             std::fs::write(d.path().join("Game.sav"), b"v1").unwrap();
         }
         run(
-            &v,
             &dav,
             "dev-a",
             &[target(a.path())],
@@ -455,7 +441,6 @@ mod tests {
             RunMode::Sync,
         );
         run(
-            &v,
             &dav,
             "dev-b",
             &[target(b.path())],
@@ -465,10 +450,9 @@ mod tests {
         std::fs::write(a.path().join("Game.sav"), b"v2-newer").unwrap();
         let mut newer = helpers::load_target_saves(&target(a.path())).unwrap();
         newer[0].mtime = "2030-01-01T00:00:00Z".into();
-        waystone_sync::push_one(&v, &newer[0], "dev-a", &dav).unwrap();
+        waystone_sync::push_one(&newer[0], "dev-a", &dav).unwrap();
 
         let (planned, s) = run(
-            &v,
             &dav,
             "dev-b",
             &[target(b.path())],
@@ -481,7 +465,7 @@ mod tests {
             std::fs::read(b.path().join("Game.sav")).unwrap(),
             b"v2-newer"
         );
-        let heads = waystone_sync::read_remote_heads(&v, &newer[0], &dav).unwrap();
+        let heads = waystone_sync::read_remote_heads(&newer[0], &dav).unwrap();
         let head = |d: &str| {
             heads
                 .iter()
@@ -495,7 +479,6 @@ mod tests {
 
     #[test]
     fn push_skips_remote_only_saves() {
-        let v = vault();
         let remote_only = NormalizedSave {
             files: Vec::new(),
             ..sample_save("gba/ABCD/battery")
@@ -505,7 +488,6 @@ mod tests {
             scan_errors: vec![],
         };
         let planned = plan_run(
-            &v,
             collected,
             "dev",
             ConflictPolicy::NewestWins,
@@ -613,7 +595,6 @@ mod tests {
         assert!(collect_saves(&targets, &sel, None).is_err());
 
         let planned = plan_run(
-            &vault(),
             c,
             "dev",
             ConflictPolicy::NewestWins,
@@ -621,7 +602,6 @@ mod tests {
             &MemoryDav::new(),
         );
         let s = execute_run(
-            &vault(),
             &planned,
             &targets,
             "dev",
@@ -635,7 +615,7 @@ mod tests {
     }
 
     fn decide(local_secs: u64, remote_mtime: &str) -> engine::PlanAction {
-        let (v, dav) = (vault(), MemoryDav::new());
+        let dav = MemoryDav::new();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Game.sav");
         std::fs::write(&file, b"local").unwrap();
@@ -649,10 +629,9 @@ mod tests {
         let mut remote = helpers::load_target_saves(&targets[0]).unwrap();
         remote[0].files = vec![("battery".into(), b"remote".to_vec())];
         remote[0].mtime = remote_mtime.into();
-        waystone_sync::push_one(&v, &remote[0], "dev-other", &dav).unwrap();
+        waystone_sync::push_one(&remote[0], "dev-other", &dav).unwrap();
         let collected = collect_saves(&targets, &Selection::All, None).unwrap();
         plan_run(
-            &v,
             collected,
             "dev-me",
             ConflictPolicy::NewestWins,
@@ -705,19 +684,16 @@ mod tests {
 
     #[test]
     fn pull_creates_the_lichii_save_dir_of_a_remote_only_title() {
-        let (v, dav) = (vault(), MemoryDav::new());
-        waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
-            .unwrap();
+        let dav = MemoryDav::new();
+        waystone_sync::push_one(&console_save("main", b"from-switch"), "switch-1", &dav).unwrap();
         let data = lichii_data_dir();
         install_lichii_games(data.path(), &[SMO]);
         let targets = [lichii_target(data.path())];
         let cache = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
 
-        let collected =
-            collect_saves_with(&targets, &Selection::All, Some((&v, &dav)), &cache).unwrap();
+        let collected = collect_saves_with(&targets, &Selection::All, Some(&dav), &cache).unwrap();
         assert_eq!(collected.saves.len(), 1);
         let planned = plan_run(
-            &v,
             collected,
             "lichii-host",
             ConflictPolicy::NewestWins,
@@ -726,7 +702,6 @@ mod tests {
         );
         let backups = tempfile::tempdir().unwrap();
         let s = execute_run(
-            &v,
             &planned,
             &targets,
             "lichii-host",
@@ -755,14 +730,12 @@ mod tests {
 
     #[test]
     fn a_server_save_of_a_game_lichii_does_not_have_is_neither_listed_nor_pulled() {
-        let (v, dav) = (vault(), MemoryDav::new());
-        waystone_sync::push_one(&v, &console_save("main", b"from-switch"), "switch-1", &dav)
-            .unwrap();
+        let dav = MemoryDav::new();
+        waystone_sync::push_one(&console_save("main", b"from-switch"), "switch-1", &dav).unwrap();
         let data = lichii_data_dir();
         let targets = [lichii_target(data.path())];
         let cache = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
-        let collect =
-            || collect_saves_with(&targets, &Selection::All, Some((&v, &dav)), &cache).unwrap();
+        let collect = || collect_saves_with(&targets, &Selection::All, Some(&dav), &cache).unwrap();
 
         assert!(
             collect().saves.is_empty(),
@@ -809,49 +782,47 @@ mod tests {
         }
     }
 
-    fn publish_titles(v: &Vault, dav: &MemoryDav, titles: &BTreeMap<String, String>) {
-        let body = waystone_core::title_index::encode(v, "switch-1", titles.clone()).unwrap();
-        let path = waystone_core::title_index::index_path(v, SystemId::Switch, "switch-1");
+    fn publish_titles(dav: &MemoryDav, titles: &BTreeMap<String, String>) {
+        let body = waystone_core::title_index::encode("switch-1", titles.clone()).unwrap();
+        let path = waystone_core::title_index::index_path(SystemId::Switch, "switch-1");
         dav.put(&path, body).unwrap();
     }
 
     #[test]
     fn refresh_title_index_writes_the_cache_and_keeps_it_when_offline() {
-        let (v, dav) = (vault(), MemoryDav::new());
+        let dav = MemoryDav::new();
         let titles = BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]);
-        publish_titles(&v, &dav, &titles);
+        publish_titles(&dav, &titles);
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("titles").join("switch.json");
 
-        refresh_title_index_at(&v, &dav, &cache);
+        refresh_title_index_at(&dav, &cache);
         assert_eq!(helpers::read_title_cache(&cache), titles);
 
-        refresh_title_index_at(&v, &DownDav, &cache);
+        refresh_title_index_at(&DownDav, &cache);
         assert_eq!(helpers::read_title_cache(&cache), titles);
     }
 
     #[test]
     fn refresh_title_index_keeps_names_the_server_dropped_and_takes_its_renames() {
-        let (v, dav) = (vault(), MemoryDav::new());
+        let dav = MemoryDav::new();
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("titles").join("switch.json");
         const DELETED: &str = "0100000000099000";
         publish_titles(
-            &v,
             &dav,
             &BTreeMap::from([
                 (SMO.to_string(), "Old Name".to_string()),
                 (DELETED.to_string(), "Deleted Game".to_string()),
             ]),
         );
-        refresh_title_index_at(&v, &dav, &cache);
+        refresh_title_index_at(&dav, &cache);
 
         publish_titles(
-            &v,
             &dav,
             &BTreeMap::from([(SMO.to_string(), "Super Mario Odyssey".to_string())]),
         );
-        refresh_title_index_at(&v, &dav, &cache);
+        refresh_title_index_at(&dav, &cache);
 
         assert_eq!(
             helpers::read_title_cache(&cache),

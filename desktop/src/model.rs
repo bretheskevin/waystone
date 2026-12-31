@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use waystone_core::folder_detect;
 use waystone_core::model::SystemId;
-use zeroize::Zeroize;
 
 /// Sync state of one save or target, as `{"kind": ..., "message"?: ...}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,35 +88,6 @@ pub struct TargetScan {
     pub rows: Vec<SaveRow>,
     pub conflicts: Vec<ConflictEntry>,
     pub error: Option<String>,
-}
-
-/// Setup result; `recovery_key` is shown once (encrypted creation only).
-#[derive(Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetupOutcome {
-    pub recovery_key: Option<String>,
-    pub joined: bool,
-    pub encrypted: bool,
-}
-
-/// The recovery key unlocks the vault like the passphrase: wiped from memory once serialized.
-impl Drop for SetupOutcome {
-    fn drop(&mut self) {
-        self.recovery_key.zeroize();
-    }
-}
-
-impl std::fmt::Debug for SetupOutcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SetupOutcome")
-            .field(
-                "recovery_key",
-                &self.recovery_key.as_ref().map(|_| "<redacted>"),
-            )
-            .field("joined", &self.joined)
-            .field("encrypted", &self.encrypted)
-            .finish()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -343,15 +313,6 @@ mod tests {
         assert_eq!(v["headMtime"], "m2");
         assert!(v.get("queued").is_none());
 
-        let o = SetupOutcome {
-            recovery_key: None,
-            joined: true,
-            encrypted: false,
-        };
-        assert_eq!(
-            serde_json::to_value(o).unwrap(),
-            json!({"recoveryKey": null, "joined": true, "encrypted": false})
-        );
         let s = TargetScan {
             target_id: 1,
             rows: vec![],

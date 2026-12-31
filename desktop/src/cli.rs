@@ -3,7 +3,7 @@
 use crate::config::SyncTarget;
 use crate::{
     APP_TARGET, APP_VERSION, cli_session, config, helpers, keychain, logging, save_io, sources,
-    sync_lock, sync_run, vault_ops, watch, webdav,
+    sync_lock, sync_run, watch,
 };
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -13,7 +13,6 @@ use waystone_core::model::NormalizedSave;
 use waystone_sync::engine::{
     self, PlanAction, PlanEntry, SyncPhase, SyncProgressSink, SyncSummary,
 };
-use zeroize::Zeroize;
 
 /// A command already reported its failure to the user; exit with this code.
 #[derive(Debug)]
@@ -36,7 +35,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Set up the server (unencrypted by default) or join an unencrypted one
+    /// Connect to a WebDAV server (checks the login and remembers it)
     Init {
         /// WebDAV server URL
         #[arg(long)]
@@ -44,9 +43,6 @@ enum Commands {
         /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD[_FILE] or prompt)
         #[arg(long)]
         username: Option<String>,
-        /// Encrypt saves with a passphrase (prints a recovery key)
-        #[arg(long)]
-        encrypt: bool,
     },
     /// Push local saves to the server
     Push {
@@ -87,7 +83,7 @@ enum Commands {
         #[arg(long)]
         target: Option<String>,
     },
-    /// Forget the keychain session (the next command asks for the passphrase again)
+    /// Forget the keychain session (the next command asks for the WebDAV password again)
     Logout,
     /// Show sync status
     Status {
@@ -439,15 +435,8 @@ async fn run_planned(
     log::info!("[sync] cli run start: {sel:?} {mode:?} dry_run={dry_run}");
     let summary = tokio::task::spawn_blocking(move || -> Result<Option<SyncSummary>> {
         let dav: &dyn waystone_sync::WebDav = session.blocking.as_ref();
-        let collected = sync_run::collect_saves_online(&targets, &sel, mode, &session.vault, dav)?;
-        let planned = sync_run::plan_run(
-            &session.vault,
-            collected,
-            &cfg.device_id,
-            cfg.conflict_policy,
-            mode,
-            dav,
-        );
+        let collected = sync_run::collect_saves_online(&targets, &sel, mode, dav)?;
+        let planned = sync_run::plan_run(collected, &cfg.device_id, cfg.conflict_policy, mode, dav);
         for (e, owner) in planned.entries.iter().zip(&planned.owners) {
             println!("{}", format_plan_line(e, &targets[*owner].name));
         }
@@ -459,7 +448,6 @@ async fn run_planned(
             return Ok(None);
         }
         Ok(Some(sync_run::execute_run(
-            &session.vault,
             &planned,
             &targets,
             &cfg.device_id,
@@ -596,28 +584,9 @@ async fn run(cli: Cli) -> Result<()> {
     }
 
     match cli.command {
-        Commands::Init {
-            server,
-            username,
-            encrypt,
-        } => {
-            let mut passphrase = if encrypt {
-                let mut p = rpassword::prompt_password("Enter passphrase: ")?;
-                let mut confirm = rpassword::prompt_password("Confirm passphrase: ")?;
-                let matches = p == confirm;
-                confirm.zeroize();
-                if !matches {
-                    p.zeroize();
-                    anyhow::bail!("passphrases do not match");
-                }
-                Some(p)
-            } else {
-                None
-            };
-            log::info!(
-                "[vault] cli init for {} (encrypt={encrypt})",
-                waystone_core::url::redact_userinfo(&server)
-            );
+        Commands::Init { server, username } => {
+            let shown = waystone_core::url::redact_userinfo(&server);
+            log::info!("[session] cli init for {shown} (user={username:?})");
             cli_session::ensure_online(&server).await?;
 
             let mut cfg = config::WaystoneConfig::load()?;
@@ -628,42 +597,19 @@ async fn run(cli: Cli) -> Result<()> {
                 None,
                 &cli_session::prompt_secret,
             )?;
-            let dav = webdav::WebDavClient::new(&server, username.clone(), password.clone());
-            let result = vault_ops::init_vault(&dav, passphrase.as_deref()).await;
-            passphrase.zeroize();
-            let outcome = match result {
-                Ok(o) => o,
-                Err(e) if e.is::<vault_ops::VaultExists>() => {
-                    cfg.save()?;
-                    eprintln!("{}", vault_ops::VAULT_EXISTS);
-                    eprintln!("Run any command (e.g. `waystone sync --dry-run`) to unlock it.");
-                    return Err(Exit(1).into());
-                }
-                Err(e) => {
-                    log::warn!("[vault] cli init failed: {e:#}");
-                    return Err(e);
-                }
-            };
-
+            let creds = crate::actions::setup(
+                &server,
+                username.as_deref().unwrap_or_default(),
+                password.unwrap_or_default(),
+                &keychain::OsKeychain,
+            )
+            .await
+            .inspect_err(|e| log::warn!("[session] cli init failed: {e:#}"))?;
+            crate::actions::drop_off_runtime(creds);
             cfg.save()?;
-            let (vault, recovery_key, joined) = outcome.into_parts();
-            if joined && encrypt {
-                println!("The server is unencrypted; joining without encryption.");
-            }
-            println!(
-                "{}",
-                vault_ops::setup_done_message(recovery_key.is_some(), joined)
-            );
-            cli_session::remember(&keychain::OsKeychain, &server, username, &vault, password);
-
+            log::info!("[session] cli init done for {shown}");
+            println!("Connected to {shown}");
             println!("Device ID: {}", cfg.device_id);
-            if let Some(mut key) = recovery_key {
-                println!();
-                println!("RECOVERY KEY (save this somewhere safe, it cannot be shown again):");
-                println!("  {key}");
-                key.zeroize();
-            }
-
             Ok(())
         }
 
@@ -741,7 +687,6 @@ async fn run(cli: Cli) -> Result<()> {
                 } => {
                     let target = cli_target(&cfg, &source, &adapter, &system);
                     let cli_session::CliSession {
-                        vault: vault_arc,
                         blocking: blocking_dav,
                     } = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
 
@@ -750,11 +695,7 @@ async fn run(cli: Cli) -> Result<()> {
 
                         for save in &saves {
                             println!("{} / {}:", save.id.game.display_name, save.id.slot);
-                            let entries = waystone_sync::list_history(
-                                &vault_arc,
-                                save,
-                                blocking_dav.as_ref(),
-                            )?;
+                            let entries = waystone_sync::list_history(save, blocking_dav.as_ref())?;
                             if entries.is_empty() {
                                 println!("  (no history yet)");
                             } else {
@@ -785,7 +726,6 @@ async fn run(cli: Cli) -> Result<()> {
                 } => {
                     let target = cli_target(&cfg, &dest, &adapter, &system);
                     let cli_session::CliSession {
-                        vault: vault_arc,
                         blocking: blocking_dav,
                     } = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
                     let safety_backup = cfg.safety_backup;
@@ -797,8 +737,7 @@ async fn run(cli: Cli) -> Result<()> {
 
                         let save = resolve_save_by_game(&saves, game.as_deref())?;
 
-                        let entries =
-                            waystone_sync::list_history(&vault_arc, save, blocking_dav.as_ref())?;
+                        let entries = waystone_sync::list_history(save, blocking_dav.as_ref())?;
                         let entry = resolve_history_selector(&entries, &selector)?;
 
                         println!(
@@ -810,14 +749,7 @@ async fn run(cli: Cli) -> Result<()> {
                         );
 
                         save_io::restore_one(&target, &save.group_key, safety_backup, |s, io| {
-                            engine::restore_hash(
-                                &vault_arc,
-                                0,
-                                s,
-                                &entry.hash,
-                                blocking_dav.as_ref(),
-                                io,
-                            )
+                            engine::restore_hash(0, s, &entry.hash, blocking_dav.as_ref(), io)
                         })?;
                         println!("Restore complete.");
                         Ok(())
@@ -911,19 +843,15 @@ mod tests {
     use super::*;
     use waystone_sync::HistoryEntry;
 
-    fn init_encrypt_flag(args: &[&str]) -> bool {
-        let base = ["waystone", "init", "--server", "http://x"];
-        let cli = Cli::try_parse_from(base.iter().chain(args)).unwrap();
-        match cli.command {
-            Commands::Init { encrypt, .. } => encrypt,
-            _ => panic!("expected init"),
-        }
-    }
-
     #[test]
-    fn init_is_plain_unless_encrypt_is_passed() {
-        assert!(!init_encrypt_flag(&[]));
-        assert!(init_encrypt_flag(&["--encrypt"]));
+    fn init_takes_a_server_and_a_username_and_no_encryption_flag() {
+        let base = ["waystone", "init", "--server", "http://x"];
+        let cli = Cli::try_parse_from(base.iter().chain(&["--username", "bob"])).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Init { server, username } if server == "http://x" && username.as_deref() == Some("bob")
+        ));
+        assert!(Cli::try_parse_from(base.iter().chain(&["--encrypt"])).is_err());
     }
 
     fn parse(args: &[&str]) -> Result<Commands, clap::Error> {

@@ -10,43 +10,28 @@ vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule);
 beforeEach(() => resetApi());
 
 describe("first run", () => {
-  it("switches to unlock with the server URL kept when the server already has a vault", async () => {
+  it("goes from the setup form straight into the library", async () => {
     const user = userEvent.setup();
     mockApi.appInfo.mockResolvedValue(appInfo({ configured: false, unlocked: false, serverUrl: "" }));
-    mockApi.setup.mockRejectedValue({ code: "vaultExists", message: "This server already has saves." });
     renderWithClient(<App />);
 
     await user.type(await screen.findByLabelText("Server URL"), "https://dav.example.test/waystone");
     await user.type(screen.getByLabelText("WebDAV username"), "player");
     await user.type(screen.getByLabelText("WebDAV password"), "secret");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("button", { name: "Set up" }));
+    mockApi.appInfo.mockResolvedValue(appInfo());
+    await user.click(screen.getByRole("button", { name: "Connect" }));
 
-    expect(await screen.findByRole("heading", { name: "Unlock Waystone" })).toBeInTheDocument();
-    expect(screen.getByText("dav.example.test/waystone")).toBeInTheDocument();
-  });
-
-  it("rejects a mismatched passphrase confirmation without calling setup", async () => {
-    const user = userEvent.setup();
-    mockApi.appInfo.mockResolvedValue(appInfo({ configured: false, unlocked: false, serverUrl: "" }));
-    renderWithClient(<App />);
-
-    await user.type(await screen.findByLabelText("Server URL"), "https://dav.example.test");
-    await user.type(screen.getByLabelText("WebDAV username"), "player");
-    await user.type(screen.getByLabelText("WebDAV password"), "secret");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("switch", { name: "Encrypt saves with a passphrase" }));
-    await user.type(screen.getByLabelText("Passphrase"), "correct horse");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "correct hose");
-    await user.click(screen.getByRole("button", { name: "Set up" }));
-
-    expect(await screen.findByText("The passphrases don't match.")).toBeInTheDocument();
-    expect(mockApi.setup).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: /Pokémon Emerald/ })).toBeInTheDocument();
+    expect(mockApi.setup).toHaveBeenCalledWith({
+      serverUrl: "https://dav.example.test/waystone",
+      username: "player",
+      webdavPassword: "secret",
+    });
   });
 });
 
 describe("settings", () => {
-  it("routes to unlock when saving clears the session", async () => {
+  it("routes to sign in when saving clears the session", async () => {
     const user = userEvent.setup();
     mockApi.saveSettings.mockResolvedValue({ effect: "clearSession" });
     renderWithClient(<App />);
@@ -58,7 +43,7 @@ describe("settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(mockApi.saveSettings).toHaveBeenCalled());
-    expect(await screen.findByRole("heading", { name: "Unlock Waystone" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });
 
