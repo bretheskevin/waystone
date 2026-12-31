@@ -61,6 +61,16 @@ impl From<anyhow::Error> for CmdError {
     }
 }
 
+impl From<waystone_desktop::sources::SourceError> for CmdError {
+    fn from(e: waystone_desktop::sources::SourceError) -> Self {
+        use waystone_desktop::sources::SourceError;
+        match e {
+            SourceError::NotFound(id) => Self::not_found(format!("No source #{id}.")),
+            SourceError::Invalid(message) => Self::invalid(message),
+        }
+    }
+}
+
 impl std::fmt::Display for CmdError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}: {}", self.code, self.message)
@@ -75,6 +85,7 @@ mod tests {
     use waystone_desktop::cli_session::Offline;
     use waystone_desktop::detect::NotAnEmulator;
     use waystone_desktop::net_status::NoInternetReason;
+    use waystone_desktop::sources::SourceError;
     use waystone_desktop::vault_ops::{PASSPHRASE_REQUIRED, VAULT_EXISTS, VaultExists};
 
     fn code_of(e: anyhow::Error) -> ErrorCode {
@@ -119,6 +130,18 @@ mod tests {
         let c = CmdError::from(e);
         assert_eq!(c.code, ErrorCode::Failed);
         assert_eq!(c.message, "fetching /keys.json: 401 Unauthorized");
+    }
+
+    #[test]
+    fn source_errors_map_to_not_found_and_invalid_with_their_message() {
+        assert_eq!(
+            CmdError::from(SourceError::NotFound(3)),
+            CmdError::not_found("No source #3.")
+        );
+        assert_eq!(
+            CmdError::from(SourceError::Invalid("Name it.".into())),
+            CmdError::invalid("Name it.")
+        );
     }
 
     #[test]
