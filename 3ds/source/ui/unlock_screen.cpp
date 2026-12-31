@@ -119,8 +119,9 @@ void UnlockScreen::draw_bottom(C3D_RenderTarget* target) {
 
 void UnlockScreen::forget_server() {
     printf("[ui] login: forget confirmed\n");
-    session_drop_login(session_->dav.user, session_->dav.pass);
-    printf("[ui] login: local login removed (config kept)\n");
+    bool ok = forget_server_login(session_->config, session_->config_path.c_str(),
+                                  session_->dav.user, session_->dav.pass);
+    printf("[ui] login: local login removed (config server cleared=%d)\n", ok ? 1 : 0);
     wizard_.zeroize_secrets();
     update_.release();
     Session* session = session_;

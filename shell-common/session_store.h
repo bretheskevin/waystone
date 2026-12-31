@@ -76,4 +76,17 @@ inline bool persist_setup_login(const WaystoneShellConfig& cfg, const char* conf
     return cfg_ok && session_ok;
 }
 
+// Forget server: session_drop_login, then config.json saved without the server URL, so the next
+// boot opens setup instead of this server's log-in screen (username and settings kept). `cfg`
+// itself is left untouched: it pre-fills this run's setup. false when config.json was not written.
+inline bool forget_server_login(const WaystoneShellConfig& cfg, const char* config_path,
+                                std::string& dav_user, std::string& dav_pass) {
+    session_drop_login(dav_user, dav_pass);
+    WaystoneShellConfig forgotten = cfg;
+    forgotten.server_url.clear();
+    bool ok = wsconfig_save(forgotten, config_path);
+    printf("[session] forget server: config.json server cleared %s\n", ok ? "ok" : "FAILED");
+    return ok;
+}
+
 #endif

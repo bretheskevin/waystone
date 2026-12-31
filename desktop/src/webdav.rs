@@ -107,7 +107,6 @@ impl WebDavClient {
     }
 
     /// Issue a PROPFIND Depth:1 against a collection and return all `<href>` values.
-    #[allow(dead_code)]
     pub async fn propfind(&self, path: &str) -> Result<Vec<String>> {
         let resp = self
             .request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), path)

@@ -5,6 +5,7 @@
 //   cargo build -p waystone-ffi
 //   g++ -std=c++11 -fno-exceptions -fno-rtti -Wall -Wextra -I shell-common -I ffi/include \
 //     shell-common/tests/test_session_store.cpp shell-common/session_store.cpp \
+//     shell-common/wsconfig.cpp shell-common/json.cpp \
 //     target/debug/libwaystone_ffi.a -liconv -lSystem -lc -lm \
 //     -o /tmp/test_session_store && /tmp/test_session_store
 #include "session_store.h"
@@ -139,6 +140,47 @@ void test_drop_login_clears_everything() {
     printf("test_drop_login_clears_everything PASSED\n");
 }
 
+const char* const CONFIG_PATH = "sdmc:/waystone/config.json";
+
+WaystoneShellConfig configured() {
+    WaystoneShellConfig cfg;
+    cfg.server_url      = "https://dav.example.com";
+    cfg.username        = "alice";
+    cfg.conflict_policy = WsConflictPolicy::Prompt;
+    cfg.safety_backup   = false;
+    return cfg;
+}
+
+void test_persist_setup_login_writes_config_and_session() {
+    assert(persist_setup_login(configured(), CONFIG_PATH, "setup-pw"));
+    WaystoneShellConfig saved = wsconfig_load(CONFIG_PATH);
+    assert(saved.server_url == "https://dav.example.com" && saved.username == "alice");
+    std::string pass;
+    assert(session_store_load(pass) && pass == "setup-pw");
+    assert(!persist_setup_login(configured(), "sdmc:/missing-dir/config.json", "pw"));
+    session_store_clear();
+    remove(CONFIG_PATH);
+    printf("test_persist_setup_login_writes_config_and_session PASSED\n");
+}
+
+void test_forget_server_clears_server_only() {
+    WaystoneShellConfig cfg = configured();
+    assert(persist_setup_login(cfg, CONFIG_PATH, "pw"));
+    std::string user = "alice";
+    std::string pass = "pw";
+    assert(forget_server_login(cfg, CONFIG_PATH, user, pass));
+    assert(user.empty() && pass.empty());
+    assert(!session_store_exists());
+    assert(cfg.server_url == "https://dav.example.com");  // RAM copy pre-fills this run's setup
+    WaystoneShellConfig saved = wsconfig_load(CONFIG_PATH);
+    assert(saved.server_url.empty());                    // next boot routes to setup
+    assert(saved.username == "alice");
+    assert(saved.conflict_policy == WsConflictPolicy::Prompt && !saved.safety_backup);
+    assert(!forget_server_login(cfg, "sdmc:/missing-dir/config.json", user, pass));
+    remove(CONFIG_PATH);
+    printf("test_forget_server_clears_server_only PASSED\n");
+}
+
 } // namespace
 
 int main() {
@@ -156,6 +198,8 @@ int main() {
     test_other_device_is_no_session();
     test_update_webdav_pass_persists();
     test_drop_login_clears_everything();
+    test_persist_setup_login_writes_config_and_session();
+    test_forget_server_clears_server_only();
 
     std::string cmd = std::string("rm -rf '") + tmpl + "'";
     assert(system(cmd.c_str()) == 0);

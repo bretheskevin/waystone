@@ -1,7 +1,7 @@
 /*
  * Preview stubs for shell-common/wsconfig.h.
- * wsconfig_save is called by SetupActivity once the login check passes; the
- * preview never writes config.json.
+ * wsconfig_save is called by SetupActivity once the login check passes and by
+ * Forget server (UnlockActivity); the preview never writes config.json.
  */
 #include "wsconfig.h"
 

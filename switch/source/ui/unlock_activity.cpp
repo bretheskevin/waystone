@@ -77,9 +77,11 @@ void UnlockActivity::run_forget() {
     forget_pending_ = false;
     forget_done_    = true;
     printf("[ui] login: forgetting server (device=%s)\n", session_->device_id.c_str());
-    session_drop_login(session_->dav.user, session_->dav.pass);
+    bool ok = forget_server_login(session_->config, session_->config_path.c_str(),
+                                  session_->dav.user, session_->dav.pass);
     zeroize_secrets();
-    printf("[ui] login: forget done -> SetupActivity (pushed, login stays below)\n");
+    printf("[ui] login: forget %s -> SetupActivity (pushed, login stays below)\n",
+           ok ? "done" : "partially FAILED");
     brls::Application::pushActivity(new SetupActivity(session_));
 }
 
