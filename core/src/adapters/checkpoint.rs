@@ -14,6 +14,12 @@ impl CheckpointAdapter {
         Self { system }
     }
 
+    /// The title id of a Checkpoint title dir (`0x<hex>` optionally followed by ` name`).
+    pub fn title_id_of_dir(dir: &str) -> Option<String> {
+        let (_, tid) = Self::parse_title_dir(dir);
+        tid.filter(|t| t.chars().all(|c| c.is_ascii_hexdigit()))
+    }
+
     fn parse_title_dir(dir_name: &str) -> (String, Option<String>) {
         if let Some(rest) = dir_name.strip_prefix("0x") {
             if let Some(space_idx) = rest.find(' ') {
@@ -402,5 +408,20 @@ mod tests {
         assert_eq!(checkpoint_saves.len(), 1);
         assert_eq!(jksv_saves[0].id.game.key, checkpoint_saves[0].id.game.key);
         assert_eq!(jksv_saves[0].group_key, checkpoint_saves[0].group_key);
+    }
+
+    #[test]
+    fn checkpoint_title_id_of_dir_requires_hex() {
+        assert_eq!(
+            CheckpointAdapter::title_id_of_dir("0x0100000000010000 Mario"),
+            Some("0100000000010000".into())
+        );
+        assert_eq!(
+            CheckpointAdapter::title_id_of_dir("0x0055D"),
+            Some("0055D".into())
+        );
+        assert_eq!(CheckpointAdapter::title_id_of_dir("0xZZ Name"), None);
+        assert_eq!(CheckpointAdapter::title_id_of_dir("0x Name"), None);
+        assert_eq!(CheckpointAdapter::title_id_of_dir("Mario"), None);
     }
 }

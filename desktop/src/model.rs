@@ -5,6 +5,7 @@ use crate::helpers;
 use crate::presets::PRESETS;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use waystone_core::folder_detect;
 use zeroize::Zeroize;
 
 /// Sync state of one save or target, as `{"kind": ..., "message"?: ...}`.
@@ -127,6 +128,31 @@ pub struct AdapterInfo {
     pub fixed_system: Option<String>,
     /// The form offers the emulator presets (`presets::PRESETS`) for this adapter.
     pub uses_presets: bool,
+    /// Plausible systems of this adapter, best guess first; empty for ROM-keyed adapters.
+    pub systems: Vec<String>,
+}
+
+/// What a chosen source folder holds, as `{"kind": ...}` (`detect::detect_folder_layout`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FolderLayout {
+    /// `systems`: plausible systems, best guess first; one = settled, empty = ROM-keyed adapter.
+    Detected {
+        adapter: String,
+        systems: Vec<String>,
+        saves_beside_roms: bool,
+    },
+    Empty,
+    /// No such path, or not a directory.
+    Missing,
+    /// The folder itself could not be listed.
+    Unreadable {
+        error: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -223,6 +249,10 @@ pub fn source_catalog() -> SourceCatalog {
                 needs_system: !helpers::is_rom_keyed(id),
                 fixed_system: helpers::fixed_system(id).map(str::to_string),
                 uses_presets: helpers::uses_presets(id),
+                systems: folder_detect::adapter_systems(id)
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
             })
             .collect(),
         systems: KNOWN_SYSTEMS.iter().map(|s| s.to_string()).collect(),
@@ -392,6 +422,54 @@ mod tests {
         assert!(v["adapters"][0].get("fixedSystem").is_some());
         assert_eq!(v["adapters"][0]["usesPresets"], false);
         assert!(v["presets"][0].get("needsSaveDir").is_some());
+    }
+
+    #[test]
+    fn source_catalog_adapters_carry_their_plausible_systems() {
+        let cat = source_catalog();
+        let get = |id: &str| {
+            cat.adapters
+                .iter()
+                .find(|a| a.id == id)
+                .unwrap()
+                .systems
+                .clone()
+        };
+        assert_eq!(get("jksv"), ["switch"]);
+        assert_eq!(get("checkpoint"), ["3ds", "switch"]);
+        assert_eq!(get("mgba"), ["gba", "gbc", "gb"]);
+        assert_eq!(get("lichii"), ["switch"]);
+        assert!(get("rom_keyed").is_empty() && get("twilight").is_empty());
+        let v = serde_json::to_value(&cat).unwrap();
+        assert!(v["adapters"][0]["systems"].is_array());
+    }
+
+    #[test]
+    fn folder_layout_serializes_tagged_camel_case() {
+        let detected = FolderLayout::Detected {
+            adapter: "rom_keyed".into(),
+            systems: vec![],
+            saves_beside_roms: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&detected).unwrap(),
+            json!({"kind": "detected", "adapter": "rom_keyed", "systems": [], "savesBesideRoms": true})
+        );
+        assert_eq!(
+            serde_json::to_value(FolderLayout::Empty).unwrap(),
+            json!({"kind": "empty"})
+        );
+        assert_eq!(
+            serde_json::to_value(FolderLayout::Missing).unwrap(),
+            json!({"kind": "missing"})
+        );
+        assert_eq!(
+            serde_json::to_value(FolderLayout::Unreadable {
+                error: "denied".into()
+            })
+            .unwrap(),
+            json!({"kind": "unreadable", "error": "denied"})
+        );
     }
 
     #[test]

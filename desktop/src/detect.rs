@@ -5,7 +5,7 @@
 
 use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
-use crate::model::{DetectedSource, TargetInput, target_from_input};
+use crate::model::{DetectedSource, FolderLayout, TargetInput, target_from_input};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use waystone_core::emulators::{
     dir_name, executable_candidates, file_name, install_candidates, lpl_content_paths,
     parse_melonds_ini, parse_melonds_toml, parse_mgba_config, recognize_executable, rom_folders,
 };
+use waystone_core::folder_detect::{MAX_DEPTH as FOLDER_MAX_DEPTH, detect_layout};
 use waystone_core::model::{RawFile, RawTree, SaveKind, SystemId};
 use waystone_core::retroarch::{DesktopDirs, SaveRoot, desktop_default_dirs, parse_desktop_layout};
 use waystone_core::rom_systems::rom_system_for_file;
@@ -198,6 +199,95 @@ fn detect_from_executable_in(
         config,
         notes,
     ))
+}
+
+/// What `path` holds, from a bounded walk of its names (nothing read).
+pub fn detect_folder_layout(path: &Path) -> FolderLayout {
+    let shown = path.display();
+    log::info!("[detect] folder layout {shown}: start");
+    if !path.is_dir() {
+        log::info!("[detect] folder layout {shown}: missing");
+        return FolderLayout::Missing;
+    }
+    let listing = match FolderListing::walk(path) {
+        Ok(l) => l,
+        Err(e) => {
+            log::warn!("[detect] folder layout {shown}: failed (err={e})");
+            return FolderLayout::Unreadable {
+                error: e.to_string(),
+            };
+        }
+    };
+    let entries = listing.files.len() + listing.dirs.len();
+    match detect_layout(&listing.files, &listing.dirs) {
+        Some(g) => {
+            let systems: Vec<String> = g.systems.iter().map(|s| s.as_str().to_string()).collect();
+            log::info!(
+                "[detect] folder layout {shown}: detected adapter={} systems=[{}] beside_roms={} \
+                 (entries={entries}, capped={})",
+                g.adapter,
+                systems.join(","),
+                g.saves_beside_roms,
+                listing.capped
+            );
+            FolderLayout::Detected {
+                adapter: g.adapter.to_string(),
+                systems,
+                saves_beside_roms: g.saves_beside_roms,
+            }
+        }
+        None => {
+            log::info!("[detect] folder layout {shown}: empty (entries={entries})");
+            FolderLayout::Empty
+        }
+    }
+}
+
+/// Most entries a folder-layout walk lists before it stops.
+const FOLDER_WALK_MAX_ENTRIES: usize = 20_000;
+
+/// Files and dirs under a folder, relative and `/`-separated, down to [`FOLDER_MAX_DEPTH`].
+#[derive(Default)]
+struct FolderListing {
+    files: Vec<String>,
+    dirs: Vec<String>,
+    capped: bool,
+}
+
+impl FolderListing {
+    /// Err only when `root` itself cannot be listed; a nested dir that fails is skipped. Symlinked
+    /// dirs are not followed.
+    fn walk(root: &Path) -> std::io::Result<Self> {
+        let mut out = Self::default();
+        let mut pending = vec![(std::fs::read_dir(root)?, String::new(), 1)];
+        while let Some((rd, prefix, depth)) = pending.pop() {
+            for entry in rd.flatten() {
+                if out.files.len() + out.dirs.len() >= FOLDER_WALK_MAX_ENTRIES {
+                    out.capped = true;
+                    return Ok(out);
+                }
+                let rel = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    if depth < FOLDER_MAX_DEPTH {
+                        match std::fs::read_dir(entry.path()) {
+                            Ok(inner) => pending.push((inner, format!("{rel}/"), depth + 1)),
+                            Err(e) => log::warn!(
+                                "[detect] list {} failed, skipped: {e}",
+                                entry.path().display()
+                            ),
+                        }
+                    }
+                    out.dirs.push(rel);
+                } else if kind.is_file() || entry.path().is_file() {
+                    out.files.push(rel);
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Names in `dir` (dirs suffixed `/`), plus the entries of its [`SIBLING_SUBDIRS`].
@@ -1503,5 +1593,66 @@ mod tests {
             SystemId::Gb
         );
         assert_eq!(mgba_system(&v(&["/r/a.gba", "/r/b.gbc"])), SystemId::Gba);
+    }
+
+    fn layout(path: &Path) -> FolderLayout {
+        detect_folder_layout(path)
+    }
+
+    fn detected(adapter: &str, systems: &[&str], beside: bool) -> FolderLayout {
+        FolderLayout::Detected {
+            adapter: adapter.into(),
+            systems: systems.iter().map(|s| s.to_string()).collect(),
+            saves_beside_roms: beside,
+        }
+    }
+
+    #[test]
+    fn folder_layout_missing_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(layout(&tmp.path().join("nope")), FolderLayout::Missing);
+    }
+
+    #[test]
+    fn folder_layout_file_path_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("x.gba");
+        write(&f, b"rom");
+        assert_eq!(layout(&f), FolderLayout::Missing);
+    }
+
+    #[test]
+    fn folder_layout_empty_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(layout(tmp.path()), FolderLayout::Empty);
+    }
+
+    #[test]
+    fn folder_layout_jksv() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("Game/main/save.dat"), b"s");
+        assert_eq!(layout(tmp.path()), detected("jksv", &["switch"], false));
+    }
+
+    #[test]
+    fn folder_layout_lichii_from_empty_save_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("nand/user/save")).unwrap();
+        assert_eq!(layout(tmp.path()), detected("lichii", &["switch"], false));
+    }
+
+    #[test]
+    fn folder_layout_rom_folder_with_save_beside() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("Game.gba"), b"rom");
+        write(&tmp.path().join("Game.sav"), b"sav");
+        assert_eq!(layout(tmp.path()), detected("rom_keyed", &[], true));
+    }
+
+    #[test]
+    fn folder_layout_ignores_entries_deeper_than_max_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("a/b/c/d/e/x.gba"), b"rom");
+        assert_eq!(layout(tmp.path()), FolderLayout::Empty);
     }
 }

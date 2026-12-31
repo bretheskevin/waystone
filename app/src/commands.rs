@@ -15,8 +15,8 @@ use waystone_core::url::redact_userinfo;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig, validate_sync_target};
 use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{
-    ConflictEntry, DetectedSource, HistoryView, SetupOutcome, SnapshotView, SourceCatalog,
-    TargetInput, TargetScan, target_from_input,
+    ConflictEntry, DetectedSource, FolderLayout, HistoryView, SetupOutcome, SnapshotView,
+    SourceCatalog, TargetInput, TargetScan, target_from_input,
 };
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
@@ -1093,6 +1093,22 @@ pub async fn detect_from_executable(
             "emulator={} origin={} saves={:?}",
             d.emulator, d.origin, d.save_count
         )
+    })
+}
+
+/// What the chosen source folder holds: the form's adapter and system, from the folder alone.
+#[tauri::command]
+pub async fn detect_folder_layout(path: String) -> CmdResult<FolderLayout> {
+    log::info!("[ui] cmd detect_folder_layout path={path}");
+    let result = run_blocking("folder layout detection", move || {
+        waystone_desktop::detect_folder_layout(std::path::Path::new(&path))
+    })
+    .await;
+    done("detect_folder_layout", result, |l| match l {
+        FolderLayout::Detected { adapter, .. } => format!("detected adapter={adapter}"),
+        FolderLayout::Empty => "empty".into(),
+        FolderLayout::Missing => "missing".into(),
+        FolderLayout::Unreadable { .. } => "unreadable".into(),
     })
 }
 

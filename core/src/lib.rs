@@ -9,6 +9,7 @@ pub mod crc32;
 pub mod crypto;
 pub mod dsv;
 pub mod emulators;
+pub mod folder_detect;
 pub mod iso9660;
 pub mod model;
 pub mod nds_banner;

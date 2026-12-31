@@ -156,6 +156,7 @@ fn run_gui() {
             commands::pick_emulator_app,
             commands::detect_sources,
             commands::detect_from_executable,
+            commands::detect_folder_layout,
             commands::log_ui,
         ])
         .run(tauri::generate_context!());

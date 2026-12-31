@@ -13,6 +13,11 @@ impl MgbaAdapter {
         Self { system }
     }
 
+    /// A battery save, numbered battery save or save state name, as mGBA writes them.
+    pub fn is_save_file(name: &str) -> bool {
+        Self::parse_filename(name).is_some()
+    }
+
     fn parse_filename(path: &str) -> Option<(String, FileKind)> {
         let filename = path.rsplit('/').next().unwrap_or(path);
         if let Some(stem) = filename.strip_suffix(".sav") {
@@ -260,5 +265,14 @@ mod tests {
         assert_eq!(native.files.len(), 1);
         assert_eq!(native.files[0].path, "Game.sa2");
         assert_eq!(native.files[0].content, vec![0xAB; 32]);
+    }
+
+    #[test]
+    fn mgba_recognizes_save_file_names() {
+        assert!(MgbaAdapter::is_save_file("Game.sav"));
+        assert!(MgbaAdapter::is_save_file("Game.sa2"));
+        assert!(MgbaAdapter::is_save_file("Game.ss1"));
+        assert!(!MgbaAdapter::is_save_file("Game.gba"));
+        assert!(!MgbaAdapter::is_save_file("notes.txt"));
     }
 }
