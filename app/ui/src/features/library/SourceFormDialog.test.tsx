@@ -419,14 +419,27 @@ describe("SourceFormDialog", () => {
       expect(await within(dialog).findByRole("combobox", { name: "Profile" })).toHaveTextContent("Guest");
     });
 
+    it("keeps Save disabled while the folder's profiles are read", async () => {
+      let answer: (profiles: (typeof KEVIN)[]) => void = () => {};
+      mockApi.lichiiProfiles.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const dialog = await renderEdit(GUEST.id);
+
+      await waitFor(() => expect(mockApi.lichiiProfiles).toHaveBeenCalled());
+      expect(within(dialog).getByRole("button", { name: "Save source" })).toBeDisabled();
+      answer([KEVIN, GUEST]);
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save source" })).toBeEnabled());
+    });
+
     it("shows no profile select for a single profile", async () => {
       const user = userEvent.setup();
       mockApi.lichiiProfiles.mockResolvedValue([KEVIN]);
       const dialog = await renderEdit();
 
       await waitFor(() => expect(mockApi.lichiiProfiles).toHaveBeenCalled());
+      const save = within(dialog).getByRole("button", { name: "Save source" });
+      await waitFor(() => expect(save).toBeEnabled());
       expect(within(dialog).queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
-      await user.click(within(dialog).getByRole("button", { name: "Save source" }));
+      await user.click(save);
       await waitFor(() =>
         expect(mockApi.upsertTarget).toHaveBeenCalledWith(2, expect.objectContaining({ profile: null })),
       );

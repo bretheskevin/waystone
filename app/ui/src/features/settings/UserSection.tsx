@@ -1,25 +1,18 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { UserPicker } from "@/features/setup/UserPicker";
 import { USER_STEP_HINT, USER_STEP_TITLE } from "@/features/setup/UserStep";
-import { useSelection } from "@/features/shell/selection";
 import { logUi } from "@/lib/api";
-import { resetUserCaches } from "@/lib/queries";
 import type { User } from "@/lib/types";
 
 // The server user this install syncs, and the picker to switch to another one.
 export function UserSection({ user }: { user: User | null }) {
-  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
 
   const chosen = (next: User) => {
     logUi("info", `settings: switched user to ${next.slug}`);
-    // What is on screen belongs to the previous user's space.
-    useSelection.getState().setSelected(null);
-    resetUserCaches(qc);
     setOpen(false);
     toast.success(`Now syncing ${next.name}'s saves.`);
   };

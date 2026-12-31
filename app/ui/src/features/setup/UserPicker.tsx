@@ -1,13 +1,14 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useSelection } from "@/features/shell/selection";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
 import { loggedFetch } from "@/lib/logged";
-import { keys } from "@/lib/queries";
+import { keys, resetUserCaches } from "@/lib/queries";
 import type { User } from "@/lib/types";
 
 const listUsers = () => loggedFetch("user picker: listing users", api.listUsers, (users) => `${users.length} on the server`);
@@ -21,6 +22,7 @@ type Props = {
 // Picks the server user (save space) this install syncs: an existing one, or a new name.
 export function UserPicker({ current, onChosen }: Props) {
   const id = useId();
+  const qc = useQueryClient();
   // Each visit lists again: another device may have added a user.
   const users = useQuery({ queryKey: keys.users, queryFn: listUsers, staleTime: 0 });
   const [picked, setPicked] = useState<string | null>(null);
@@ -31,6 +33,9 @@ export function UserPicker({ current, onChosen }: Props) {
     mutationFn: (name: string) => api.chooseUser(name),
     onSuccess: (user) => {
       logUi("info", `user chosen: ${user.slug}`);
+      // What is cached or selected belongs to the previous user's space (or the previous server's).
+      useSelection.getState().setSelected(null);
+      resetUserCaches(qc);
       onChosen(user);
     },
     onError: (err) => {

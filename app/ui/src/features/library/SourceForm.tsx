@@ -109,7 +109,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     changed(value, how);
   };
 
-  const blocked = !path.trim() || !folderReady;
+  const blocked = !path.trim() || !folderReady || lichii.loading;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

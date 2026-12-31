@@ -1,6 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useSelection } from "@/features/shell/selection";
 import { appInfo, detected, mockApi, resetApi, row, scan } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import App from "./App";
@@ -47,6 +48,20 @@ describe("user", () => {
 
     expect(await screen.findByRole("button", { name: /Pokémon Emerald/ })).toBeInTheDocument();
     expect(mockApi.chooseUser).toHaveBeenCalledWith("Eve");
+  });
+
+  it("forgets the selected save of the previous space when the user step picks a user", async () => {
+    const user = userEvent.setup();
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: null }));
+    renderWithClient(<App />);
+    await user.click(await screen.findByRole("radio", { name: "Bob" }));
+    useSelection.setState({ selected: { targetId: 0, groupKey: "gba/EMERALD/battery" } });
+
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: { slug: "bob", name: "Bob" } }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() => expect(mockApi.chooseUser).toHaveBeenCalledWith("Bob"));
+    expect(useSelection.getState().selected).toBeNull();
   });
 
   it("changes the user from the settings and shows the new user's library", async () => {

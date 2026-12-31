@@ -137,5 +137,7 @@
   `choose_user` claims the busy slot (a running sync writes to the old space), saves, rebases,
   `auto_sync::reconfigure`; `list_users` lists the configured server with the session's login.
   Frontend: `UserStep` (setup's second step, and App routing when signed in with
-  `AppInfo.user` null) and Settings' `UserSection` share `features/setup/UserPicker.tsx`; a switch
-  calls `lib/queries.ts` `resetUserCaches` and clears the selection.
+  `AppInfo.user` null) and Settings' `UserSection` share `features/setup/UserPicker.tsx`; every
+  pick (setup, user step after a server change, Settings) calls `lib/queries.ts` `resetUserCaches`
+  and clears the selection. `SourceForm` keeps Save disabled while `useLichiiProfile` reads the
+  folder's profiles (else the previous folder's stored profile id could be saved).

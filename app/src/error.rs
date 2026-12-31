@@ -34,13 +34,6 @@ impl CmdError {
         Self::new(ErrorCode::Locked, "Sign in to Waystone first.")
     }
 
-    pub fn no_user() -> Self {
-        Self::new(
-            ErrorCode::NoUser,
-            waystone_desktop::config::NoUser.to_string(),
-        )
-    }
-
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Invalid, message)
     }
@@ -127,7 +120,6 @@ mod tests {
         assert_eq!(c.code, ErrorCode::NoUser);
         assert!(c.message.contains("pick a user first"), "{}", c.message);
         assert_eq!(serde_json::to_value(c).unwrap()["code"], "no_user");
-        assert_eq!(CmdError::no_user().code, ErrorCode::NoUser);
     }
 
     #[test]

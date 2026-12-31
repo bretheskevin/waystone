@@ -341,10 +341,7 @@ fn picked_path(picked: Option<tauri_plugin_dialog::FilePath>, what: &str) -> Opt
 /// `no_user`, the sync clients would sit on the server root).
 async fn require_session(state: &AppState) -> CmdResult<HeldSession> {
     let held = state.held_session().await.ok_or_else(CmdError::locked)?;
-    if state.config.lock().await.user.is_none() {
-        log::warn!("[user] no user picked; command refused");
-        return Err(CmdError::no_user());
-    }
+    waystone_desktop::config::require_user(&*state.config.lock().await)?;
     Ok(held)
 }
 

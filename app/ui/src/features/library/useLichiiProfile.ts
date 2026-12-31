@@ -24,6 +24,8 @@ type LichiiProfileChoice = {
   // The profile select's options: empty unless the folder holds several profiles.
   options: { value: string; label: string }[];
   choose: (id: string) => void;
+  // The folder's profiles are being read: `profile` may still be the previous folder's choice.
+  loading: boolean;
 };
 
 // The Lichii profile of a source on `folder`, read once the folder is `ready`; `stored` is the
@@ -38,11 +40,12 @@ export function useLichiiProfile(adapter: string, folder: string, ready: boolean
     enabled: isLichii && ready && folder !== "",
     staleTime: 0,
   });
-  if (!isLichii) return { profile: null, options: [], choose: setChosen };
+  if (!isLichii) return { profile: null, options: [], choose: setChosen, loading: false };
   const list = profiles.data ?? [];
   return {
     profile: profileToSend(profiles.data, chosen ?? stored, stored),
     options: list.length > 1 ? list.map((p) => ({ value: p.id, label: p.name })) : [],
     choose: setChosen,
+    loading: profiles.isFetching,
   };
 }
