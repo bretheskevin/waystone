@@ -245,8 +245,16 @@ impl WaystoneConfig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A user with this slug and display name (desktop tests).
+    pub(crate) fn user(slug: &str, name: &str) -> User {
+        User {
+            slug: slug.into(),
+            name: name.into(),
+        }
+    }
 
     fn rom_target(preset: Option<&str>, save_dir: Option<&str>) -> SyncTarget {
         SyncTarget {
@@ -401,10 +409,7 @@ mod tests {
         assert_eq!(cfg.user, None);
         assert!(!serde_json::to_string(&cfg).unwrap().contains("\"user\""));
         let with = WaystoneConfig {
-            user: Some(User {
-                slug: "kevin".into(),
-                name: "Kevin".into(),
-            }),
+            user: Some(user("kevin", "Kevin")),
             ..cfg
         };
         let json = serde_json::to_string(&with).unwrap();
@@ -423,10 +428,7 @@ mod tests {
         assert!(is_no_user(&err), "{err:#}");
         assert!(err.to_string().contains("waystone init --user"), "{err}");
         let cfg = WaystoneConfig {
-            user: Some(User {
-                slug: "a".into(),
-                name: "A".into(),
-            }),
+            user: Some(user("a", "A")),
             ..Default::default()
         };
         assert_eq!(require_user(&cfg).unwrap().slug, "a");
@@ -434,10 +436,7 @@ mod tests {
 
     #[test]
     fn user_for_keeps_the_user_on_the_same_server_only() {
-        let kevin = User {
-            slug: "kevin".into(),
-            name: "Kevin".into(),
-        };
+        let kevin = user("kevin", "Kevin");
         let cfg = WaystoneConfig {
             server_url: "https://a".into(),
             user: Some(kevin.clone()),

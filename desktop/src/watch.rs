@@ -386,10 +386,7 @@ mod tests {
     fn another_save_space_user_changes_the_session() {
         let old = config();
         let mut new = old.clone();
-        new.user = Some(waystone_core::users::User {
-            slug: "eve".into(),
-            name: "Eve".into(),
-        });
+        new.user = Some(crate::config::tests::user("eve", "Eve"));
         assert_eq!(config_change(&old, &new), ConfigChange::Session);
     }
 

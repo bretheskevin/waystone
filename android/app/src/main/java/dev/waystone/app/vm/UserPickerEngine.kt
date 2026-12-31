@@ -48,11 +48,8 @@ class UserPickerEngine(
         }
     }
 
+    /** A blank new name is refused by `createUser` (`WaystoneException.Invalid`) before any request. */
     suspend fun choose(choice: UserChoice): UserSession {
-        if (choice is UserChoice.New && choice.name.isBlank()) {
-            log("[user] refused: blank name")
-            throw IllegalArgumentException(BLANK_NAME)
-        }
         val root = rootDav()
         try {
             // createUser makes the user's folder itself; a picked user's folder is made here.
@@ -83,7 +80,6 @@ class UserPickerEngine(
 
     companion object {
         private const val TAG = "WS:USER"
-        const val BLANK_NAME = "Enter a name"
         const val NO_LOGIN = "Not signed in: sign in again"
 
         /** A typed name wins (new or joined user), else the picked one; null = nothing to continue with. */

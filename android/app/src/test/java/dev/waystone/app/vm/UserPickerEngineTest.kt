@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import uniffi.waystone_mobile.User
+import uniffi.waystone_mobile.WaystoneException
 import uniffi.waystone_mobile.WebDav
 
 class UserPickerEngineTest {
@@ -84,8 +85,8 @@ class UserPickerEngineTest {
         try {
             rig.engine.choose(UserChoice.New("   "))
             fail("a blank name must be rejected")
-        } catch (e: IllegalArgumentException) {
-            assertEquals(UserPickerEngine.BLANK_NAME, e.message)
+        } catch (e: WaystoneException.Invalid) {
+            assertEquals("user name must not be empty", e.msg)
         }
         assertTrue(rig.settings.saved.isEmpty())
         assertTrue(rig.root.puts.isEmpty())

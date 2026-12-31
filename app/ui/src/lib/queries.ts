@@ -64,7 +64,6 @@ export function resetUserCaches(qc: QueryClient): void {
   for (const queryKey of [keys.scans, keys.conflicts]) qc.resetQueries({ queryKey });
   resetPerTargetCaches(qc);
   qc.invalidateQueries({ queryKey: keys.appInfo });
-  qc.invalidateQueries({ queryKey: keys.settings });
 }
 
 // After a source is edited or removed, what was cached under a target id may describe another one.

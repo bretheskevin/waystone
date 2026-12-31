@@ -190,10 +190,7 @@ mod tests {
 
     #[test]
     fn settings_server_change_drops_the_user_and_same_server_keeps_it() {
-        let kevin = waystone_core::users::User {
-            slug: "kevin".into(),
-            name: "Kevin".into(),
-        };
+        let kevin = crate::config::tests::user("kevin", "Kevin");
         let mut cfg = WaystoneConfig {
             user: Some(kevin.clone()),
             ..config()

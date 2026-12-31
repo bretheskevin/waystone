@@ -440,16 +440,14 @@ pub async fn init_with(
 mod tests {
     use super::*;
     use crate::config::is_no_user;
+    use crate::config::tests::user;
     use crate::keychain::MemoryStore;
     use crate::webdav::WebDavClient;
 
     fn cfg(url: &str) -> WaystoneConfig {
         WaystoneConfig {
             server_url: url.into(),
-            user: Some(User {
-                slug: "kevin".into(),
-                name: "Kevin".into(),
-            }),
+            user: Some(user("kevin", "Kevin")),
             ..Default::default()
         }
     }
@@ -984,13 +982,6 @@ mod tests {
                 ("207 Multi-Status", EMPTY_MULTISTATUS.to_vec())
             }
         })
-    }
-
-    fn user(slug: &str, name: &str) -> User {
-        User {
-            slug: slug.into(),
-            name: name.into(),
-        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

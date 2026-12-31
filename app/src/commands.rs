@@ -525,14 +525,8 @@ pub async fn setup(
         .await?;
         let mut config = state.config.lock().await;
         let next = with_server(&config, server_url, username);
-        if let Err(e) = state.save_config(&next) {
-            // The new session must not be dropped here, on the async runtime.
-            drop_off_runtime(creds);
-            return Err(e.into());
-        }
-        *config = next.clone();
-        drop(config);
-        // `setup` signs in on the root; a kept user (same server) syncs in its space.
+        // `setup` signs in on the root; a kept user (same server) syncs in its space. Moved
+        // before the save, so a failure leaves the config as it was.
         let creds = match next.user.as_ref() {
             Some(user) => {
                 let rebased =
@@ -542,6 +536,13 @@ pub async fn setup(
             }
             None => creds,
         };
+        if let Err(e) = state.save_config(&next) {
+            // The new session must not be dropped here, on the async runtime.
+            drop_off_runtime(creds);
+            return Err(e.into());
+        }
+        *config = next;
+        drop(config);
         state.replace_session(Some(creds)).await;
         Ok(())
     }
@@ -601,7 +602,7 @@ pub async fn choose_user(
             return Err(CmdError::invalid("Name the user."));
         }
         let held = state.held_session().await.ok_or_else(CmdError::locked)?;
-        // A sync or restore running now writes to the current user's space: wait for it.
+        // A sync or restore running now writes to the current user's space: refused until it ends.
         let _busy = claim_busy(&state)?;
         let server_url = state.config.lock().await.server_url.clone();
         let user = actions::choose_user_in(&held, &server_url, &name).await?;

@@ -155,10 +155,11 @@ fn lichii_profile_id(data_dir: &Path, wanted: &str) -> Result<String, SourceErro
     let profiles =
         crate::helpers::read_lichii_profiles(data_dir).map_err(|e| refused(format!("{e:#}")))?;
     let wanted = wanted.trim();
+    let wanted_name = wanted.to_lowercase();
     let found = crate::helpers::find_lichii_profile(&profiles, wanted).or_else(|| {
         profiles
             .iter()
-            .find(|p| p.username.to_lowercase() == wanted.to_lowercase())
+            .find(|p| p.username.to_lowercase() == wanted_name)
     });
     match found {
         Some(p) => {
