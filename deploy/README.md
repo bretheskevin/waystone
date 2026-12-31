@@ -36,6 +36,10 @@ WAYSTONE_AUTH='user:password@/:rw' WAYSTONE_DOMAIN=saves.example.com docker comp
 The Waystone client uses `https://<domain>` as the WebDAV URL, with the username and password
 from `WAYSTONE_AUTH` (the part before `@`).
 
+Several people can share one server: each device picks (or creates) a Waystone user at setup, and
+its saves go under `users/<slug>/`. They all use the same WebDAV login, so the split keeps saves
+apart but is not a security boundary.
+
 ## How auth gating works
 
 `deploy/entrypoint.sh` checks `WAYSTONE_AUTH` at container start:
