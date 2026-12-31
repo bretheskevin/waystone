@@ -217,7 +217,7 @@ fn xchacha_decrypt(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, CryptoError> 
 
 fn hmac_name(mdk: &[u8; 32], purpose: &[u8], input: &str) -> String {
     let hmac_key = derive_purpose_key(mdk, purpose);
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&hmac_key).expect("hmac key");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&hmac_key).expect("hmac key");
     mac.update(input.as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
