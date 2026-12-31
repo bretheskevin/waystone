@@ -158,6 +158,9 @@ LoadingActivity::LoadResult open_user_session(Session* session) {
     WsUser user;
     if (!lookup_account_user(session->uid, &user)) {
         printf("[session] no Waystone user for this account -> listing users for the picker\n");
+        // Never leave the previous account's space as the sync URL (an account switch whose
+        // user list fails returns to the dashboard, which syncs session->uid's saves).
+        apply_session_user(session, WsUser());
         if (!list_users(root, &r.users)) {
             printf("[session] user list FAILED\n");
             r.error = "Could not list the Waystone users on the server";
@@ -169,11 +172,10 @@ LoadingActivity::LoadResult open_user_session(Session* session) {
     }
     apply_session_user(session, user);
     if (session->dav.server_url.empty()) {
-        r.error = "Could not build the address of your saves";
+        r.error = USER_SPACE_URL_ERROR;
         return r;
     }
-    if (!ensure_user_space(root, user.slug))
-        printf("[session] ensure_user_space users/%s failed (not fatal, sync creates it)\n", user.slug.c_str());
+    prepare_user_space(root, user.slug);
     r.titles  = load_titles_after_sign_in(session);
     r.success = true;
     return r;

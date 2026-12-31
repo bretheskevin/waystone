@@ -18,6 +18,7 @@ static std::map<std::string, std::string> g_files;  // server path -> body
 static std::vector<std::string> g_mkdirs;
 static int g_mkdir_rc = 0;
 static int g_put_calls = 0;
+static int g_put_rc = 0;
 
 static void reset() {
     g_propfind_rc = 0;
@@ -27,6 +28,7 @@ static void reset() {
     g_mkdirs.clear();
     g_mkdir_rc = 0;
     g_put_calls = 0;
+    g_put_rc = 0;
 }
 
 int webdav_propfind(const WebDavCfg&, const char* path, std::vector<std::string>* out) {
@@ -44,6 +46,7 @@ int webdav_get(const WebDavCfg&, const char* path, std::vector<uint8_t>* out,
 }
 int webdav_put_if_absent(const WebDavCfg&, const char* path, const uint8_t* data, size_t len) {
     g_put_calls++;
+    if (g_put_rc != 0) return g_put_rc;
     g_files[path] = std::string(reinterpret_cast<const char*>(data), len);
     return 0;
 }
@@ -167,6 +170,28 @@ static void test_create_existing_user_keeps_stored_name() {
     printf("test_create_existing_user_keeps_stored_name PASSED\n");
 }
 
+static void test_create_over_an_unreadable_user_json_keeps_the_typed_name() {
+    reset();
+    g_files["users/Bob_Smith/user.json"] = "garbage";
+    WsUser u;
+    assert(create_user(ROOT, " Bob Smith ", &u));
+    assert(u.slug == "Bob_Smith" && u.name == "Bob Smith");
+    assert(g_put_calls == 0);
+    assert(g_live == 0);
+    printf("test_create_over_an_unreadable_user_json_keeps_the_typed_name PASSED\n");
+}
+
+static void test_create_put_failure_leaves_out_untouched() {
+    reset();
+    g_put_rc = -1;
+    WsUser u;
+    u.slug = "keep";
+    assert(!create_user(ROOT, "bob", &u));
+    assert(u.slug == "keep");
+    assert(g_live == 0);
+    printf("test_create_put_failure_leaves_out_untouched PASSED\n");
+}
+
 static void test_create_blank_name_refused() {
     reset();
     WsUser u;
@@ -207,6 +232,23 @@ static void test_user_dav_url() {
     printf("test_user_dav_url PASSED\n");
 }
 
+static void test_session_sync_url() {
+    reset();
+    assert(session_sync_url("https://dav.example.com/root", "bob", "Bob") ==
+           "https://dav.example.com/root/users/bob");
+    assert(session_sync_url("https://dav.example.com/root", "", "").empty());
+    assert(g_live == 0);
+    printf("test_session_sync_url PASSED\n");
+}
+
+static void test_prepare_user_space_is_not_fatal() {
+    reset();
+    g_mkdir_rc = -1;
+    prepare_user_space(ROOT, "bob");
+    assert(g_mkdirs.size() == 1 && g_mkdirs[0] == "users/bob");
+    printf("test_prepare_user_space_is_not_fatal PASSED\n");
+}
+
 int main() {
     test_list_empty_listing();
     test_list_transport_error();
@@ -214,10 +256,14 @@ int main() {
     test_list_keeps_a_user_named_users_and_drops_duplicates();
     test_create_new_user();
     test_create_existing_user_keeps_stored_name();
+    test_create_over_an_unreadable_user_json_keeps_the_typed_name();
+    test_create_put_failure_leaves_out_untouched();
     test_create_blank_name_refused();
     test_create_mkdir_failure();
     test_ensure_user_space();
     test_user_dav_url();
+    test_session_sync_url();
+    test_prepare_user_space_is_not_fatal();
     printf("All users tests PASSED\n");
     return 0;
 }

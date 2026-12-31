@@ -13,6 +13,8 @@ pub enum SyncError {
     Packaging(waystone_core::packaging::PackagingError),
     Json(serde_json::Error),
     BlobNotFound(String),
+    /// An argument the server is never asked about (e.g. a blank user name).
+    Invalid(String),
 }
 
 impl fmt::Display for SyncError {
@@ -22,6 +24,7 @@ impl fmt::Display for SyncError {
             Self::Packaging(e) => write!(f, "packaging error: {e}"),
             Self::Json(e) => write!(f, "json error: {e}"),
             Self::BlobNotFound(path) => write!(f, "blob not found: {path}"),
+            Self::Invalid(msg) => write!(f, "invalid: {msg}"),
         }
     }
 }

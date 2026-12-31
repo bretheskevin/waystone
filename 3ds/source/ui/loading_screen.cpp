@@ -61,13 +61,11 @@ void LoadingScreen::worker_entry(void* arg) {
     }
     if (!apply_session_user(session)) {
         self->ctx_.result.success = false;
-        self->ctx_.result.error   = "Could not build the address of your saves";
+        self->ctx_.result.error   = USER_SPACE_URL_ERROR;
         self->ctx_.done.store(true);
         return;
     }
-    if (!ensure_user_space(session_root_cfg(session), session->config.user_slug))
-        printf("[session] ensure_user_space users/%s failed (not fatal, sync creates it)\n",
-               session->config.user_slug.c_str());
+    prepare_user_space(session_root_cfg(session), session->config.user_slug);
 
     {
         WebDavCfg dav = self->session_->dav.as_cfg();

@@ -147,7 +147,7 @@ void UserPickerScreen::pick(size_t i) {
         commit(chosen);  // deletes this screen
         return;
     }
-    std::string name = swkbd_prompt("Name of the new Waystone user", false, "");
+    std::string name = swkbd_prompt(NEW_USER_PROMPT, false, "");
     if (name.empty()) {
         printf("[ui] user picker: new user cancelled (empty name)\n");
         return;

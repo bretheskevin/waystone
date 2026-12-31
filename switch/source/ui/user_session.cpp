@@ -20,9 +20,7 @@ static bool same_uid(const AccountUid& a, const AccountUid& b) {
 
 void apply_session_user(Session* session, const WsUser& user) {
     session->user = user;
-    session->dav.server_url = user_dav_url(session->config.server_url, user.slug);
-    printf("[session] sync space -> users/%s ('%s')%s\n", user.slug.c_str(), user.name.c_str(),
-           session->dav.server_url.empty() ? " FAILED: no URL" : "");
+    session->dav.server_url = session_sync_url(session->config.server_url, user.slug, user.name);
 }
 
 bool lookup_account_user(AccountUid uid, WsUser* out) {
@@ -88,7 +86,7 @@ void push_user_picker(Session* session, const std::vector<WsUser>& users, bool c
         bool is_new = i >= users.size();
         std::string name;
         if (is_new) {
-            name = swkbd_prompt("Name of the new Waystone user", session->account_name, false);
+            name = swkbd_prompt(NEW_USER_PROMPT, session->account_name, false);
             if (name.empty()) {
                 printf("[ui] user picker: new user cancelled (empty name)\n");
                 return;
@@ -124,8 +122,6 @@ void push_account_picker(Session* session) {
         if (refuse_if_busy(BusyScope::Credentials, session, "[ui] account picker:", "account switch")) return;
         printf("[session] account switch -> %s\n", uid_hex(accounts[i].uid).c_str());
         session->uid = accounts[i].uid;
-        session->account_name = accounts[i].nickname;
-        session->user = WsUser();
         auto worker = [session]() { return open_user_session(session); };
         brls::Application::pushActivity(new LoadingActivity(session, worker));
     };

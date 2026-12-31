@@ -328,14 +328,25 @@ pub fn webdav_login(
     }
 }
 
+/// The configured server and its WebDAV login (`webdav_login` with the keychain session), for
+/// the user commands that talk to the server root.
+fn root_login<'a>(
+    cfg: &'a WaystoneConfig,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(&'a str, Option<String>, Option<String>)> {
+    let url = require_server(cfg)?;
+    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
+    Ok((url, username, password))
+}
+
 /// `waystone users`: the server's users, listed from its root.
 pub async fn list_users_with(
     cfg: &WaystoneConfig,
     store: &dyn SecretStore,
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<Vec<User>> {
-    let url = require_server(cfg)?;
-    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
+    let (url, username, password) = root_login(cfg, store, prompt)?;
     actions::list_users(url, username, password).await
 }
 
@@ -346,8 +357,7 @@ pub async fn choose_user_with(
     store: &dyn SecretStore,
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<User> {
-    let url = require_server(cfg)?;
-    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
+    let (url, username, password) = root_login(cfg, store, prompt)?;
     actions::choose_user(url, username, password, name).await
 }
 

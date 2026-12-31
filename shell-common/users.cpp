@@ -11,8 +11,12 @@ extern "C" {
 
 static const char* const USERS_DIR = "users";
 
+static std::string user_dir(const std::string& slug) {
+    return std::string(USERS_DIR) + "/" + slug;
+}
+
 static std::string user_json_path(const std::string& slug) {
-    return std::string(USERS_DIR) + "/" + slug + "/user.json";
+    return user_dir(slug) + "/user.json";
 }
 
 static std::string lower(const std::string& s) {
@@ -100,7 +104,18 @@ bool create_user(const WebDavCfg& root, const std::string& name, WsUser* out) {
     }
     std::string slug(raw);
     ws_string_free(raw);
-    printf("[user] create '%s' -> users/%s ...\n", name.c_str(), slug.c_str());
+    WsBuf json = ws_user_json(name.c_str());
+    if (!json.ptr) {
+        printf("[user] create: ws_user_json failed (%s)\n", ws_last_error());
+        return false;
+    }
+    std::vector<uint8_t> body(json.ptr, json.ptr + json.len);
+    ws_buf_free(json);
+    // The trimmed name, as user.json stores it (core::users::user_json).
+    char* trimmed = ws_user_name_from_json(body.data(), body.size());
+    const std::string display = trimmed ? trimmed : name;
+    if (trimmed) ws_string_free(trimmed);
+    printf("[user] create '%s' -> users/%s ...\n", display.c_str(), slug.c_str());
 
     if (!ensure_user_space(root, slug)) return false;
 
@@ -112,29 +127,21 @@ bool create_user(const WebDavCfg& root, const std::string& name, WsUser* out) {
     }
     if (grc == 0) {
         out->slug = slug;
-        out->name = stored.empty() ? slug : stored;
+        // An unreadable user.json keeps the typed name, like sync::users::create_user.
+        out->name = stored.empty() ? display : stored;
         printf("[user] create: users/%s already exists as '%s' (user.json kept)\n", slug.c_str(),
                out->name.c_str());
         return true;
     }
 
-    WsBuf json = ws_user_json(name.c_str());
-    if (!json.ptr) {
-        printf("[user] create: ws_user_json failed (%s)\n", ws_last_error());
-        return false;
-    }
     std::string path = user_json_path(slug);
-    int prc = webdav_put_if_absent(root, path.c_str(), json.ptr, json.len);
-    std::string body(reinterpret_cast<const char*>(json.ptr), json.len);
-    ws_buf_free(json);
+    int prc = webdav_put_if_absent(root, path.c_str(), body.data(), body.size());
     if (prc != 0) {
         printf("[user] create: PUT %s failed rc=%d\n", path.c_str(), prc);
         return false;
     }
-    char* trimmed = ws_user_name_from_json(reinterpret_cast<const uint8_t*>(body.data()), body.size());
     out->slug = slug;
-    out->name = trimmed ? trimmed : name;
-    if (trimmed) ws_string_free(trimmed);
+    out->name = display;
     printf("[user] create: users/%s created for '%s'\n", slug.c_str(), out->name.c_str());
     return true;
 }
@@ -144,7 +151,7 @@ bool ensure_user_space(const WebDavCfg& root, const std::string& slug) {
         printf("[user] ensure space: no user slug\n");
         return false;
     }
-    std::string dir = std::string(USERS_DIR) + "/" + slug;
+    std::string dir = user_dir(slug);
     int rc = webdav_mkdir_p(root, dir.c_str());
     if (rc != 0) {
         printf("[user] ensure space %s failed rc=%d\n", dir.c_str(), rc);
@@ -167,4 +174,21 @@ std::string user_dav_url(const std::string& server_url, const std::string& slug)
     std::string url(raw);
     ws_string_free(raw);
     return url;
+}
+
+std::string session_sync_url(const std::string& server_url, const std::string& slug,
+                             const std::string& name) {
+    if (slug.empty()) {
+        printf("[session] no Waystone user: sync space cleared\n");
+        return "";
+    }
+    std::string url = user_dav_url(server_url, slug);
+    printf("[session] sync space -> users/%s ('%s')%s\n", slug.c_str(), name.c_str(),
+           url.empty() ? " FAILED: no URL" : "");
+    return url;
+}
+
+void prepare_user_space(const WebDavCfg& root, const std::string& slug) {
+    if (!ensure_user_space(root, slug))
+        printf("[session] users/%s not ensured (not fatal, the sync creates it)\n", slug.c_str());
 }

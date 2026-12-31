@@ -3,7 +3,7 @@ use waystone_core::path::path_segment;
 use waystone_core::users::{User, user_json};
 use waystone_sync::testing::MemoryDav;
 use waystone_sync::users::{create_user, ensure_user_space, list_users};
-use waystone_sync::{Result, WebDav};
+use waystone_sync::{Result, SyncError, WebDav};
 
 /// A server root as a real WebDAV server answers: PROPFIND hrefs are absolute paths that repeat
 /// the server URL's own path (`/dav/…`) and list the collection itself first. Records writes.
@@ -163,7 +163,7 @@ fn create_with_a_blank_name_fails() {
     for name in ["", "   "] {
         let err = create_user(&dav, name).unwrap_err();
         assert!(
-            err.to_string().contains("user name must not be empty"),
+            matches!(&err, SyncError::Invalid(m) if m == "user name must not be empty"),
             "{err}"
         );
     }

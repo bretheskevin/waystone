@@ -23,3 +23,11 @@ bool ensure_user_space(const WebDavCfg&, const std::string& slug) { return !slug
 std::string user_dav_url(const std::string& server_url, const std::string& slug) {
     return slug.empty() ? std::string() : server_url + "/users/" + slug;
 }
+
+std::string session_sync_url(const std::string& server_url, const std::string& slug,
+                             const std::string& name) {
+    printf("[session] preview stub: sync space -> users/%s ('%s')\n", slug.c_str(), name.c_str());
+    return user_dav_url(server_url, slug);
+}
+
+void prepare_user_space(const WebDavCfg&, const std::string&) {}

@@ -25,6 +25,10 @@ pub enum WaystoneError {
     Callback {
         msg: String,
     },
+    /// An argument refused before any request (e.g. a blank user name).
+    Invalid {
+        msg: String,
+    },
 }
 
 impl std::fmt::Display for WaystoneError {
@@ -38,6 +42,7 @@ impl std::fmt::Display for WaystoneError {
             Self::InvalidFlavor { flavor } => write!(f, "unknown save flavor: {flavor}"),
             Self::Restore { msg } => write!(f, "restore: {msg}"),
             Self::Callback { msg } => write!(f, "callback failed: {msg}"),
+            Self::Invalid { msg } => write!(f, "invalid: {msg}"),
         }
     }
 }
@@ -49,6 +54,7 @@ impl From<waystone_sync::SyncError> for WaystoneError {
             waystone_sync::SyncError::WebDav(w) => Self::WebDav { msg: w },
             waystone_sync::SyncError::Json(j) => Self::Json { msg: j.to_string() },
             waystone_sync::SyncError::BlobNotFound(p) => Self::BlobNotFound { path: p },
+            waystone_sync::SyncError::Invalid(msg) => Self::Invalid { msg },
         }
     }
 }

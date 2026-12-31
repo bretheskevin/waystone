@@ -4172,6 +4172,17 @@ sealed class WaystoneException: kotlin.Exception() {
             get() = "msg=${ `msg` }"
     }
     
+    /**
+     * An argument refused before any request (e.g. a blank user name).
+     */
+    class Invalid(
+        
+        val `msg`: kotlin.String
+        ) : WaystoneException() {
+        override val message
+            get() = "msg=${ `msg` }"
+    }
+    
 
     
 
@@ -4213,6 +4224,9 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
                 FfiConverterString.read(buf),
                 )
             8 -> WaystoneException.Callback(
+                FfiConverterString.read(buf),
+                )
+            9 -> WaystoneException.Invalid(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -4261,6 +4275,11 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
                 4UL
                 + FfiConverterString.allocationSize(value.`msg`)
             )
+            is WaystoneException.Invalid -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`msg`)
+            )
         }
     }
 
@@ -4303,6 +4322,11 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
             }
             is WaystoneException.Callback -> {
                 buf.putInt(8)
+                FfiConverterString.write(value.`msg`, buf)
+                Unit
+            }
+            is WaystoneException.Invalid -> {
+                buf.putInt(9)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
             }

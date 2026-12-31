@@ -87,7 +87,7 @@ pub fn list_users(root_dav: &dyn WebDav) -> Result<Vec<User>> {
 pub fn create_user(root_dav: &dyn WebDav, name: &str) -> Result<User> {
     let Some(slug) = user_slug(name) else {
         log::warn!("[user] create refused: blank name");
-        return Err(SyncError::WebDav("user name must not be empty".into()));
+        return Err(SyncError::Invalid("user name must not be empty".into()));
     };
     let name = name.trim();
     log::info!("[user] create {name:?} (slug {slug})");

@@ -587,6 +587,13 @@ fn exit_code_for(e: &anyhow::Error) -> i32 {
     }
 }
 
+/// The config of a command that talks to the configured server: one must be set, and reachable.
+async fn online_config() -> Result<config::WaystoneConfig> {
+    let cfg = config::WaystoneConfig::load()?;
+    cli_session::ensure_online(cli_session::require_server(&cfg)?).await?;
+    Ok(cfg)
+}
+
 async fn run(cli: Cli) -> Result<()> {
     // watch logs to stdout too: its output is the service's journal.
     let echo = matches!(cli.command, Commands::Watch { .. });
@@ -627,9 +634,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
 
         Commands::Users => {
-            let cfg = config::WaystoneConfig::load()?;
-            cli_session::require_server(&cfg)?;
-            cli_session::ensure_online(&cfg.server_url).await?;
+            let cfg = online_config().await?;
             let users = cli_session::list_users_with(
                 &cfg,
                 &keychain::OsKeychain,
@@ -643,9 +648,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
 
         Commands::User { name } => {
-            let mut cfg = config::WaystoneConfig::load()?;
-            cli_session::require_server(&cfg)?;
-            cli_session::ensure_online(&cfg.server_url).await?;
+            let mut cfg = online_config().await?;
             let chosen = cli_session::choose_user_with(
                 &cfg,
                 &name,

@@ -96,7 +96,10 @@ fn create_joins_an_existing_user() {
 fn create_with_blank_name_is_an_error() {
     let (_, d) = dav();
     let err = create_user(d, "   ".into()).unwrap_err();
-    assert!(err.to_string().contains("must not be empty"), "{err}");
+    assert!(
+        matches!(&err, WaystoneError::Invalid { msg } if msg.contains("must not be empty")),
+        "{err}"
+    );
 }
 
 #[test]
