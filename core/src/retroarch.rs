@@ -2,6 +2,10 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::emulators::{
+    HostEnv, HostOs, dir_name, ini_entries, is_legacy_retroarch_cfg, is_sep, join_path, last_value,
+    non_empty, retroarch_xdg_dir,
+};
 use crate::model::SystemId;
 use crate::rom_systems::{base_name, parent_dir, rom_system};
 
@@ -70,30 +74,20 @@ impl RetroArchPlatform {
     }
 }
 
-/// Last `key = value` per key (quotes stripped); `#` comments and malformed lines ignored.
+/// Last `key = value` per key (quotes stripped); `#`/`;` comments, `[section]` headers and
+/// malformed lines ignored.
 fn cfg_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines().rev().find_map(|line| {
-        let line = line.trim();
-        if line.starts_with('#') {
-            return None;
-        }
-        let (k, v) = line.split_once('=')?;
-        if k.trim() != key {
-            return None;
-        }
-        let v = v.trim();
-        Some(
-            v.strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(v),
-        )
-    })
+    last_value(&ini_entries(text), key, |_| true)
+}
+
+/// The value of `key` when the cfg sets it: not missing, empty or `default`.
+fn cfg_set<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    cfg_value(text, key).filter(|v| !v.is_empty() && *v != "default")
 }
 
 /// SD-root-relative dir from a cfg path, else `default` (missing/empty/"default"/SD root).
 fn cfg_dir(text: &str, key: &str, default: &str) -> String {
-    cfg_value(text, key)
-        .filter(|v| *v != "default")
+    cfg_set(text, key)
         .map(|v| v.strip_prefix("sdmc:").unwrap_or(v).trim_matches('/'))
         .filter(|v| !v.is_empty())
         .unwrap_or(default)
@@ -114,17 +108,32 @@ fn cfg_bool(text: &str, key: &str, default: bool) -> bool {
 /// `config.def.h` defaults: per-core sorting on, per-content sorting and content-dir saves off.
 pub fn parse_save_layout(cfg_text: &str, platform: RetroArchPlatform) -> SaveLayout {
     let d = platform.defaults();
+    save_layout(
+        cfg_text,
+        || cfg_dir(cfg_text, "savefile_directory", d.save_dir),
+        cfg_dir(cfg_text, "libretro_directory", d.cores_dir),
+        cfg_dir(cfg_text, "libretro_info_path", d.info_dir),
+    )
+}
+
+/// The cfg's save root and sort flags; `save_dir` is the root unless saves go next to the content.
+fn save_layout(
+    cfg_text: &str,
+    save_dir: impl FnOnce() -> String,
+    cores_dir: String,
+    info_dir: String,
+) -> SaveLayout {
     let root = if cfg_bool(cfg_text, "savefiles_in_content_dir", false) {
         SaveRoot::ContentDir
     } else {
-        SaveRoot::Dir(cfg_dir(cfg_text, "savefile_directory", d.save_dir))
+        SaveRoot::Dir(save_dir())
     };
     SaveLayout {
         root,
         sort_by_core: cfg_bool(cfg_text, "sort_savefiles_enable", true),
         sort_by_content: cfg_bool(cfg_text, "sort_savefiles_by_content_enable", false),
-        cores_dir: cfg_dir(cfg_text, "libretro_directory", d.cores_dir),
-        info_dir: cfg_dir(cfg_text, "libretro_info_path", d.info_dir),
+        cores_dir,
+        info_dir,
     }
 }
 
@@ -249,6 +258,97 @@ pub fn sorted_save_dir(
         push_dir(&mut out, core);
     }
     out
+}
+
+/// Absolute dirs a desktop RetroArch resolves its paths against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DesktopDirs<'a> {
+    pub home: Option<&'a str>,
+    pub exe_dir: Option<&'a str>,
+    pub default_save_dir: Option<&'a str>,
+    pub default_playlist_dir: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopRetroArch {
+    pub layout: SaveLayout,
+    pub playlist_dir: Option<String>,
+    pub browser_dir: Option<String>,
+}
+
+/// A path value as desktop RetroArch reads it: a leading `~` is the home dir, a leading `:` the
+/// executable's dir (Windows writes `:\saves`). `None` when that dir is unknown.
+fn expand_desktop_path(value: &str, dirs: &DesktopDirs) -> Option<String> {
+    let under = |base: &str, rest: &str| join_path(base, rest.trim_start_matches(is_sep));
+    let path = if let Some(rest) = value.strip_prefix('~') {
+        under(dirs.home?, rest)
+    } else if let Some(rest) = value.strip_prefix(':') {
+        under(dirs.exe_dir?, rest)
+    } else {
+        value.to_string()
+    };
+    let trimmed = path.trim_end_matches(is_sep);
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        Some(path)
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// `Some(expanded)` when the cfg sets `key` (not missing, empty or `default`).
+fn desktop_dir(text: &str, key: &str, dirs: &DesktopDirs) -> Option<Option<String>> {
+    cfg_set(text, key).map(|v| expand_desktop_path(v, dirs))
+}
+
+/// A desktop `retroarch.cfg`: like [`parse_save_layout`], with absolute dirs (`Dir("")` when the
+/// save dir cannot be resolved), plus the playlist dir and the file browser's start dir (a ROM
+/// folder hint). `cores_dir` / `info_dir` are `""` when the cfg leaves them to the defaults.
+pub fn parse_desktop_layout(cfg_text: &str, dirs: &DesktopDirs) -> DesktopRetroArch {
+    let set = |key: &str| desktop_dir(cfg_text, key, dirs);
+    DesktopRetroArch {
+        layout: save_layout(
+            cfg_text,
+            || match set("savefile_directory") {
+                Some(dir) => dir.unwrap_or_default(),
+                None => dirs.default_save_dir.unwrap_or("").to_string(),
+            },
+            set("libretro_directory").flatten().unwrap_or_default(),
+            set("libretro_info_path").flatten().unwrap_or_default(),
+        ),
+        playlist_dir: match set("playlist_directory") {
+            Some(dir) => dir,
+            None => dirs.default_playlist_dir.map(String::from),
+        },
+        browser_dir: set("rgui_browser_directory").flatten(),
+    }
+}
+
+/// Desktop RetroArch's default save and playlist dirs for the cfg at `config_path`
+/// (`frontend/drivers/platform_win32.c`, `platform_unix.c`, `platform_darwin.m`): next to the
+/// executable on Windows, `~/Documents/RetroArch` on macOS, and on Linux the dir holding the cfg
+/// (`$XDG_CONFIG_HOME/retroarch`, or a Flatpak or Snap sandbox's own), but
+/// `$XDG_CONFIG_HOME/retroarch` still for the legacy `~/.retroarch.cfg`.
+pub fn desktop_default_dirs(
+    config_path: &str,
+    env: &HostEnv,
+    exe_dir: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let base = match env.os {
+        HostOs::Windows => exe_dir.map(String::from),
+        HostOs::Linux if is_legacy_retroarch_cfg(config_path) => retroarch_xdg_dir(env),
+        HostOs::Linux => non_empty(dir_name(config_path)),
+        HostOs::MacOs => env
+            .home
+            .as_deref()
+            .map(|h| join_path(h, "Documents/RetroArch")),
+    };
+    match base {
+        Some(base) => (
+            Some(join_path(&base, "saves")),
+            Some(join_path(&base, "playlists")),
+        ),
+        None => (None, None),
+    }
 }
 
 #[cfg(test)]
@@ -487,5 +587,173 @@ corename = "melonDS"
             "roms/gba/gba/mGBA"
         );
         assert_eq!(sorted_save_dir(&content, "", Some("mGBA"), "X.gba"), "");
+    }
+
+    const DIRS: DesktopDirs<'static> = DesktopDirs {
+        home: Some("/home/u"),
+        exe_dir: Some("C:/RA"),
+        default_save_dir: Some("/def/saves"),
+        default_playlist_dir: Some("/def/playlists"),
+    };
+
+    #[test]
+    fn desktop_save_dir_expands_exe_and_home_prefixes() {
+        assert_eq!(
+            parse_desktop_layout("savefile_directory = \":\\saves\"\n", &DIRS)
+                .layout
+                .root,
+            dir("C:/RA/saves")
+        );
+        assert_eq!(
+            parse_desktop_layout("savefile_directory = \":/saves/\"\n", &DIRS)
+                .layout
+                .root,
+            dir("C:/RA/saves")
+        );
+        assert_eq!(
+            parse_desktop_layout("savefile_directory = \"~/s\"", &DIRS)
+                .layout
+                .root,
+            dir("/home/u/s")
+        );
+        assert_eq!(
+            parse_desktop_layout("savefile_directory = \"D:\\Saves\"", &DIRS)
+                .layout
+                .root,
+            dir("D:\\Saves")
+        );
+        let no_exe = DesktopDirs {
+            exe_dir: None,
+            ..DIRS
+        };
+        assert_eq!(
+            parse_desktop_layout("savefile_directory = \":\\saves\"", &no_exe)
+                .layout
+                .root,
+            dir("")
+        );
+    }
+
+    #[test]
+    fn desktop_save_dir_defaults_and_content_dir() {
+        for cfg in [
+            "savefile_directory = \"default\"",
+            "savefile_directory = \"\"",
+            "",
+        ] {
+            assert_eq!(
+                parse_desktop_layout(cfg, &DIRS).layout.root,
+                dir("/def/saves"),
+                "{cfg}"
+            );
+        }
+        let none = DesktopDirs::default();
+        assert_eq!(parse_desktop_layout("", &none).layout.root, dir(""));
+        let l = parse_desktop_layout(
+            "savefile_directory = \"/x\"\nsavefiles_in_content_dir = \"true\"",
+            &DIRS,
+        )
+        .layout;
+        assert_eq!(l.root, SaveRoot::ContentDir);
+        assert!(l.sort_by_core && !l.sort_by_content);
+        assert_eq!((l.cores_dir.as_str(), l.info_dir.as_str()), ("", ""));
+        let l = parse_desktop_layout(
+            "libretro_directory = \":\\cores\"\nlibretro_info_path = \"~/info\"\nsort_savefiles_enable = \"false\"",
+            &DIRS,
+        )
+        .layout;
+        assert_eq!(
+            (l.cores_dir.as_str(), l.info_dir.as_str()),
+            ("C:/RA/cores", "/home/u/info")
+        );
+        assert!(!l.sort_by_core);
+    }
+
+    #[test]
+    fn desktop_playlist_and_browser_dirs() {
+        let d = parse_desktop_layout("", &DIRS);
+        assert_eq!(d.playlist_dir.as_deref(), Some("/def/playlists"));
+        assert_eq!(d.browser_dir, None);
+        let d = parse_desktop_layout(
+            "playlist_directory = \"default\"\nrgui_browser_directory = \"default\"",
+            &DIRS,
+        );
+        assert_eq!(d.playlist_dir.as_deref(), Some("/def/playlists"));
+        assert_eq!(d.browser_dir, None);
+        let d = parse_desktop_layout(
+            "playlist_directory = \"~/pl\"\nrgui_browser_directory = \":\\roms\"",
+            &DIRS,
+        );
+        assert_eq!(d.playlist_dir.as_deref(), Some("/home/u/pl"));
+        assert_eq!(d.browser_dir.as_deref(), Some("C:/RA/roms"));
+        let no_exe = DesktopDirs {
+            exe_dir: None,
+            ..DIRS
+        };
+        let d = parse_desktop_layout("playlist_directory = \":\\pl\"", &no_exe);
+        assert_eq!(d.playlist_dir, None);
+    }
+
+    #[test]
+    fn desktop_default_dirs_per_os() {
+        let env = |os: HostOs, home: Option<&str>| HostEnv {
+            os,
+            home: home.map(String::from),
+            ..HostEnv::default()
+        };
+        let pair = |base: &str| {
+            (
+                Some(format!("{base}/saves")),
+                Some(format!("{base}/playlists")),
+            )
+        };
+        let linux = env(HostOs::Linux, Some("/home/u"));
+        assert_eq!(
+            desktop_default_dirs("/home/u/.config/retroarch/retroarch.cfg", &linux, None),
+            pair("/home/u/.config/retroarch")
+        );
+        assert_eq!(
+            desktop_default_dirs(
+                "/home/u/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg",
+                &linux,
+                None
+            ),
+            pair("/home/u/.var/app/org.libretro.RetroArch/config/retroarch")
+        );
+        assert_eq!(
+            desktop_default_dirs("/home/u/.retroarch.cfg", &linux, None),
+            pair("/home/u/.config/retroarch"),
+            "the legacy cfg keeps RetroArch's dirs under the XDG config dir"
+        );
+        let xdg = HostEnv {
+            xdg_config_home: Some("/xdg".into()),
+            ..linux.clone()
+        };
+        assert_eq!(
+            desktop_default_dirs("/home/u/.retroarch.cfg", &xdg, None),
+            pair("/xdg/retroarch")
+        );
+        assert_eq!(desktop_default_dirs("", &linux, None), (None, None));
+        assert_eq!(
+            desktop_default_dirs(
+                "/Users/u/Library/Application Support/RetroArch/config/retroarch.cfg",
+                &env(HostOs::MacOs, Some("/Users/u")),
+                None
+            ),
+            pair("/Users/u/Documents/RetroArch")
+        );
+        let windows = env(HostOs::Windows, None);
+        assert_eq!(
+            desktop_default_dirs("C:/RA/retroarch.cfg", &windows, Some("C:/RA")),
+            pair("C:/RA")
+        );
+        assert_eq!(
+            desktop_default_dirs("C:/x/retroarch.cfg", &windows, None),
+            (None, None)
+        );
+        assert_eq!(
+            desktop_default_dirs("/c/retroarch.cfg", &env(HostOs::MacOs, None), None),
+            (None, None)
+        );
     }
 }

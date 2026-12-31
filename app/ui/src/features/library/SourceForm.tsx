@@ -8,27 +8,36 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
-import { errorMessage, toCommandError } from "@/lib/errors";
-import { keys, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
+import { reportRejection } from "@/lib/notify";
+import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
-import type { SourceCatalog, Target, TargetInput } from "@/lib/types";
+import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
+import { DetectedNote } from "./DetectedNote";
 import { FolderField } from "./FolderField";
+import { RomFolderChoices } from "./RomFolderChoices";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
 
-type Props = { catalog: SourceCatalog; target: Target | null; onDone: () => void };
+type Props = {
+  catalog: SourceCatalog;
+  target: Target | null;
+  // A detection that seeds a new source; the form is remounted to apply another one.
+  initial?: DetectedSource;
+  onDone: () => void;
+};
 
-export function SourceForm({ catalog, target, onDone }: Props) {
+export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const qc = useQueryClient();
   const id = useId();
-  const [name, setName] = useState(target?.name ?? "");
-  const [path, setPath] = useState(target?.path ?? "");
-  const [adapter, setAdapter] = useState(target?.adapter ?? catalog.adapters[0]?.id ?? "");
+  const seed = initial?.target ?? target;
+  const [name, setName] = useState(seed?.name ?? "");
+  const [path, setPath] = useState(seed?.path ?? "");
+  const [adapter, setAdapter] = useState(seed?.adapter ?? catalog.adapters[0]?.id ?? "");
   // A ROM folder has no system (""): switching it to a layout that needs one starts on the first.
-  const [system, setSystem] = useState(target?.system || catalog.systems[0] || "");
-  const [preset, setPreset] = useState(target?.preset ?? NO_PRESET);
-  const [saveDir, setSaveDir] = useState(target?.saveDir ?? "");
+  const [system, setSystem] = useState(seed?.system || catalog.systems[0] || "");
+  const [preset, setPreset] = useState(seed?.preset ?? NO_PRESET);
+  const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);
 
   const info = catalog.adapters.find((a) => a.id === adapter);
@@ -48,17 +57,20 @@ export function SourceForm({ catalog, target, onDone }: Props) {
       logUi("info", `source saved (id=${target?.id ?? "new"})`);
       qc.setQueryData(keys.targets, list);
       refreshLibrary(qc);
+      refreshDetected(qc);
       if (target) resetPerTargetCaches(qc);
       toast.success(target ? "Source updated." : "Source added. Scanning its saves.");
       onDone();
     },
-    onError: (err) => {
-      const e = toCommandError(err);
-      logUi("warn", `source save rejected (code=${e.code}): ${e.message}`);
-      if (e.code === "invalid") setInvalid(errorMessage(e));
-      else toast.error(errorMessage(e));
-    },
+    onError: (err) => reportRejection("source save rejected", err, setInvalid),
   });
+
+  // An emulator saving next to its ROMs has the ROM folder as save folder: it moves along.
+  const pickRomFolder = (folder: string) => {
+    logUi("info", "detect: picked another ROM folder");
+    if (saveDir && saveDir === path) setSaveDir(folder);
+    setPath(folder);
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -69,16 +81,18 @@ export function SourceForm({ catalog, target, onDone }: Props) {
       adapter,
       system: showSystem ? system : "",
       preset: presetInfo?.id ?? null,
-      saveDir: presetInfo?.needsSaveDir ? saveDir.trim() || null : null,
+      saveDir: presetInfo ? saveDir.trim() || null : null,
     });
   };
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
+      {initial && <DetectedNote source={initial} />}
       <Field id={`${id}-name`} label="Name">
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <FolderField id={`${id}-path`} label="Folder" value={path} onChange={setPath} />
+      {initial && <RomFolderChoices folders={initial.romFolders} selected={path} onSelect={pickRomFolder} />}
       <Field id={`${id}-adapter`} label="Save layout">
         <OptionSelect id={`${id}-adapter`} value={adapter} onChange={setAdapter} options={adapterOptions} />
       </Field>
@@ -92,8 +106,15 @@ export function SourceForm({ catalog, target, onDone }: Props) {
           <OptionSelect id={`${id}-preset`} value={preset} onChange={setPreset} options={presetOptions} />
         </Field>
       )}
-      {presetInfo?.needsSaveDir && (
-        <FolderField id={`${id}-savedir`} label="Emulator save folder" value={saveDir} onChange={setSaveDir} />
+      {presetInfo && (
+        <FolderField
+          id={`${id}-savedir`}
+          label={
+            presetInfo.needsSaveDir ? "Emulator save folder" : "Emulator save folder (optional, empty = next to the ROMs)"
+          }
+          value={saveDir}
+          onChange={setSaveDir}
+        />
       )}
       <FormError message={invalid} />
       <DialogFooter>

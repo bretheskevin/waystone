@@ -10,8 +10,12 @@ pub const ADAPTER_ID: &str = "lichii";
 pub const SAVE_ROOT: &str = "nand/user/save";
 pub const PROFILES_PATH: &str = "nand/system/save/8000000000000010/su/avators/profiles.dat";
 pub const SIZE_FILE: &str = ".yuzu_save_size";
+/// The name of Lichii's dirs under the XDG base dirs and `%APPDATA%` (`EDEN_DIR` in Lichii's
+/// `fs_paths.h`).
+pub const DATA_DIR_NAME: &str = "lichii";
 
-const LEGACY_ROOT: &str = "0000000000000000";
+/// The legacy layout's dir under `SAVE_ROOT`, itself 16 hex digits like a title id.
+pub const LEGACY_ROOT: &str = "0000000000000000";
 const DEVICE_USER: &str = "00000000000000000000000000000000";
 const SLOT_MAIN: &str = "main";
 const SLOT_DEVICE: &str = "device";

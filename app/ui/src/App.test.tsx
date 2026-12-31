@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { appInfo, mockApi, resetApi } from "@/test/api-mock";
+import { appInfo, detected, mockApi, resetApi } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import App from "./App";
 
@@ -59,5 +59,21 @@ describe("settings", () => {
 
     await waitFor(() => expect(mockApi.saveSettings).toHaveBeenCalled());
     expect(await screen.findByRole("heading", { name: "Unlock Waystone" })).toBeInTheDocument();
+  });
+});
+
+describe("library", () => {
+  it("keeps the emulators banner dismissed after visiting another screen", async () => {
+    const user = userEvent.setup();
+    mockApi.detectSources.mockResolvedValue([detected()]);
+    renderWithClient(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByLabelText("Server URL");
+    await user.click(screen.getByRole("button", { name: "Library" }));
+
+    await screen.findByRole("button", { name: /Pokémon Emerald/ });
+    expect(screen.queryByText(/found on this PC/)).not.toBeInTheDocument();
   });
 });

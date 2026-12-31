@@ -18,7 +18,7 @@ import { useSelection } from "@/features/shell/selection";
 import { SYNC_MODES, useSyncStore, useSyncing } from "@/features/sync/syncStore";
 import { api, logUi } from "@/lib/api";
 import { reportFailure } from "@/lib/notify";
-import { keys, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
+import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { conflictsWithoutTarget, scansWithoutTarget } from "@/lib/scans";
 import type { ConflictScan, SaveRow, Target, TargetScan } from "@/lib/types";
 
@@ -52,6 +52,7 @@ export function SourcesMenu({ targets, rows, onAdd, onEdit }: Props) {
       );
       running.forEach((queryKey) => qc.invalidateQueries({ queryKey }));
       resetPerTargetCaches(qc);
+      refreshDetected(qc);
       useSelection.getState().targetRemoved(t.id);
       toast.success(`Removed ${t.name}.`);
     },
