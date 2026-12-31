@@ -53,6 +53,11 @@
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).
+- `sync_run::RunMode::AutoPush` (automatic sync) plans like `Sync` but never pulls (the user's
+  choice: a running emulator could write its in-memory save over a pulled one): plain pulls are
+  dropped (left for a manual sync), a conflict the server won under NewestWins becomes
+  `PlanAction::Conflict` (counted, skipped). `RunMode::Push` is a forced push (ignores the server
+  head), so never use it for automatic pushes.
 - An unreadable `config.json` is renamed `config.json.unreadable-<unix secs>` before the GUI starts
   from defaults (`app/src/main.rs` `set_aside`), else the first save would overwrite the sources.
 - PROPFIND hrefs are absolute paths (`/<base path>/…`): build child URLs from the collection path

@@ -946,6 +946,8 @@ pub async fn save_settings(
             webdav_password,
             conflict_policy,
             safety_backup,
+            auto_sync: true,
+            start_at_login: false,
         };
         let unlocked = state.session.read().await.is_some();
         let (effect, config) = {

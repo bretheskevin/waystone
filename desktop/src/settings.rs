@@ -24,6 +24,8 @@ pub struct SettingsChange {
     pub webdav_password: Option<String>,
     pub conflict_policy: ConflictPolicy,
     pub safety_backup: bool,
+    pub auto_sync: bool,
+    pub start_at_login: bool,
 }
 
 impl std::fmt::Debug for SettingsChange {
@@ -37,6 +39,8 @@ impl std::fmt::Debug for SettingsChange {
             )
             .field("conflict_policy", &self.conflict_policy)
             .field("safety_backup", &self.safety_backup)
+            .field("auto_sync", &self.auto_sync)
+            .field("start_at_login", &self.start_at_login)
             .finish()
     }
 }
@@ -89,6 +93,8 @@ pub fn apply_settings(
     config.username = username;
     config.conflict_policy = change.conflict_policy;
     config.safety_backup = change.safety_backup;
+    config.auto_sync = change.auto_sync;
+    config.start_at_login = change.start_at_login;
     let effect = if server_changed {
         log::info!(
             "[ui] settings: server changed to {}; session invalidated",
@@ -108,9 +114,11 @@ pub fn apply_settings(
         SettingsEffect::None
     };
     log::info!(
-        "[ui] settings applied (policy={:?}, safety_backup={}, effect={effect:?})",
+        "[ui] settings applied (policy={:?}, safety_backup={}, auto_sync={}, start_at_login={}, effect={effect:?})",
         config.conflict_policy,
-        config.safety_backup
+        config.safety_backup,
+        config.auto_sync,
+        config.start_at_login
     );
     Ok(effect)
 }
@@ -127,6 +135,8 @@ mod tests {
             username: Some("bob".into()),
             targets: vec![],
             safety_backup: true,
+            auto_sync: true,
+            start_at_login: false,
         }
     }
 
@@ -137,6 +147,8 @@ mod tests {
             webdav_password: password.map(String::from),
             conflict_policy: ConflictPolicy::NewestWins,
             safety_backup: true,
+            auto_sync: true,
+            start_at_login: false,
         }
     }
 
@@ -228,6 +240,26 @@ mod tests {
         );
         assert_eq!(cfg.conflict_policy, ConflictPolicy::Prompt);
         assert!(!cfg.safety_backup);
+    }
+
+    #[test]
+    fn settings_background_switches_apply_without_session_effect() {
+        let mut cfg = config();
+        let mut c = change("https://srv", Some("bob"), None);
+        c.auto_sync = false;
+        c.start_at_login = true;
+        assert_eq!(
+            apply_settings(&mut cfg, c, true).unwrap(),
+            SettingsEffect::None
+        );
+        assert!(!cfg.auto_sync);
+        assert!(cfg.start_at_login);
+        let mut c = change("https://srv", Some("bob"), None);
+        c.auto_sync = true;
+        c.start_at_login = false;
+        apply_settings(&mut cfg, c, true).unwrap();
+        assert!(cfg.auto_sync);
+        assert!(!cfg.start_at_login);
     }
 
     #[test]
