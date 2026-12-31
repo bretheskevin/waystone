@@ -69,8 +69,8 @@
   plus the href's last segment (`waystone_sync::orchestration::json_children`), never by joining
   the href to the server URL, which breaks on a server URL with a path.
 - Auto sync is a service, not the UI: the engine in `desktop/src/auto_sync.rs`, which the GUI
-  runs through `app/src/auto_sync.rs` (`GuiHost`, `start`/`reconfigure`/`retry_now`): a `notify` watcher on
-  each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
+  runs through `app/src/auto_sync.rs` (`GuiHost`, `start`/`reconfigure`/`retry_now`): a
+  `notify` watcher on each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
   (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target of that folder:
   several sources may share one, nothing enforces unique paths) once quiet for 8 s; one full
   `RunMode::Sync` runs when the service starts. Event paths map back through `root_map`, which
@@ -90,8 +90,9 @@
   over `AutoSyncHost`: the shell gives session, busy claim, sink, `finished`, `notice`); the
   watcher callback holds a `Weak<AutoSync>` (no cycle). Shells update the watches through
   `AutoSync::follow` (off the async workers); watch installs its first watches before its config
-  reloader starts, so a reload never loses to the older startup config. The host's `Session` type is dropped
-  inside the async runner, so it must drop `SessionCreds` off the runtime (GUI and watch: `HeldSession`).
+  reloader starts, so a reload never loses to the older startup config. The host's `Session`
+  type is dropped inside the async runner, so it must drop `SessionCreds` off the runtime (GUI
+  and watch: `HeldSession`).
   `desktop::sync_lock` is the cross-process sync lock (`<config dir>/sync.lock`, std
   `File::try_lock`, flock on Linux: two opens in the same process also conflict), held per run
   by every writing operation. `desktop::sources` holds the source list edits shared by the app
@@ -100,9 +101,11 @@
 - `waystone watch` is `desktop/src/watch.rs` `CliHost` over the same engine (user's choices: it
   ignores the config's `auto_sync`; never prompts). Its session comes from
   `cli_session::open_headless`: keychain session, else env secrets (`secret_from`: `NAME` or
-  `NAME_FILE`; tests inject the env through `open_headless_with` and a local stub HTTP server); `Ok(None)` = offline or `is_transient` (no answer, HTTP 408/429/5xx: matched on
-  the WebDAV error text, which carries no typed status), retried; `Err` = fatal, exit 1 (an unreadable or empty `_FILE` too, where the
-  other commands only warn about an unreadable WebDAV password file). `--no-keychain` /
+  `NAME_FILE`; tests inject the env through `open_headless_with` and a local stub HTTP server);
+  `Ok(None)` = offline or `is_transient` (no answer, HTTP 408/429/5xx: matched on the WebDAV
+  error text, which carries no typed status), retried; `Err` = fatal, exit 1 (an unreadable or
+  empty `_FILE` too, where the other commands only warn about an unreadable WebDAV password
+  file). `--no-keychain` /
   `WAYSTONE_NO_KEYCHAIN` swaps in `keychain::NoKeychain` (a locked Secret Service can block on
   an unlock prompt). Its bool needs clap's `FalseyValueParser`: SetTrue's default parser
   refuses `1`. A second `notify` watcher on the config dir reloads `config.json` (500 ms

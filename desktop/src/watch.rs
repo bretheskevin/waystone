@@ -25,7 +25,7 @@ const RELOAD_DEBOUNCE: Duration = Duration::from_millis(500);
 
 /// What a `config.json` edit means for a running watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigChange {
+enum ConfigChange {
     /// Nothing watch follows (other settings are stored silently).
     None,
     /// The sources changed: watch the new folders.
@@ -34,7 +34,7 @@ pub enum ConfigChange {
     Session,
 }
 
-pub fn config_change(old: &WaystoneConfig, new: &WaystoneConfig) -> ConfigChange {
+fn config_change(old: &WaystoneConfig, new: &WaystoneConfig) -> ConfigChange {
     if old.server_url != new.server_url || old.username != new.username {
         ConfigChange::Session
     } else if old.targets != new.targets {
@@ -45,7 +45,7 @@ pub fn config_change(old: &WaystoneConfig, new: &WaystoneConfig) -> ConfigChange
 }
 
 /// Progress of watch's runs, to the log (and so to stdout / the journal).
-pub struct LogSink {
+struct LogSink {
     auto: Arc<AutoSync>,
 }
 
@@ -403,15 +403,19 @@ mod tests {
         }
     }
 
-    async fn host_with_session(cfg: WaystoneConfig) -> CliHost {
-        let session = creds(&cfg.server_url).await;
+    fn host(cfg: WaystoneConfig, session: Option<SessionCreds>) -> CliHost {
         CliHost {
             auto: AutoSync::new(),
             config: Mutex::new(cfg),
-            session: Mutex::new(Some(session)),
+            session: Mutex::new(session),
             store: Box::new(NoKeychain),
             config_dir: std::env::temp_dir(),
         }
+    }
+
+    async fn host_with_session(cfg: WaystoneConfig) -> CliHost {
+        let session = creds(&cfg.server_url).await;
+        host(cfg, Some(session))
     }
 
     async fn has_session(host: &CliHost) -> bool {
@@ -445,6 +449,28 @@ mod tests {
         host.apply(new).await;
         assert!(!has_session(&host).await, "opened again for the new server");
         assert_eq!(host.config().await.server_url, "http://b");
+        close(host).await;
+    }
+
+    #[tokio::test]
+    async fn the_runner_ends_with_the_fatal_error_when_no_server_is_configured() {
+        let host = host(WaystoneConfig::default(), None);
+        let err = tokio::time::timeout(Duration::from_secs(5), host.auto.run(&host))
+            .await
+            .expect("returned in time, not retried")
+            .unwrap_err();
+        assert_eq!(err.to_string(), cli_session::NO_SERVER);
+        assert!(!has_session(&host).await);
+    }
+
+    #[tokio::test]
+    async fn a_cached_session_is_reused_without_opening_again() {
+        let host = host_with_session(config()).await;
+        // No server: opening a session now would be a fatal error.
+        *host.config.lock().await = WaystoneConfig::default();
+        let held = host.session().await.expect("not opened again");
+        assert!(held.is_some(), "the cached session");
+        drop(held);
         close(host).await;
     }
 

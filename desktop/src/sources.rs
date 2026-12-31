@@ -84,7 +84,7 @@ fn absolute(path: &Path) -> Result<PathBuf, SourceError> {
 
 /// The source `add` describes, with absolute folders: its adapter and system come from the
 /// folder's layout (`detect_folder_layout`) unless given.
-pub fn input_for_add(add: &AddSource) -> Result<TargetInput, SourceError> {
+fn input_for_add(add: &AddSource) -> Result<TargetInput, SourceError> {
     let path = absolute(&add.path)?;
     let save_dir = add.save_dir.as_deref().map(absolute).transpose()?;
     let shown = path.display();

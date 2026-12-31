@@ -74,7 +74,7 @@ impl AutoSync {
     /// Follows the sources: watches their folders when `watching` (else none), drops pending
     /// changes of removed sources and lifts a retry delay (the server, the sources or the
     /// session may have changed). Blocking: it walks every folder tree.
-    pub fn set_watched(self: &Arc<Self>, targets: &[SyncTarget], watching: bool) {
+    fn set_watched(self: &Arc<Self>, targets: &[SyncTarget], watching: bool) {
         let watcher = if watching {
             self.watch(targets)
         } else {
@@ -362,15 +362,15 @@ fn worth_noticing<K: Eq + Hash + Clone>(
 }
 
 /// How long a folder must stay quiet before its push: emulators write a save in several steps.
-pub const QUIET: Duration = Duration::from_secs(8);
+const QUIET: Duration = Duration::from_secs(8);
 /// Retry delay while a manual sync, conflict resolution or restore holds the busy slot.
-pub const BUSY_RETRY: Duration = Duration::from_secs(5);
+const BUSY_RETRY: Duration = Duration::from_secs(5);
 /// First retry delay when the server is unreachable or no session is available; doubles.
-pub const BACKOFF_BASE: Duration = Duration::from_secs(30);
-pub const BACKOFF_MAX: Duration = Duration::from_secs(10 * 60);
+const BACKOFF_BASE: Duration = Duration::from_secs(30);
+const BACKOFF_MAX: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Batch {
+enum Batch {
     /// The full two-way sync of every source, once per service start.
     Startup,
     /// Push-only runs of these target folders.
@@ -378,7 +378,7 @@ pub enum Batch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
+enum Outcome {
     Done,
     Busy,
     Offline,
@@ -386,7 +386,7 @@ pub enum Outcome {
 }
 
 /// Retry delay after `failures` earlier unreachable/locked attempts in a row.
-pub fn backoff(failures: u32) -> Duration {
+fn backoff(failures: u32) -> Duration {
     let factor = 2u32.checked_pow(failures).unwrap_or(u32::MAX);
     BACKOFF_BASE.saturating_mul(factor).min(BACKOFF_MAX)
 }
@@ -394,7 +394,7 @@ pub fn backoff(failures: u32) -> Duration {
 /// When automatic runs are due. Folders are keyed by the target's folder path, never by its id
 /// (a list position that shifts when a source is removed). Pure: the caller passes the time.
 #[derive(Debug)]
-pub struct Scheduler {
+struct Scheduler {
     startup_pending: bool,
     changed: BTreeMap<PathBuf, Instant>,
     /// Last change time of the folders a running batch took, to requeue them unchanged.
@@ -403,14 +403,8 @@ pub struct Scheduler {
     failures: u32,
 }
 
-impl Default for Scheduler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Scheduler {
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self {
             startup_pending: true,
             changed: BTreeMap::new(),
@@ -421,11 +415,11 @@ impl Scheduler {
     }
 
     /// Records a change in `folder`; true when the folder was not pending yet.
-    pub fn on_change(&mut self, folder: PathBuf, now: Instant) -> bool {
+    fn on_change(&mut self, folder: PathBuf, now: Instant) -> bool {
         self.changed.insert(folder, now).is_none()
     }
 
-    pub fn next_batch(&mut self, now: Instant) -> Option<Batch> {
+    fn next_batch(&mut self, now: Instant) -> Option<Batch> {
         if self.retry_at.is_some_and(|at| now < at) {
             return None;
         }
@@ -452,7 +446,7 @@ impl Scheduler {
     }
 
     /// Ends a batch; returns the retry delay when it is requeued.
-    pub fn finish(&mut self, batch: Batch, outcome: Outcome, now: Instant) -> Option<Duration> {
+    fn finish(&mut self, batch: Batch, outcome: Outcome, now: Instant) -> Option<Duration> {
         let delay = match outcome {
             Outcome::Done => {
                 self.failures = 0;
@@ -483,7 +477,7 @@ impl Scheduler {
     }
 
     /// How long until a batch can be due; None when nothing is pending.
-    pub fn next_wake(&self, now: Instant) -> Option<Duration> {
+    fn next_wake(&self, now: Instant) -> Option<Duration> {
         let due_at = if self.startup_pending {
             now
         } else {
@@ -497,12 +491,12 @@ impl Scheduler {
     }
 
     /// Drops the changes of folders no longer configured.
-    pub fn forget_except(&mut self, folders: &BTreeSet<PathBuf>) {
+    fn forget_except(&mut self, folders: &BTreeSet<PathBuf>) {
         self.changed.retain(|folder, _| folders.contains(folder));
     }
 
     /// Lifts the retry delay and restarts the backoff (the config or the session changed).
-    pub fn retry_now(&mut self) {
+    fn retry_now(&mut self) {
         self.retry_at = None;
         self.failures = 0;
     }
@@ -515,7 +509,7 @@ fn roots_of(target: &SyncTarget) -> impl Iterator<Item = &PathBuf> {
 
 /// Every watched root paired with its target's folder, also under the root's canonical path:
 /// macOS reports events under canonical paths (symlinks resolved).
-pub fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
+fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
     targets
         .iter()
         .flat_map(|t| roots_of(t).map(move |root| (root, &t.path)))
@@ -530,7 +524,7 @@ pub fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
 
 /// The folders (each target's `path`) of every target whose root (`root_map`) holds an event
 /// path: a source's tree is read recursively, so nested sources may all hold the changed save.
-pub fn folders_of(roots: &[(PathBuf, PathBuf)], path: &Path) -> BTreeSet<PathBuf> {
+fn folders_of(roots: &[(PathBuf, PathBuf)], path: &Path) -> BTreeSet<PathBuf> {
     roots
         .iter()
         .filter(|(root, _)| path.starts_with(root))

@@ -54,7 +54,7 @@ fn process_env(name: &str) -> Option<String> {
 /// The secret `name` from `lookup` (the environment): the variable itself when set and not empty,
 /// else the file `{name}_FILE` names, without one trailing newline. None when neither is set;
 /// Err for an unreadable or empty file.
-pub fn secret_from(
+fn secret_from(
     lookup: &dyn Fn(&str) -> Option<String>,
     name: &str,
 ) -> Result<Option<Zeroizing<String>>> {
@@ -100,7 +100,7 @@ pub fn env_webdav_password() -> Option<String> {
 
 /// The vault secret given without a prompt: WAYSTONE_PASSPHRASE[_FILE] (recovery false) or
 /// WAYSTONE_RECOVERY_KEY[_FILE] (recovery true), never both.
-pub fn headless_vault_secret_from(
+fn headless_vault_secret_from(
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<(Zeroizing<String>, bool)>> {
     let passphrase = secret_from(lookup, PASSPHRASE_VAR)?;
@@ -210,7 +210,7 @@ pub fn require_server(cfg: &WaystoneConfig) -> Result<&str> {
 
 /// Whether an unlock error is passing server or network trouble, retried rather than fatal: no
 /// answer in time, or an HTTP 408, 429 or 5xx (e.g. a proxy in front of a restarting server).
-pub fn is_transient(e: &anyhow::Error) -> bool {
+fn is_transient(e: &anyhow::Error) -> bool {
     e.chain().any(|c| match c.downcast_ref::<reqwest::Error>() {
         Some(r) => r.is_timeout() || r.is_connect() || r.is_request(),
         None => http_status_of(&c.to_string())
@@ -261,14 +261,14 @@ pub fn session_identity(
     (username, password)
 }
 
-/// The WebDAV password known without asking: WAYSTONE_WEBDAV_PASSWORD > `stored`.
+/// The WebDAV password known without asking: WAYSTONE_WEBDAV_PASSWORD[_FILE] > `stored`.
 fn known_password(stored: Option<String>) -> Option<String> {
     env_webdav_password().or(stored)
 }
 
 /// (username, known WebDAV password) the GUI uses without prompting: the keychain session's
 /// identity (`session_identity`, or the configured username without a session) and
-/// WAYSTONE_WEBDAV_PASSWORD or the session's stored password.
+/// WAYSTONE_WEBDAV_PASSWORD[_FILE] or the session's stored password.
 pub fn known_webdav_identity(
     session: Option<&StoredSession>,
     configured: Option<String>,
@@ -285,7 +285,7 @@ pub fn needs_webdav_password(username: Option<&str>, password: Option<&str>) -> 
     username.is_some() && password.is_none()
 }
 
-/// WAYSTONE_WEBDAV_PASSWORD > `stored` > prompt (only when a username is set).
+/// WAYSTONE_WEBDAV_PASSWORD[_FILE] > `stored` > prompt (only when a username is set).
 pub fn resolve_webdav_password(
     username: Option<&str>,
     stored: Option<String>,

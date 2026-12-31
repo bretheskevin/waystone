@@ -41,7 +41,7 @@ enum Commands {
         /// WebDAV server URL
         #[arg(long)]
         server: String,
-        /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD or prompt)
+        /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD[_FILE] or prompt)
         #[arg(long)]
         username: Option<String>,
         /// Encrypt saves with a passphrase (prints a recovery key)
