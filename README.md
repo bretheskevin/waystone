@@ -65,6 +65,70 @@ window, with arguments it runs the command in the terminal (`waystone push …`,
 On a headless Linux server the `.deb` still installs the webview libraries, even though the
 CLI never opens a window.
 
+#### Sources
+
+The folders Waystone syncs live in `config.json`, shared with the app:
+
+```sh
+waystone source add --path /srv/appdata/lichii/data   # adapter and system are detected
+waystone source add --path ~/roms --adapter rom_keyed --name ROMs   # override what is detected
+waystone source list                                  # "#<id>  name  adapter  system  path"
+waystone source remove Lichii                         # by name or by number
+```
+
+`add` also takes `--system`, `--name`, `--preset` and `--save-dir`.
+
+#### Automatic sync on a server: `waystone watch`
+
+`waystone watch` runs until stopped: one full sync at start, then it pushes a source's saves
+once they stopped changing for a few seconds. It never pulls (a running emulator could write
+its in-memory save over a pulled one); run `waystone sync` for that. It follows edits to
+`config.json` (for example `waystone source add`) without a restart, logs to stdout and to
+`waystone.log`, and ignores the app's auto sync switch.
+
+Nobody types anything, so the secrets come from the environment. Each variable also has a
+`_FILE` form naming a file that holds the value (one trailing newline is ignored):
+
+| Variable | Use |
+|---|---|
+| `WAYSTONE_WEBDAV_PASSWORD` | the WebDAV password, when the config has a username (every command reads it) |
+| `WAYSTONE_PASSPHRASE` | the passphrase of an encrypted server |
+| `WAYSTONE_RECOVERY_KEY` | or its recovery key (not both) |
+| `WAYSTONE_NO_KEYCHAIN=1` | same as `--no-keychain`: never touch the OS keychain |
+
+Without `--no-keychain`, a session already in the keychain is used first. On a server, pass
+`--no-keychain`: a locked Secret Service could wait forever on an unlock prompt.
+
+Exit codes: 0 once stopped (SIGINT or SIGTERM end the current run first; a second signal
+exits at once with 130), 1 when it cannot go on without help: no server configured, a missing
+or wrong passphrase, a WebDAV user without a password. An unreachable server is not an error:
+watch retries, waiting longer each time (up to 10 minutes).
+
+The app and `waystone watch` (and the writing commands: `sync`, `push`, `pull`, the restores)
+share a lock file, `sync.lock` in the config folder, so they never write saves at the same
+time. A command that finds it taken exits 1 and asks to try again; watch retries by itself.
+
+A systemd user unit (`~/.config/systemd/user/waystone-watch.service`):
+
+```ini
+[Unit]
+Description=Waystone automatic save sync
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/waystone watch --no-keychain
+LoadCredential=waystone-passphrase:/home/me/.config/waystone/passphrase
+Environment=WAYSTONE_PASSPHRASE_FILE=%d/waystone-passphrase
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user enable --now waystone-watch`, then `journalctl --user -u waystone-watch -f`
+to follow it. Run `loginctl enable-linger <user>` so it runs without a login session.
+
 ### Development
 
 ```sh

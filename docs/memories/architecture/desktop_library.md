@@ -53,6 +53,8 @@
   path does not change.
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
+  guard also holds the cross-process `desktop::sync_lock` (a claim fails while `waystone watch`
+  syncs; a lock-file I/O error only warns and the claim proceeds without it). The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).
 - `sync_run::RunMode::AutoPush` (automatic sync) plans like `Sync` but never pulls (the user's
   choice: a running emulator could write its in-memory save over a pulled one): plain pulls are
@@ -64,7 +66,8 @@
 - PROPFIND hrefs are absolute paths (`/<base path>/…`): build child URLs from the collection path
   plus the href's last segment (`waystone_sync::orchestration::json_children`), never by joining
   the href to the server URL, which breaks on a server URL with a path.
-- Auto sync is an app-side service (`app/src/auto_sync.rs`), not the UI: a `notify` watcher on
+- Auto sync is a service, not the UI: the engine in `desktop/src/auto_sync.rs`, which the GUI
+  runs through `app/src/auto_sync.rs` (`GuiHost`, `start`/`reconfigure`/`retry_now`): a `notify` watcher on
   each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
   (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target of that folder:
   several sources may share one, nothing enforces unique paths) once quiet for 8 s; one full
@@ -89,3 +92,14 @@
   `File::try_lock`, flock on Linux: two opens in the same process also conflict), held per run
   by every writing operation. `desktop::sources` holds the source list edits shared by the app
   and `waystone source` (`add_source` auto-detects the adapter via `detect_folder_layout`).
+- `waystone watch` is `desktop/src/watch.rs` `CliHost` over the same engine (user's choices: it
+  ignores the config's `auto_sync`; never prompts). Its session comes from
+  `cli_session::open_headless`: keychain session, else env secrets (`secret_from`: `NAME` or
+  `NAME_FILE`); `Ok(None)` = offline (retried), `Err` = fatal, exit 1. `--no-keychain` /
+  `WAYSTONE_NO_KEYCHAIN` swaps in `keychain::NoKeychain` (a locked Secret Service can block on
+  an unlock prompt). Its bool needs clap's `FalseyValueParser`: SetTrue's default parser
+  refuses `1`. A second `notify` watcher on the config dir reloads `config.json` (500 ms
+  debounce, `config_change`); another server/user drops the cached session. Its callback must
+  not log for other files: `waystone.log` lives in the same dir. The writing CLI commands
+  (`run_planned` unless dry run, history/snapshot restore) take `sync_lock` and refuse with
+  `AnotherSyncRunning` when it is held.
