@@ -65,7 +65,7 @@ export default async function scenario(rec, ctx) {
   await rec.scene('retroarch-form', { minMs: 6500 });
   await rec.clearHighlights();
   await reveal(rec, { label: 'Emulator save folder' });
-  await rec.caption('3 · Pick one', 'Save layout, emulator and its save folder are set too. The library behind is still empty', { place: 'top' });
+  await rec.caption('3 · Pick one', 'The emulator and its save folder are set too. The library behind is still empty', { place: 'top' });
   await rec.highlight({ label: 'Emulator save folder' }, 'neutral');
   await rec.scene('still-empty', { minMs: 6000 });
   await rec.clearHighlights();

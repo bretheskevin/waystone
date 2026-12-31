@@ -7,6 +7,7 @@ import type {
   AppInfo,
   ConflictEntry,
   DetectedSource,
+  FolderLayout,
   HistoryView,
   SaveRow,
   Settings,
@@ -71,12 +72,12 @@ function seedRows(): SaveRow[] {
 
 const CATALOG: SourceCatalog = {
   adapters: [
-    { id: "jksv", label: "JKSV (Switch)", needsSystem: true, fixedSystem: null, usesPresets: false },
-    { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false },
-    { id: "rom_keyed", label: "ROM folder", needsSystem: false, fixedSystem: null, usesPresets: true },
-    { id: "twilight", label: "TWiLight Menu++", needsSystem: false, fixedSystem: null, usesPresets: false },
-    { id: "checkpoint", label: "Checkpoint (3DS)", needsSystem: true, fixedSystem: null, usesPresets: false },
-    { id: "lichii", label: "Lichii (Switch emulator)", needsSystem: true, fixedSystem: "switch", usesPresets: false },
+    { id: "jksv", label: "JKSV (Switch)", needsSystem: true, fixedSystem: null, usesPresets: false, systems: ["switch"] },
+    { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false, systems: ["gba", "gbc", "gb"] },
+    { id: "rom_keyed", label: "ROM folder", needsSystem: false, fixedSystem: null, usesPresets: true, systems: [] },
+    { id: "twilight", label: "TWiLight Menu++", needsSystem: false, fixedSystem: null, usesPresets: false, systems: [] },
+    { id: "checkpoint", label: "Checkpoint (3DS)", needsSystem: true, fixedSystem: null, usesPresets: false, systems: ["3ds", "switch"] },
+    { id: "lichii", label: "Lichii (Switch emulator)", needsSystem: true, fixedSystem: "switch", usesPresets: false, systems: ["switch"] },
   ],
   systems: ["switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp"],
   presets: [
@@ -85,6 +86,23 @@ const CATALOG: SourceCatalog = {
     { id: "drastic", label: "DraStic", needsSaveDir: true },
   ],
 };
+
+// The demo reads a folder's layout from its name ("…/jksv", "…/empty"); anything else is a ROM folder.
+const FOLDER_LAYOUTS: [needle: string, layout: FolderLayout][] = [
+  ["lichii", { kind: "detected", adapter: "lichii", systems: ["switch"], savesBesideRoms: false }],
+  ["twilight", { kind: "detected", adapter: "twilight", systems: [], savesBesideRoms: false }],
+  ["checkpoint", { kind: "detected", adapter: "checkpoint", systems: ["3ds", "switch"], savesBesideRoms: false }],
+  ["jksv", { kind: "detected", adapter: "jksv", systems: ["switch"], savesBesideRoms: false }],
+  ["mgba", { kind: "detected", adapter: "mgba", systems: ["gba", "gbc", "gb"], savesBesideRoms: false }],
+  ["empty", { kind: "empty" }],
+  ["missing", { kind: "missing" }],
+];
+
+function folderLayout(path: string): FolderLayout {
+  const lower = path.toLowerCase();
+  const hit = FOLDER_LAYOUTS.find(([needle]) => lower.includes(needle));
+  return hit?.[1] ?? { kind: "detected", adapter: "rom_keyed", systems: [], savesBesideRoms: true };
+}
 
 const DETECTED: DetectedSource[] = [
   {
@@ -338,6 +356,7 @@ export function createMockBackend() {
     game_art: () => null,
     open_path: () => undefined,
     pick_folder: () => "/home/player/roms/gba",
+    detect_folder_layout: (a) => folderLayout(String(a.path)),
     detect_sources: () => DETECTED,
     pick_emulator_app: () => "/home/player/Applications/RetroArch.AppImage",
     detect_from_executable: (a) => {

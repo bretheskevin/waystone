@@ -67,7 +67,17 @@ export type AdapterInfo = {
   needsSystem: boolean;
   fixedSystem: string | null;
   usesPresets: boolean;
+  // Systems this layout can hold, the usual one first; empty for ROM-keyed layouts (system "").
+  systems: string[];
 };
+
+// What `detect_folder_layout` read from a folder. `systems`: plausible systems, best guess first
+// (one = settled, empty = ROM-keyed layout).
+export type FolderLayout =
+  | { kind: "detected"; adapter: string; systems: string[]; savesBesideRoms: boolean }
+  | { kind: "empty" }
+  | { kind: "missing" }
+  | { kind: "unreadable"; error: string };
 
 export type PresetInfo = { id: string; label: string; needsSaveDir: boolean };
 

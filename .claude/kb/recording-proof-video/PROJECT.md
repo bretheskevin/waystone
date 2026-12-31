@@ -152,9 +152,14 @@ fake devices).
 - Sync strip (`features/sync/SyncStrip.tsx`, `role=status` inside `main`): "Checking saves against
   the server", then "Syncing i of n: <game>" + Uploading/Downloading. Result: a sonner toast
   (bottom right) with the engine's headline `Done — 5 uploaded` (`sync/src/engine.rs`, em dash).
-- Source form (`SourceFormDialog.tsx`): Name, Folder (typable input + Browse), Save layout (Radix
-  select, default "JKSV (Switch)"), System (default Switch), submit "Add source" (the header has a
-  button with the same text: target the dialog's `button[type=submit]`).
+- Source form (`SourceFormDialog.tsx`): Name, Folder (typable input + Browse), no save layout to
+  pick: the app reads the folder 300 ms after typing stops (at once after Browse) and says what it
+  found in a muted line under Folder ("JKSV saves for Switch", "Looking at this folder…" meanwhile;
+  an empty, missing or unreadable folder shows a red refusal and disables the submit). System (Radix
+  select) appears only when the folder could hold several systems (mGBA: GBA/GBC/GB, best guess
+  selected), Emulator only for a ROM folder. Submit "Add source" (the header has a button with the
+  same text: target the dialog's `button[type=submit]`, and wait for the hint: it stays disabled
+  until the folder is read).
 - Confirmations are the app's own Radix alert dialogs (`role=alertdialog`): click their buttons.
 - Overlay placement: the badge sits bottom left, above the nav's Server line (toasts are bottom
   right, the header is full); captions bottom centre by default, `{ place: 'raised' }` (96 px up)

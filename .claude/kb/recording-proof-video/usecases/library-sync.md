@@ -27,8 +27,9 @@ Last proven: PR #7 · 131770d · 27/12/2026 · 61 s, take 1 after one calibratio
 2. Step 2 "Encryption": left off; **Set up**; asserts "Server set up without encryption."
    ("You're connected" screen); Continue.
 3. Empty library ("Add a folder of saves to start syncing."); **Add source** (the header one, the
-   first in DOM order); Name `Switch (JKSV)`, Folder typed (`<run>/saves/JKSV`), asserts the default
-   Save layout "JKSV (Switch)"; submits the dialog's `button[type=submit]`.
+   first in DOM order); Name `Switch (JKSV)`, Folder typed (`<run>/saves/JKSV`); no layout to pick:
+   waits for the hint "JKSV saves for Switch" under Folder (the folder is detected as JKSV, no
+   System field) and highlights it; submits the dialog's `button[type=submit]`.
 4. Before: waits until the five tiles are scanned, asserts names and "Push needed" on all; selects
    Hollow Knight, detail panel Server line "Not on the server yet".
 5. **Sync all**: the strip (`main [role=status]`) "Syncing 1 of 5: Celeste · Uploading"; toast

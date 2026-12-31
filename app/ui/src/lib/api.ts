@@ -5,6 +5,7 @@ import type {
   AppInfo,
   ConflictScan,
   DetectedSource,
+  FolderLayout,
   HistoryView,
   LogLevel,
   ResolveArgs,
@@ -162,6 +163,7 @@ export const api = {
   detectSources: () => call<DetectedSource[]>("detect_sources"),
   pickEmulatorApp: () => call<string | null>("pick_emulator_app"),
   detectFromExecutable: (path: string) => call<DetectedSource>("detect_from_executable", { path }),
+  detectFolderLayout: (path: string) => call<FolderLayout>("detect_folder_layout", { path }),
   logUi: (level: LogLevel, message: string) => call<void>("log_ui", { level, message }),
 
   listen: <K extends keyof SyncEvents>(event: K, cb: (payload: SyncEvents[K]) => void) =>

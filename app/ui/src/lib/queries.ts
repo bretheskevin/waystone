@@ -16,6 +16,7 @@ export const keys = {
   conflicts: ["scan_conflicts"] as const,
   settings: ["get_settings"] as const,
   detected: ["detect_sources"] as const,
+  folderLayout: (path: string) => ["detect_folder_layout", path] as const,
   history: (id: number | null) => [PER_TARGET.history, id] as const,
   snapshots: (id: number | null) => [PER_TARGET.snapshots, id] as const,
   gameArt: (id: number, groupKey: string) => [PER_TARGET.gameArt, id, groupKey] as const,

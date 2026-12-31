@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import type {
   AppInfo,
   DetectedSource,
+  FolderLayout,
   SaveRow,
   Settings,
   SourceCatalog,
@@ -77,7 +78,9 @@ export const scan = (rows: SaveRow[], over: Partial<TargetScan> = {}): TargetSca
 });
 
 export const catalog: SourceCatalog = {
-  adapters: [{ id: "rom_keyed", label: "Emulator saves next to ROMs", needsSystem: false, fixedSystem: null, usesPresets: true }],
+  adapters: [
+    { id: "rom_keyed", label: "Emulator saves next to ROMs", needsSystem: false, fixedSystem: null, usesPresets: true, systems: [] },
+  ],
   systems: ["gba"],
   presets: [{ id: "retroarch", label: "RetroArch", needsSaveDir: true }],
 };
@@ -126,6 +129,9 @@ export function makeApi() {
     detectSources: vi.fn().mockResolvedValue([] as DetectedSource[]),
     pickEmulatorApp: vi.fn().mockResolvedValue(null as string | null),
     detectFromExecutable: vi.fn().mockResolvedValue(detected()),
+    detectFolderLayout: vi
+      .fn()
+      .mockResolvedValue({ kind: "detected", adapter: "rom_keyed", systems: [], savesBesideRoms: false } as FolderLayout),
     logUi: vi.fn().mockResolvedValue(undefined),
     listen: vi.fn().mockResolvedValue(() => {}),
     checkUpdate: vi.fn().mockResolvedValue({ available: false, currentVersion: "0.8.0" }),
