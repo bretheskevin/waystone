@@ -33,6 +33,7 @@
   --panel: #121318;
   --field: #17181e;
   --raised: #1e1f27;
+  --raised-hover: #272833;
   --selected: #23243a;
   --sync: #22d3ee;
   --warning: #f59e0b;
@@ -77,6 +78,7 @@
   --color-panel: var(--panel);
   --color-field: var(--field);
   --color-raised: var(--raised);
+  --color-raised-hover: var(--raised-hover);
   --color-selected: var(--selected);
   --color-sync: var(--sync);
   --color-warning: var(--warning);

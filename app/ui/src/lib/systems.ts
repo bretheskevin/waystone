@@ -30,3 +30,14 @@ export function sourceLine(sourceName: string, system: string): string {
   if (!system || same(long) || same(systemShort(system))) return name || long;
   return name ? `${name}, ${long}` : long;
 }
+
+// A save slot as people read it. "battery" (cartridge games) and "main" (Switch) are the one
+// save every game has, so they are not shown; the others keep the backend's number.
+export function slotLabel(slot: string): string | null {
+  if (slot === "battery" || slot === "main") return null;
+  if (slot === "device") return "Device save";
+  if (slot === "dsiware") return "DSiWare";
+  const m = /^(slot|dsiware)-(\d+)$/.exec(slot);
+  if (m) return `${m[1] === "slot" ? "Slot" : "DSiWare"} ${m[2]}`;
+  return slot;
+}

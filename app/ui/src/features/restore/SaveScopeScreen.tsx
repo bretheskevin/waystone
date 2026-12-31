@@ -26,7 +26,7 @@ export function SaveScopeScreen<T extends ScopedItem>({ title, description, scop
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader title={title} description={description} />
       <SavePicker scope={scope} />
-      <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-7 py-4">{body()}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-6 py-4">{body()}</div>
     </div>
   );
 }

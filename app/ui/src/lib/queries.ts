@@ -24,9 +24,14 @@ export const keys = {
 
 export const useAppInfo = () => useQuery({ queryKey: keys.appInfo, queryFn: api.appInfo });
 export const useTargets = () => useQuery({ queryKey: keys.targets, queryFn: api.listTargets });
-export const useScans = () => useQuery({ queryKey: keys.scans, queryFn: api.scanAll });
+// While the app is on screen the library follows the disk and the server on its own (paused when hidden).
+const LIBRARY_POLL_MS = 5 * 60_000;
+
+export const useScans = () =>
+  useQuery({ queryKey: keys.scans, queryFn: api.scanAll, refetchInterval: LIBRARY_POLL_MS });
 export const useCatalog = () => useQuery({ queryKey: keys.catalog, queryFn: api.sourceCatalog, staleTime: Infinity });
-export const useConflicts = () => useQuery({ queryKey: keys.conflicts, queryFn: api.scanConflicts });
+export const useConflicts = () =>
+  useQuery({ queryKey: keys.conflicts, queryFn: api.scanConflicts, refetchInterval: LIBRARY_POLL_MS });
 // Emulators found on this PC that no source syncs yet: one scan per app start, refetched on demand.
 const notAdded = (found: DetectedSource[]) => found.filter((d) => !d.alreadyAdded);
 export const useDetected = () =>
@@ -40,6 +45,11 @@ export const useGameArt = (id: number, groupKey: string) =>
 export function refreshLibrary(qc: QueryClient): void {
   qc.invalidateQueries({ queryKey: keys.scans });
   qc.invalidateQueries({ queryKey: keys.conflicts });
+}
+
+// Back on the window: rescan only what is older than the stale time, and only on a screen showing it.
+export function refreshStaleLibrary(qc: QueryClient): void {
+  for (const queryKey of [keys.scans, keys.conflicts]) qc.refetchQueries({ queryKey, stale: true, type: "active" });
 }
 
 // Which emulators found on this PC are already sources follows the source list.
