@@ -331,6 +331,21 @@ describe("SourceFormDialog", () => {
       expect(mockApi.detectFolderLayout).toHaveBeenCalledWith("/sd/JKSV");
     });
 
+    it("says nothing about a cleared folder and holds the submit", async () => {
+      const user = userEvent.setup();
+      mockApi.detectFolderLayout.mockResolvedValue(foundLayout("jksv", ["switch"]));
+      const dialog = await renderAdd();
+      const folder = await within(dialog).findByLabelText("Folder");
+      await user.type(folder, "/sd/JKSV");
+      expect(await within(dialog).findByText("JKSV saves for Switch")).toBeInTheDocument();
+
+      await user.clear(folder);
+
+      expect(within(dialog).queryByText("JKSV saves for Switch")).not.toBeInTheDocument();
+      expect(within(dialog).queryByText("Looking at this folder…")).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
     it("keeps an emulator proposal's layout, even on another of its ROM folders", async () => {
       const user = userEvent.setup();
       mockApi.detectSources.mockResolvedValue([detected({ romFolders: ["/home/player/roms", "/media/games/gba"] })]);

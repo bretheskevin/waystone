@@ -7,7 +7,7 @@ use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
 use crate::model::{DetectedSource, FolderLayout, TargetInput, system_names, target_from_input};
 use anyhow::{Context, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs::ReadDir;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -275,10 +275,11 @@ struct FolderListing {
 impl FolderListing {
     /// Err only when `root` itself cannot be listed; a nested dir that fails is skipped. Symlinked
     /// dirs are not followed. A dir is opened only when its turn comes, so one handle is open at a
-    /// time whatever the number of subdirs.
+    /// time whatever the number of subdirs. Breadth first: a capped walk still has every shallow
+    /// level, where the layout rules look (`_nds/TWiLightMenu`, `nand/user/save`, title dirs).
     fn walk(root: &Path) -> std::io::Result<Self> {
         let mut out = Self::default();
-        let mut subdirs = Vec::new();
+        let mut subdirs = VecDeque::new();
         let mut next = Some((std::fs::read_dir(root)?, String::new(), 1));
         while let Some((rd, prefix, depth)) = next.take() {
             for entry in rd.flatten() {
@@ -292,7 +293,7 @@ impl FolderListing {
                 };
                 if kind.is_dir() {
                     if depth < FOLDER_MAX_DEPTH {
-                        subdirs.push((entry.path(), format!("{rel}/"), depth + 1));
+                        subdirs.push_back((entry.path(), format!("{rel}/"), depth + 1));
                     }
                     out.dirs.push(rel);
                 } else if kind.is_file() || entry.path().is_file() {
@@ -305,8 +306,10 @@ impl FolderListing {
     }
 
     /// The next of `subdirs` that opens; those that fail are logged and skipped.
-    fn open_next(subdirs: &mut Vec<(PathBuf, String, usize)>) -> Option<(ReadDir, String, usize)> {
-        while let Some((dir, prefix, depth)) = subdirs.pop() {
+    fn open_next(
+        subdirs: &mut VecDeque<(PathBuf, String, usize)>,
+    ) -> Option<(ReadDir, String, usize)> {
+        while let Some((dir, prefix, depth)) = subdirs.pop_front() {
             match std::fs::read_dir(&dir) {
                 Ok(rd) => return Some((rd, prefix, depth)),
                 Err(e) => log::warn!("[detect] list {} failed, skipped: {e}", dir.display()),
@@ -1700,6 +1703,17 @@ mod tests {
         assert_eq!(listing.files.len(), 300);
         assert_eq!(listing.dirs.len(), 600);
         assert!(!listing.capped);
+    }
+
+    #[test]
+    fn folder_listing_lists_shallow_levels_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        for deep in ["a/b/c", "z/y/x"] {
+            std::fs::create_dir_all(tmp.path().join(deep)).unwrap();
+        }
+        let listing = FolderListing::walk(tmp.path()).unwrap();
+        let depths: Vec<usize> = listing.dirs.iter().map(|d| d.split('/').count()).collect();
+        assert!(depths.is_sorted(), "{:?}", listing.dirs);
     }
 
     #[cfg(unix)]

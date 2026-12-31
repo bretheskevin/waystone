@@ -74,7 +74,7 @@ fn is_rom(path: &str) -> bool {
 /// A loose mGBA save. mGBA writes them flat: a `.sav` in a `<title>/<slot>/` tree is a Switch
 /// game's own save data (Breath of the Wild's `0/game_data.sav`).
 fn is_loose_mgba_save(path: &str) -> bool {
-    !is_title_slot_file(path) && MgbaAdapter::is_save_file(base_name(path))
+    !is_title_slot_file(path) && MgbaAdapter::is_save_file(path)
 }
 
 fn is_switch_title_id(tid: &str) -> bool {
@@ -109,8 +109,8 @@ fn checkpoint_systems(files: &[&str]) -> Vec<SystemId> {
 /// `files` and `dirs` are relative to the folder, `/`-separated. None: nothing recognizable.
 /// Several layouts at once: the first in the order Lichii, TWiLight, Checkpoint, ROM folder,
 /// mGBA, JKSV wins.
-pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
-    let (files, dirs) = (visible(files), visible(dirs));
+pub fn detect_layout(listed_files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
+    let (files, dirs) = (visible(listed_files), visible(dirs));
 
     if dirs.contains(&LICHII_SAVE_ROOT) {
         return guess(LICHII_ADAPTER);
@@ -131,8 +131,10 @@ pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
         });
     }
     if files.iter().any(|f| is_rom(f)) {
-        let owned: Vec<String> = files.iter().map(|f| String::from(*f)).collect();
-        let beside = pair_roms(&owned).iter().any(|p| !p.save_paths.is_empty());
+        // pair_roms skips hidden entries itself.
+        let beside = pair_roms(listed_files)
+            .iter()
+            .any(|p| !p.save_paths.is_empty());
         return Some(LayoutGuess {
             adapter: "rom_keyed",
             systems: Vec::new(),

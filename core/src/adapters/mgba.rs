@@ -13,9 +13,9 @@ impl MgbaAdapter {
         Self { system }
     }
 
-    /// A battery save, numbered battery save or save state name, as mGBA writes them.
-    pub fn is_save_file(name: &str) -> bool {
-        Self::parse_filename(name).is_some()
+    /// A file whose name is a battery save, numbered battery save or save state, as mGBA writes them.
+    pub fn is_save_file(path: &str) -> bool {
+        Self::parse_filename(path).is_some()
     }
 
     fn parse_filename(path: &str) -> Option<(String, FileKind)> {
