@@ -46,8 +46,10 @@
   `initial`) keeps its stored adapter/preset, and a `RomFolderChoices` pick returns to the seed.
   The user chose: empty/missing/unreadable folders are refused (submit disabled), System shows
   only for > 1 plausible system. **Gotchas:** the query runs only when the debounced path equals
-  the current one, else a cleared field re-reads the old folder; browsing the same folder again
-  invalidates its cached result (the user may have just filled it), as the path does not change.
+  the current one, else a cleared field re-reads the old folder; its results are never fresh
+  (`staleTime: 0`, against the app's 30 s), so a folder typed again is read again, and browsing
+  the same folder again invalidates its cached result (the user may have just filled it), as the
+  path does not change.
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).

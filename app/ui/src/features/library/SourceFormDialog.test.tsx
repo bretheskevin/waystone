@@ -234,6 +234,16 @@ describe("SourceFormDialog", () => {
       expect(options.map((o) => o.textContent)).toEqual(["Game Boy Advance", "Game Boy Color", "Game Boy"]);
     });
 
+    it("holds the submit while the folder is being read", async () => {
+      const dialog = await renderAdd();
+      mockApi.detectFolderLayout.mockReturnValue(new Promise<FolderLayout>(() => {}));
+
+      await browseTo(dialog, "/media/sd/JKSV");
+
+      expect(await within(dialog).findByText("Looking at this folder…")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
     it("refuses an empty folder", async () => {
       const dialog = await renderAdd();
 

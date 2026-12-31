@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::adapters::checkpoint::CheckpointAdapter;
-use crate::adapters::lichii::SAVE_ROOT as LICHII_SAVE_ROOT;
+use crate::adapters::lichii::{ADAPTER_ID as LICHII_ADAPTER, SAVE_ROOT as LICHII_SAVE_ROOT};
 use crate::adapters::mgba::MgbaAdapter;
 use crate::model::SystemId;
 use crate::rom_pair::{is_hidden, pair_roms};
@@ -25,7 +25,7 @@ pub struct LayoutGuess {
 /// The systems an adapter can hold, best guess first; empty for ROM-keyed adapters.
 pub fn adapter_systems(adapter: &str) -> Vec<SystemId> {
     match adapter {
-        "jksv" | "lichii" => vec![SystemId::Switch],
+        "jksv" | LICHII_ADAPTER => vec![SystemId::Switch],
         "checkpoint" => vec![SystemId::ThreeDS, SystemId::Switch],
         "mgba" => vec![SystemId::Gba, SystemId::Gbc, SystemId::Gb],
         _ => Vec::new(),
@@ -113,7 +113,7 @@ pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
     let (files, dirs) = (visible(files), visible(dirs));
 
     if dirs.contains(&LICHII_SAVE_ROOT) {
-        return guess("lichii");
+        return guess(LICHII_ADAPTER);
     }
     let twilight_menu_dir = parent_dir(GLOBAL_SAVE_DIR);
     if dirs

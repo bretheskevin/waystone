@@ -37,8 +37,8 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const [name, setName] = useState(seed?.name ?? "");
   const [path, setPath] = useState(seed?.path ?? "");
   const [system, setSystem] = useState(seed?.system ?? "");
-  const [chosenPreset, setChosenPreset] = useState(seed?.preset ?? NO_PRESET);
-  const [presetTouched, setPresetTouched] = useState(false);
+  // null until the user picks an emulator.
+  const [chosenPreset, setChosenPreset] = useState<string | null>(null);
   const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);
   // The seed's layout holds until the user types or browses another folder.
@@ -48,7 +48,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const info = catalog.adapters.find((a) => a.id === adapter);
   const systems = found ? found.systems : seedSystems(info, seed?.system);
   const effectiveSystem = systems.includes(system) ? system : (systems[0] ?? "");
-  const preset = !presetTouched && found?.savesBesideRoms ? NO_PRESET : chosenPreset;
+  const preset = chosenPreset ?? (found?.savesBesideRoms ? NO_PRESET : (seed?.preset ?? NO_PRESET));
   const usesPresets = !!info?.usesPresets;
   const presetInfo = usesPresets ? catalog.presets.find((p) => p.id === preset) : undefined;
   const systemOptions = systems.map((s) => ({ value: s, label: systemLabel(s) }));
@@ -105,11 +105,6 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     changed(value, how);
   };
 
-  const choosePreset = (value: string) => {
-    setPresetTouched(true);
-    setChosenPreset(value);
-  };
-
   const folderReady = check.state === "seed" || check.state === "detected";
   const blocked = !path.trim() || !folderReady;
 
@@ -148,7 +143,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       )}
       {usesPresets && (
         <Field id={`${id}-preset`} label="Emulator">
-          <OptionSelect id={`${id}-preset`} value={preset} onChange={choosePreset} options={presetOptions} />
+          <OptionSelect id={`${id}-preset`} value={preset} onChange={setChosenPreset} options={presetOptions} />
         </Field>
       )}
       {presetInfo && (

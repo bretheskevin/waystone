@@ -50,6 +50,8 @@ export function useFolderLayout(path: string) {
     // Not before the pause: the debounced value still holds the folder from before the change.
     enabled: detecting && checked !== "" && checked === folder,
     placeholderData: keepPreviousData,
+    // A folder's contents change under the form: one typed again is read again, never served from cache.
+    staleTime: 0,
   });
   const settled = checked === folder && !query.isPlaceholderData && !query.isFetching;
 

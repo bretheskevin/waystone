@@ -75,8 +75,8 @@ describe("seedSystems", () => {
     expect(seedSystems(adapter({ id: "jksv", systems: ["switch"] }), "3ds")).toEqual(["switch", "3ds"]);
   });
 
-  it("has no system for a ROM-keyed layout", () => {
-    expect(seedSystems(adapter({ id: "rom_keyed", needsSystem: false, systems: [] }), "")).toEqual([]);
+  it("has no system for a ROM-keyed layout, even one stored with a system", () => {
+    expect(seedSystems(adapter({ id: "rom_keyed", needsSystem: false, systems: [] }), "gba")).toEqual([]);
   });
 
   it("keeps the stored system of a layout the catalog doesn't know", () => {
