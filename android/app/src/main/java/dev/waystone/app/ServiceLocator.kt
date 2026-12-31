@@ -7,6 +7,7 @@ import dev.waystone.data.config.Settings
 import dev.waystone.app.log.LogShare
 import dev.waystone.data.log.WsLogFile
 import dev.waystone.data.config.SettingsStore
+import dev.waystone.data.config.davBaseUrl
 import dev.waystone.data.dav.OkHttpWebDav
 import dev.waystone.data.fs.SafRomFileSource
 import dev.waystone.data.fs.SafTree
@@ -48,6 +49,7 @@ import uniffi.waystone_mobile.WebDav
 import uniffi.waystone_mobile.checkpointNormalize
 import uniffi.waystone_mobile.jksvNormalize
 import uniffi.waystone_mobile.mgbaNormalize
+import uniffi.waystone_mobile.redactUrl
 import uniffi.waystone_mobile.romKeyedToNative
 
 object ServiceLocator {
@@ -94,16 +96,24 @@ object ServiceLocator {
         }
         sessionCredStore = SessionCredStoreBinding(sessionStore)
         davFactory = object : DavFactory {
-            override suspend fun create(serverUrl: String, username: String, password: String): WebDav =
-                withContext(Dispatchers.IO) { OkHttpWebDav(serverUrl.trim(), username.ifBlank { null }, password) }
+            override suspend fun create(serverUrl: String, username: String, password: String, userSlug: String?): WebDav =
+                withContext(Dispatchers.IO) { davAt(davBaseUrl(serverUrl, userSlug), username, password) }
         }
         davProvider = object : DavProvider {
-            override suspend fun current(): WebDav? = withContext(Dispatchers.IO) {
+            override suspend fun current(): WebDav? = stored(user = true)
+            override suspend fun root(): WebDav? = stored(user = false)
+
+            private suspend fun stored(user: Boolean): WebDav? = withContext(Dispatchers.IO) {
                 val settings = settingsStore.load()
                 if (settings.serverUrl.isBlank()) return@withContext null
+                val slug = if (user) settings.userSlug else null
+                if (user && slug == null) {
+                    Log.w(TAG, "[session] no user picked yet: no sync dav")
+                    return@withContext null
+                }
                 val (username, password) = sessionStore.loadCreds() ?: return@withContext null
                 try {
-                    OkHttpWebDav(settings.serverUrl.trim(), username.ifBlank { null }, String(password))
+                    davAt(davBaseUrl(settings.serverUrl, slug), username, String(password))
                 } finally {
                     password.fill('\u0000')
                 }
@@ -112,6 +122,11 @@ object ServiceLocator {
         saveSourceProvider = SaveSourceProviderBinding(appContext)
         snapshotStoreProvider = SnapshotStoreBinding(backupsDir)
         Log.i(TAG, "ServiceLocator initialized")
+    }
+
+    private fun davAt(url: String, username: String, password: String): WebDav {
+        Log.i(TAG, "[session] dav at ${redactUrl(url)}")
+        return OkHttpWebDav(url, username.ifBlank { null }, password)
     }
 
     private const val TAG = "WS:APP"

@@ -110,4 +110,46 @@ class SettingsCodecTest {
         assertNotEquals(retro.key, drastic.key)
         assertFalse(SettingsCodec.encode(Settings(deviceId = "d", sources = listOf(retro))).contains("\"key\""))
     }
+
+    @Test
+    fun `user round-trips and defaults to none`() {
+        val settings = Settings(deviceId = "d", userSlug = "bob", userName = "Bob")
+        assertEquals(settings, SettingsCodec.decode(SettingsCodec.encode(settings)))
+        val old = SettingsCodec.decode("""{"deviceId":"d","serverUrl":"https://a"}""")
+        assertNull(old.userSlug)
+        assertNull(old.userName)
+    }
+
+    @Test
+    fun `serverChanged is true when the user changes`() {
+        val base = Settings(deviceId = "d", serverUrl = "https://a", userSlug = "alice", userName = "Alice")
+        assertTrue(SettingsStore.serverChanged(base, base.copy(userSlug = "bob", userName = "Bob")))
+        assertTrue(SettingsStore.serverChanged(base.copy(userSlug = null), base))
+        assertFalse(SettingsStore.serverChanged(base, base.copy(userName = "Alice B")))
+    }
+
+    @Test
+    fun `sync dav url is the user's space under the server`() {
+        assertEquals("https://h/dav/users/bob", davBaseUrl("https://h/dav/ ", "bob"))
+        assertTrue(davBaseUrl("https://h", "bob").contains("/users/bob"))
+    }
+
+    @Test
+    fun `withServer drops the user only when the server changes`() {
+        val base = Settings(deviceId = "d", serverUrl = "https://a", username = "x", userSlug = "bob", userName = "Bob")
+
+        val same = base.withServer(" https://a ", "y")
+        assertEquals("bob", same.userSlug)
+        assertEquals("y", same.username)
+
+        val moved = base.withServer("https://b", "x")
+        assertEquals("https://b", moved.serverUrl)
+        assertNull(moved.userSlug)
+        assertNull(moved.userName)
+    }
+
+    @Test
+    fun `root dav url is the server url`() {
+        assertEquals("https://h/dav", davBaseUrl(" https://h/dav ", null))
+    }
 }

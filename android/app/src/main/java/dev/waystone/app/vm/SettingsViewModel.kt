@@ -6,7 +6,10 @@ import dev.waystone.app.log.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waystone.app.log.LogShare
+import dev.waystone.app.nav.Routes
 import dev.waystone.data.config.Settings
+import dev.waystone.data.config.SettingsStore
+import dev.waystone.data.config.withServer
 import dev.waystone.data.sync.runCatchingCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +20,8 @@ import uniffi.waystone_mobile.redactUrl
 data class SettingsReady(
     val serverUrl: String,
     val username: String,
+    /** Display name of the picked user; empty when none is picked yet. */
+    val userName: String,
     val deviceId: String,
     val conflictPolicy: String,
     val safetyBackup: Boolean,
@@ -80,9 +85,9 @@ class SettingsViewModel(
         viewModelScope.launch {
             runCatchingCancellable {
                 val old = settings.load()
-                val new = old.copy(serverUrl = serverUrl.trim(), username = username)
-                if (dev.waystone.data.config.SettingsStore.serverChanged(old, new)) {
-                    Log.i(TAG, "server changed: ${redactUrl(old.serverUrl)} -> ${redactUrl(new.serverUrl)}")
+                val new = old.withServer(serverUrl, username)
+                if (SettingsStore.serverChanged(old, new)) {
+                    Log.i(TAG, "server changed: ${redactUrl(old.serverUrl)} -> ${redactUrl(new.serverUrl)} (user ${old.userSlug ?: "none"} -> ${new.userSlug ?: "none"})")
                     forgetSession(sessionCredStore, session::clear) { Log.i(TAG, it) }
                 }
                 settings.save(new)
@@ -98,6 +103,12 @@ class SettingsViewModel(
                 _uiState.value = UiState.Error(e.message ?: "Server change failed")
             }
         }
+    }
+
+    /** Opens the user picker; picking there saves the user and rebuilds the session on its space. */
+    fun changeUser() {
+        Log.i(TAG, "[user] change user requested (current=${(uiState.value as? UiState.Ready)?.data?.userName ?: "?"})")
+        _navigateTo.value = Routes.USER
     }
 
     fun logout() {
@@ -143,6 +154,7 @@ class SettingsViewModel(
     private fun Settings.toReady() = SettingsReady(
         serverUrl = serverUrl,
         username = username.orEmpty(),
+        userName = userName ?: userSlug.orEmpty(),
         deviceId = deviceId,
         conflictPolicy = conflictPolicy,
         safetyBackup = safetyBackup,

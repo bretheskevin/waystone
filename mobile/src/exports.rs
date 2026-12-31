@@ -2,7 +2,7 @@ use crate::decision::{ConflictPolicy, PullOutcome, PushOutcome, SyncDecision};
 use crate::error::WaystoneError;
 use crate::types::{
     Confidence, DeviceHead, FileEntry, HistoryEntry, NormalizedSave, RawFileEntry, RawTree,
-    RomPairing,
+    RomPairing, User,
 };
 use crate::webdav::{WebDav, WebDavBridge};
 use std::sync::Arc;
@@ -514,4 +514,38 @@ pub fn retroarch_boxart_path(
 #[uniffi::export]
 pub fn rom_system_badge(system: String) -> String {
     waystone_core::rom_art::system_badge(&system).to_string()
+}
+
+/// Folder name of the user called `name`; `None` for a blank name.
+#[uniffi::export]
+pub fn user_slug(name: String) -> Option<String> {
+    waystone_core::users::user_slug(&name)
+}
+
+/// WebDAV base URL of a user's save space: `<server_url>/users/<slug>`.
+#[uniffi::export]
+pub fn user_base_url(server_url: String, slug: String) -> String {
+    waystone_core::users::user_base_url(&server_url, &slug)
+}
+
+/// Every user of the server; `dav` is rooted at the server URL.
+#[uniffi::export]
+pub fn list_users(dav: Arc<dyn WebDav>) -> Result<Vec<User>, WaystoneError> {
+    let users = waystone_sync::users::list_users(&WebDavBridge { inner: dav })?;
+    Ok(users.into_iter().map(User::from).collect())
+}
+
+/// Creates the user called `name`, or joins it when it exists; `dav` is rooted at the server URL.
+#[uniffi::export]
+pub fn create_user(dav: Arc<dyn WebDav>, name: String) -> Result<User, WaystoneError> {
+    Ok(waystone_sync::users::create_user(&WebDavBridge { inner: dav }, &name)?.into())
+}
+
+/// Makes sure `users/<slug>` exists; `dav` is rooted at the server URL.
+#[uniffi::export]
+pub fn ensure_user_space(dav: Arc<dyn WebDav>, slug: String) -> Result<(), WaystoneError> {
+    Ok(waystone_sync::users::ensure_user_space(
+        &WebDavBridge { inner: dav },
+        &slug,
+    )?)
 }

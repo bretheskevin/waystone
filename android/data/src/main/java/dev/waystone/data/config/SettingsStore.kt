@@ -18,17 +18,18 @@ class SettingsStore(private val context: Context) {
     suspend fun load(): Settings {
         val raw = context.settingsDataStore.data.first()[key]
         val settings = SettingsCodec.decode(raw)
-        log.info("settings loaded: deviceId=${settings.deviceId} server=${redactUrl(settings.serverUrl)} sources=${settings.sources.size}")
+        log.info("settings loaded: deviceId=${settings.deviceId} server=${redactUrl(settings.serverUrl)} sources=${settings.sources.size} user=${settings.userSlug ?: "none"}")
         return settings
     }
 
     suspend fun save(settings: Settings) {
         context.settingsDataStore.edit { it[key] = SettingsCodec.encode(settings) }
-        log.info("settings saved: deviceId=${settings.deviceId}")
+        log.info("settings saved: deviceId=${settings.deviceId} user=${settings.userSlug ?: "none"}")
     }
 
     companion object {
+        /** True when the sync target moved: another server, or another user's space on it. */
         fun serverChanged(old: Settings?, new: Settings): Boolean =
-            old == null || old.serverUrl != new.serverUrl
+            old == null || old.serverUrl != new.serverUrl || old.userSlug != new.userSlug
     }
 }
