@@ -784,21 +784,14 @@ pub async fn start_sync(
         let selection = selection_of(selection);
         check_selection(&selection, config.targets.len())?;
         let busy = claim_busy(&state)?;
-        state.sync_cancel.store(false, Ordering::SeqCst);
-        let sink = Arc::new(TauriSink {
-            app,
-            cancel: Arc::clone(&state.sync_cancel),
-            auto: false,
-        });
+        let sink = TauriSink::for_run(app, &state.sync_cancel, false);
         let mode = run_mode_of(mode);
         // run_sync drops its clone on a blocking thread; `creds` drops through HeldSession.
         let creds = SessionCreds::clone(&creds);
         tauri::async_runtime::spawn(async move {
             let targets = config.targets.clone();
-            let dyn_sink: Arc<dyn waystone_sync::engine::SyncProgressSink + Send + Sync> =
-                sink.clone();
             let summary =
-                actions::run_sync(selection, mode, targets, config, creds, dyn_sink).await;
+                actions::run_sync(selection, mode, targets, config, creds, sink.clone()).await;
             log::info!("[sync] gui run finished: {}", summary.headline());
             // Freed before `finished`: the window may start the next sync as soon as it hears it.
             drop(busy);
@@ -944,14 +937,17 @@ pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<SettingsView>
     let view = settings_view(&*state.config.lock().await);
     done("get_settings", Ok(view), |v| {
         format!(
-            "policy={}, safety_backup={}",
-            v.conflict_policy, v.safety_backup
+            "policy={}, safety_backup={}, auto_sync={}, start_at_login={}",
+            v.conflict_policy, v.safety_backup, v.auto_sync, v.start_at_login
         )
     })
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri maps each setting to a top-level command argument"
+)]
 pub async fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -995,7 +991,6 @@ pub async fn save_settings(
             *config = next.clone();
             (effect, next)
         };
-        state.set_auto_sync(config.auto_sync);
         background::apply_login_item(&app, config.start_at_login);
         let id = effect_id(&effect);
         match effect {

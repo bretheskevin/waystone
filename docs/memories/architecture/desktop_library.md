@@ -66,11 +66,18 @@
   the href to the server URL, which breaks on a server URL with a path.
 - Auto sync is an app-side service (`app/src/auto_sync.rs`), not the UI: a `notify` watcher on
   each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
-  (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target) once quiet for 8 s;
-  one full `RunMode::Sync` runs when the service starts. It shares the busy slot (retries after
-  5 s) and backs off 30 s doubling to 10 min when locked/offline. Any command that saves the
-  sources or server must call `auto_sync::reconfigure` (it rebuilds the watches and lifts the
-  backoff); `unlock` calls `auto_sync::retry_now`. `sync://finished` carries `auto: true` for its
-  runs. The window starts invisible (`tauri.conf.json` `visible: false`) and `setup` shows it
-  unless hidden; closing it hides to the tray only while auto sync is on (`background::close_hides`).
-  `commands::restore_into` (behind `AppState::restore_lock`) is the one keychain restore path.
+  (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target of that folder:
+  several sources may share one, nothing enforces unique paths) once quiet for 8 s; one full
+  `RunMode::Sync` runs when the service starts. Event paths map back through `root_map`, which
+  also holds each root's canonical path (macOS FSEvents reports symlink-resolved paths), to
+  **every** target folder whose root holds them (`folders_of`: source trees are read
+  recursively, so nested sources may all hold the changed save). It shares
+  the busy slot (retries after 5 s) and backs off 30 s doubling to 10 min when locked/offline; the
+  slot is freed before a batch's last `sync://finished`, including a cancelled or offline early
+  end. Any command that saves the sources or server must call `auto_sync::reconfigure` (it
+  rebuilds the watches off the async workers, one call at a time, and lifts the backoff); `unlock`
+  calls `auto_sync::retry_now`. `sync://finished` carries `auto: true` for its runs. The window
+  starts invisible (`tauri.conf.json` `visible: false`) and `setup` shows it unless hidden;
+  closing it hides to the tray only while auto sync is on (`main.rs` `on_window_event`).
+  `commands::restore_into` (behind `AppState::restore_lock`) is the one keychain restore path;
+  `forget_session` takes the same lock, so a logout never races a background restore.

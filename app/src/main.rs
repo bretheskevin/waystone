@@ -7,7 +7,7 @@ mod error;
 mod progress;
 mod state;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 use waystone_desktop::config::WaystoneConfig;
 use waystone_desktop::keychain::OsKeychain;
@@ -23,10 +23,10 @@ enum Launch {
 }
 
 /// The window without arguments or with the login item's flag alone; anything else is the CLI.
-fn launch_of(args: &[OsString]) -> Launch {
+fn launch_of<S: AsRef<OsStr>>(args: &[S]) -> Launch {
     match args {
         [] | [_] => Launch::Gui { hidden: false },
-        [_, flag] if flag == BACKGROUND_FLAG => Launch::Gui { hidden: true },
+        [_, flag] if flag.as_ref() == BACKGROUND_FLAG => Launch::Gui { hidden: true },
         _ => Launch::Cli,
     }
 }
@@ -122,7 +122,7 @@ fn set_aside(config_path: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 
 /// Tray, login item, auto sync, then the window (hidden on a login start). None is fatal.
-fn setup_background(app: &mut tauri::App, hidden: bool, start_at_login: bool) {
+fn setup_background(app: &tauri::App, hidden: bool, start_at_login: bool) {
     match background::install_tray(app) {
         Ok(()) => log::info!("[ui] tray icon installed"),
         Err(e) => log::warn!("[ui] tray icon failed: {e}"),
@@ -146,8 +146,7 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != background::MAIN_WINDOW {
         return;
     }
-    let auto_sync = window.state::<state::AppState>().auto_sync_on();
-    if background::close_hides(auto_sync) {
+    if window.state::<state::AppState>().auto_sync_on() {
         api.prevent_close();
         match window.hide() {
             Ok(()) => log::info!("[ui] window close -> hidden to tray"),
@@ -182,7 +181,7 @@ fn run_gui(hidden: bool) {
     let result = tauri::Builder::default()
         // First: a second launch hands its arguments to this instance and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if argv.iter().any(|a| a == BACKGROUND_FLAG) {
+            if launch_of(&argv) == (Launch::Gui { hidden: true }) {
                 log::info!("[app] second instance started in the background: window left as is");
             } else {
                 log::info!("[app] second instance started: showing the window");
@@ -264,7 +263,12 @@ mod tests {
             launch_of(&args(&["waystone"])),
             Launch::Gui { hidden: false }
         );
-        assert_eq!(launch_of(&[]), Launch::Gui { hidden: false });
+        assert_eq!(launch_of::<OsString>(&[]), Launch::Gui { hidden: false });
+        assert_eq!(
+            launch_of(&["waystone".to_string()]),
+            Launch::Gui { hidden: false },
+            "a second instance's arguments come as strings"
+        );
     }
 
     #[test]

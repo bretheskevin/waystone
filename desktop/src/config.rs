@@ -6,7 +6,7 @@ use waystone_core::adapters::lichii::ADAPTER_ID as LICHII_ADAPTER;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::rom_flavor::SaveFlavor;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct SyncTarget {
     pub name: String,
     pub path: PathBuf,

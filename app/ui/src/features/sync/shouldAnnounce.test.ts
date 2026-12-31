@@ -29,6 +29,10 @@ describe("shouldAnnounce", () => {
     expect(shouldAnnounce(summary({ auto: true, errors: 1 }))).toBe(true);
   });
 
+  it("announces a cancelled automatic run", () => {
+    expect(shouldAnnounce(summary({ auto: true, cancelled: true }))).toBe(true);
+  });
+
   it("announces a manual run even when nothing changed", () => {
     expect(shouldAnnounce(summary())).toBe(true);
   });

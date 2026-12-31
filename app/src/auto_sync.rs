@@ -7,9 +7,9 @@ use crate::progress::TauriSink;
 use crate::state::{AppState, HeldSession};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tokio::sync::Notify;
@@ -17,22 +17,28 @@ use waystone_desktop::SessionCreds;
 use waystone_desktop::actions;
 use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::sync_run::{RunMode, Selection};
-use waystone_sync::engine::{SyncProgressSink, SyncSummary};
+use waystone_sync::engine::SyncSummary;
 
 /// The service's state, managed by Tauri: the scheduler, the folder watcher, and the runner's
 /// wake-up (folder events, `reconfigure`, `retry_now`).
 pub struct AutoSync {
     scheduler: Mutex<Scheduler>,
     watcher: Mutex<Option<RecommendedWatcher>>,
+    /// Held through `reconfigure`, so a slower call never installs the watcher of an older config.
+    reconfiguring: tokio::sync::Mutex<()>,
     wake: Notify,
+}
+
+/// Locks `mutex` even when a panic poisoned it: the scheduler and the watcher stay consistent.
+fn relock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl AutoSync {
     fn scheduler(&self) -> MutexGuard<'_, Scheduler> {
-        // A panic while holding it leaves a consistent scheduler: keep going.
-        self.scheduler
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        relock(&self.scheduler)
     }
 }
 
@@ -42,6 +48,7 @@ pub fn start(app: AppHandle) {
     app.manage(AutoSync {
         scheduler: Mutex::new(Scheduler::new()),
         watcher: Mutex::new(None),
+        reconfiguring: tokio::sync::Mutex::new(()),
         wake: Notify::new(),
     });
     log::info!("[sync] auto sync service starting");
@@ -59,20 +66,27 @@ pub async fn reconfigure(app: &AppHandle) {
         log::warn!("[sync] auto sync reconfigure: service not started");
         return;
     };
+    let _reconfiguring = service.reconfiguring.lock().await;
     let state = app.state::<AppState>();
     let config = state.config.lock().await.clone();
     state.set_auto_sync(config.auto_sync);
     let watcher = if config.auto_sync {
-        watch(app, &config.targets)
+        // Watching walks every folder tree: off the async workers.
+        let handle = app.clone();
+        let targets = config.targets.clone();
+        match tauri::async_runtime::spawn_blocking(move || watch(&handle, &targets)).await {
+            Ok(watcher) => watcher,
+            Err(e) => {
+                log::error!("[saves] the folder watcher task failed: {e}");
+                None
+            }
+        }
     } else {
         log::info!("[saves] auto sync off: no folder watched");
         None
     };
     // The old watcher (if any) stops when dropped.
-    *service
-        .watcher
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = watcher;
+    *relock(&service.watcher) = watcher;
     let folders: BTreeSet<PathBuf> = config.targets.iter().map(|t| t.path.clone()).collect();
     {
         let mut scheduler = service.scheduler();
@@ -100,10 +114,10 @@ pub fn retry_now(app: &AppHandle) {
 /// Watches every target's folder and save folder; None when no watcher could be built.
 fn watch(app: &AppHandle, targets: &[SyncTarget]) -> Option<RecommendedWatcher> {
     let handle = app.clone();
-    let mapped = targets.to_vec();
+    let roots = root_map(targets);
     let watcher =
         notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
-            Ok(event) => on_event(&handle, &mapped, event),
+            Ok(event) => on_event(&handle, &roots, event),
             Err(e) => log::warn!("[saves] folder watch error: {e}"),
         });
     let mut watcher = match watcher {
@@ -113,11 +127,8 @@ fn watch(app: &AppHandle, targets: &[SyncTarget]) -> Option<RecommendedWatcher> 
             return None;
         }
     };
-    let roots: BTreeSet<&PathBuf> = targets
-        .iter()
-        .flat_map(|t| std::iter::once(&t.path).chain(t.save_dir.as_ref()))
-        .collect();
-    for root in roots {
+    let configured: BTreeSet<&PathBuf> = targets.iter().flat_map(roots_of).collect();
+    for root in configured {
         if !root.is_dir() {
             log::warn!("[saves] not watching {}: no such folder", root.display());
             continue;
@@ -131,7 +142,7 @@ fn watch(app: &AppHandle, targets: &[SyncTarget]) -> Option<RecommendedWatcher> 
 }
 
 /// A file event (on the watcher's thread): marks its target folder changed and wakes the runner.
-fn on_event(app: &AppHandle, targets: &[SyncTarget], event: notify::Event) {
+fn on_event(app: &AppHandle, roots: &[(PathBuf, PathBuf)], event: notify::Event) {
     if matches!(event.kind, EventKind::Access(_)) {
         return;
     }
@@ -142,7 +153,7 @@ fn on_event(app: &AppHandle, targets: &[SyncTarget], event: notify::Event) {
     let folders: BTreeSet<PathBuf> = event
         .paths
         .iter()
-        .filter_map(|p| folder_of(targets, p))
+        .flat_map(|p| folders_of(roots, p))
         .collect();
     if folders.is_empty() {
         return;
@@ -168,8 +179,8 @@ fn on_event(app: &AppHandle, targets: &[SyncTarget], event: notify::Event) {
 async fn run(app: AppHandle) {
     let service = app.state::<AutoSync>();
     let state = app.state::<AppState>();
-    // Folders whose conflicts were notified, until a run of theirs ends without conflicts.
-    let mut notified_conflicts: HashSet<PathBuf> = HashSet::new();
+    // Sources whose conflicts were notified, until a run of theirs ends without conflicts.
+    let mut notified_conflicts: HashSet<SyncTarget> = HashSet::new();
     loop {
         if !state.auto_sync_on() {
             log::info!("[sync] auto sync off: runner idle");
@@ -219,38 +230,61 @@ async fn session(state: &AppState) -> Option<HeldSession> {
     }
 }
 
-/// The runs of a batch: every source for the startup sync, else one push-only run per folder
-/// still configured (looked up by folder: ids shift when a source is removed).
-fn runs_of(batch: &Batch, config: &WaystoneConfig) -> Vec<(Option<PathBuf>, Selection, RunMode)> {
+/// One run of a batch: the source it covers (None for the startup sync of every source), what it
+/// selects and how it syncs.
+type Run = (Option<SyncTarget>, Selection, RunMode);
+
+/// The runs of a batch: every source for the startup sync, else one push-only run per source of
+/// each folder still configured (looked up by folder, since ids shift when a source is removed;
+/// several sources may share a folder).
+fn runs_of(batch: &Batch, config: &WaystoneConfig) -> Vec<Run> {
     match batch {
         Batch::Startup => vec![(None, Selection::All, RunMode::Sync)],
         Batch::Push(folders) => folders
             .iter()
-            .filter_map(|folder| {
-                let index = config.targets.iter().position(|t| &t.path == folder);
-                if index.is_none() {
+            .flat_map(|folder| {
+                let runs: Vec<Run> = config
+                    .targets
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| &t.path == folder)
+                    .map(|(i, t)| (Some(t.clone()), Selection::Target(i), RunMode::AutoPush))
+                    .collect();
+                if runs.is_empty() {
                     log::info!(
                         "[sync] auto sync: {} is no longer a source, skipped",
                         folder.display()
                     );
                 }
-                index.map(|i| {
-                    (
-                        Some(folder.clone()),
-                        Selection::Target(i),
-                        RunMode::AutoPush,
-                    )
-                })
+                runs
             })
             .collect(),
     }
+}
+
+/// Whether a run ends its batch: a cancel (Done, not retried) or an unreachable server
+/// (Offline, retried); None to go on with the next run.
+async fn batch_end(summary: &SyncSummary, server_url: &str) -> Option<Outcome> {
+    if summary.cancelled {
+        log::info!("[sync] auto sync batch cancelled");
+        return Some(Outcome::Done);
+    }
+    if summary.errors == 0 {
+        return None;
+    }
+    let reason = actions::offline_reason(server_url.to_string()).await?;
+    log::info!(
+        "[net] auto sync: server unreachable ({}), will retry",
+        reason.headline()
+    );
+    Some(Outcome::Offline)
 }
 
 async fn run_batch(
     app: &AppHandle,
     state: &AppState,
     batch: &Batch,
-    notified_conflicts: &mut HashSet<PathBuf>,
+    notified_conflicts: &mut HashSet<SyncTarget>,
 ) -> Outcome {
     let Some(creds) = session(state).await else {
         log::info!("[net] auto sync: no session (locked or offline), will retry");
@@ -264,14 +298,8 @@ async fn run_batch(
     let runs = runs_of(batch, &config);
     let total = runs.len();
     let mut busy = Some(busy);
-    for (n, (folder, selection, mode)) in runs.into_iter().enumerate() {
-        state.sync_cancel.store(false, Ordering::SeqCst);
-        let sink = Arc::new(TauriSink {
-            app: app.clone(),
-            cancel: Arc::clone(&state.sync_cancel),
-            auto: true,
-        });
-        let dyn_sink: Arc<dyn SyncProgressSink + Send + Sync> = sink.clone();
+    for (n, (source, selection, mode)) in runs.into_iter().enumerate() {
+        let sink = TauriSink::for_run(app.clone(), &state.sync_cancel, true);
         log::info!(
             "[sync] auto sync run {}/{total}: {selection:?} {mode:?}",
             n + 1
@@ -283,29 +311,21 @@ async fn run_batch(
             config.targets.clone(),
             config.clone(),
             SessionCreds::clone(&creds),
-            dyn_sink,
+            sink.clone(),
         )
         .await;
         log::info!("[sync] auto sync run finished: {}", summary.headline());
-        if n + 1 == total {
-            // Freed before `finished`: the window may start a sync as soon as it hears it.
+        let end = batch_end(&summary, &config.server_url).await;
+        if end.is_some() || n + 1 == total {
+            // Freed before the batch's last `finished`: the window may start a sync as soon as
+            // it hears it.
             drop(busy.take());
         }
         sink.finished(&summary);
-        if summary.cancelled {
-            log::info!("[sync] auto sync batch cancelled");
-            return Outcome::Done;
+        if let Some(outcome) = end {
+            return outcome;
         }
-        if summary.errors > 0
-            && let Some(reason) = actions::offline_reason(config.server_url.clone()).await
-        {
-            log::info!(
-                "[net] auto sync: server unreachable ({}), will retry",
-                reason.headline()
-            );
-            return Outcome::Offline;
-        }
-        notice(app, folder.as_ref(), &summary, notified_conflicts);
+        notice(app, source.as_ref(), &summary, notified_conflicts);
     }
     Outcome::Done
 }
@@ -313,11 +333,11 @@ async fn run_batch(
 /// Notifies errors and skipped conflicts while the window is hidden (`worth_noticing`).
 fn notice(
     app: &AppHandle,
-    folder: Option<&PathBuf>,
+    source: Option<&SyncTarget>,
     summary: &SyncSummary,
-    notified_conflicts: &mut HashSet<PathBuf>,
+    notified_conflicts: &mut HashSet<SyncTarget>,
 ) {
-    if !worth_noticing(folder, summary, notified_conflicts) {
+    if !worth_noticing(source, summary, notified_conflicts) {
         if summary.conflicts > 0 {
             log::info!("[sync] auto sync: conflicts already notified, not again");
         }
@@ -328,17 +348,17 @@ fn notice(
     }
 }
 
-/// Whether a run's summary deserves a notification: errors always; a folder's conflicts once,
-/// until a run of that folder (or a full sync, `folder` None) ends without any.
-fn worth_noticing(
-    folder: Option<&PathBuf>,
+/// Whether a run's summary deserves a notification: errors always; a source's conflicts once,
+/// until a run of that source (or a full sync, `source` None) ends without any.
+fn worth_noticing<K: Eq + Hash + Clone>(
+    source: Option<&K>,
     summary: &SyncSummary,
-    notified_conflicts: &mut HashSet<PathBuf>,
+    notified_conflicts: &mut HashSet<K>,
 ) -> bool {
-    let new_conflicts = match folder {
-        Some(folder) if summary.conflicts > 0 => notified_conflicts.insert(folder.clone()),
-        Some(folder) => {
-            notified_conflicts.remove(folder);
+    let new_conflicts = match source {
+        Some(source) if summary.conflicts > 0 => notified_conflicts.insert(source.clone()),
+        Some(source) => {
+            notified_conflicts.remove(source);
             false
         }
         None if summary.conflicts > 0 => true,
@@ -390,12 +410,6 @@ pub struct Scheduler {
     in_flight: BTreeMap<PathBuf, Instant>,
     retry_at: Option<Instant>,
     failures: u32,
-}
-
-impl Default for Scheduler {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl Scheduler {
@@ -497,19 +511,34 @@ impl Scheduler {
     }
 }
 
-/// The folder of the target an event path belongs to: the longest matching `path` or `save_dir`
-/// wins, and the answer is always that target's `path`.
-pub fn folder_of(targets: &[SyncTarget], path: &Path) -> Option<PathBuf> {
+/// The folders a target's saves live in: its `path`, and its `save_dir` when it has one.
+fn roots_of(target: &SyncTarget) -> impl Iterator<Item = &PathBuf> {
+    std::iter::once(&target.path).chain(target.save_dir.as_ref())
+}
+
+/// Every watched root paired with its target's folder, also under the root's canonical path:
+/// macOS reports events under canonical paths (symlinks resolved).
+pub fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
     targets
         .iter()
-        .flat_map(|t| {
-            std::iter::once(&t.path)
-                .chain(t.save_dir.as_ref())
-                .map(move |root| (root, t))
+        .flat_map(|t| roots_of(t).map(move |root| (root, &t.path)))
+        .flat_map(|(root, folder)| {
+            let canonical = root.canonicalize().ok().filter(|c| c != root);
+            std::iter::once(root.clone())
+                .chain(canonical)
+                .map(move |r| (r, folder.clone()))
         })
+        .collect()
+}
+
+/// The folders (each target's `path`) of every target whose root (`root_map`) holds an event
+/// path: a source's tree is read recursively, so nested sources may all hold the changed save.
+pub fn folders_of(roots: &[(PathBuf, PathBuf)], path: &Path) -> BTreeSet<PathBuf> {
+    roots
+        .iter()
         .filter(|(root, _)| path.starts_with(root))
-        .max_by_key(|(root, _)| root.components().count())
-        .map(|(_, t)| t.path.clone())
+        .map(|(_, folder)| folder.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -782,11 +811,45 @@ mod tests {
         };
         assert_eq!(
             runs_of(&Batch::Push(vec![p("/a"), p("/gone")]), &config),
-            vec![(Some(p("/a")), Selection::Target(1), RunMode::AutoPush)]
+            vec![(
+                Some(target("/a", None)),
+                Selection::Target(1),
+                RunMode::AutoPush
+            )]
         );
         assert_eq!(
             runs_of(&Batch::Startup, &config),
             vec![(None, Selection::All, RunMode::Sync)]
+        );
+    }
+
+    #[test]
+    fn every_source_of_a_shared_folder_is_pushed() {
+        let gba = target("/emu", Some("/emu/gba"));
+        let nds = target("/emu", Some("/emu/nds"));
+        let config = WaystoneConfig {
+            targets: vec![gba.clone(), target("/x", None), nds.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            runs_of(&Batch::Push(vec![p("/emu")]), &config),
+            vec![
+                (Some(gba), Selection::Target(0), RunMode::AutoPush),
+                (Some(nds), Selection::Target(2), RunMode::AutoPush),
+            ]
+        );
+    }
+
+    #[test]
+    fn conflicts_of_sources_sharing_a_folder_are_noticed_apart() {
+        let mut seen = HashSet::new();
+        let gba = target("/emu", Some("/emu/gba"));
+        let nds = target("/emu", Some("/emu/nds"));
+        assert!(worth_noticing(Some(&gba), &conflicts(1), &mut seen));
+        assert!(!worth_noticing(Some(&nds), &conflicts(0), &mut seen));
+        assert!(
+            !worth_noticing(Some(&gba), &conflicts(1), &mut seen),
+            "a clean run of the other source keeps this one notified"
         );
     }
 
@@ -796,31 +859,53 @@ mod tests {
         t
     }
 
+    #[cfg(unix)]
     #[test]
-    fn folder_of_maps_a_path_to_its_target_folder() {
-        let targets = vec![
+    fn folders_of_maps_canonical_event_paths_of_a_symlinked_folder() {
+        let dir = std::env::temp_dir().join(format!("waystone-roots-{}", std::process::id()));
+        let real = dir.join("real");
+        let link = dir.join("link");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let roots = root_map(&[target(link.to_str().unwrap(), None)]);
+        let canonical_event = real.canonicalize().unwrap().join("zelda.sav");
+        assert_eq!(
+            folders_of(&roots, &canonical_event),
+            BTreeSet::from([link.clone()]),
+            "an event under the resolved path maps to the configured folder"
+        );
+        assert_eq!(
+            folders_of(&roots, &link.join("zelda.sav")),
+            BTreeSet::from([link])
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folders_of_maps_a_path_to_every_target_folder_holding_it() {
+        let targets = root_map(&[
             target("/roms", None),
             target("/roms/gba", None),
             target("/games/ds", Some("/emu/saves/ds")),
-        ];
+            target("/emu", None),
+        ]);
         assert_eq!(
-            folder_of(&targets, Path::new("/roms/gba/zelda.sav")),
-            Some(p("/roms/gba")),
-            "the longest prefix wins"
+            folders_of(&targets, Path::new("/roms/gba/zelda.sav")),
+            BTreeSet::from([p("/roms"), p("/roms/gba")]),
+            "nested sources both read the file"
         );
         assert_eq!(
-            folder_of(&targets, Path::new("/roms/snes/mario.srm")),
-            Some(p("/roms"))
+            folders_of(&targets, Path::new("/roms/snes/mario.srm")),
+            BTreeSet::from([p("/roms")])
         );
         assert_eq!(
-            folder_of(&targets, Path::new("/emu/saves/ds/pokemon.sav")),
-            Some(p("/games/ds")),
+            folders_of(&targets, Path::new("/emu/saves/ds/pokemon.sav")),
+            BTreeSet::from([p("/emu"), p("/games/ds")]),
             "a save_dir outside the folder maps to the target's folder"
         );
-        assert_eq!(folder_of(&targets, Path::new("/home/user/notes.txt")), None);
-        assert_eq!(
-            folder_of(&targets, Path::new("/romsextra/x.sav")),
-            None,
+        assert!(folders_of(&targets, Path::new("/home/user/notes.txt")).is_empty());
+        assert!(
+            folders_of(&targets, Path::new("/romsextra/x.sav")).is_empty(),
             "a prefix is a whole path component"
         );
     }

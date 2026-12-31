@@ -18,8 +18,8 @@ pub struct AppState {
     pub session: tokio::sync::RwLock<Option<SessionCreds>>,
     pub store: Arc<dyn SecretStore>,
     pub sync_cancel: Arc<AtomicBool>,
-    /// Held while a keychain session is restored, so the auto sync service and the window's
-    /// `session_restore` never restore at the same time.
+    /// Held while a keychain session is restored or forgotten, so the auto sync service and the
+    /// window's `session_restore` never restore at the same time, nor over a logout.
     pub restore_lock: tokio::sync::Mutex<()>,
     busy: Arc<AtomicBool>,
     auto_sync: AtomicBool,
@@ -145,8 +145,10 @@ impl AppState {
         }
     }
 
-    /// Clears the keychain session and drops the in-memory one.
+    /// Clears the keychain session and drops the in-memory one. Waits for a restore in progress
+    /// (`restore_lock`), which would otherwise bring the forgotten session back once it ends.
     pub async fn forget_session(&self) {
+        let _restoring = self.restore_lock.lock().await;
         if let Err(e) = keychain::clear_session(self.store.as_ref()) {
             log::warn!("[vault] clearing the keychain session failed: {e:#}");
         }
@@ -188,6 +190,39 @@ impl AppState {
 mod tests {
     use super::*;
     use waystone_desktop::keychain::OsKeychain;
+
+    /// A keychain holding nothing, so a test never touches the OS one.
+    struct EmptyStore;
+
+    impl SecretStore for EmptyStore {
+        fn get(&self, _key: &str) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+        fn set(&self, _key: &str, _value: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn delete(&self, _key: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn forgetting_the_session_waits_for_a_restore_in_progress() {
+        let state = Arc::new(AppState::new(
+            WaystoneConfig::default(),
+            PathBuf::from("/c/config.json"),
+            Arc::new(EmptyStore),
+        ));
+        let restoring = state.restore_lock.lock().await;
+        let forgetting = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move { state.forget_session().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!forgetting.is_finished(), "waits until the restore ends");
+        drop(restoring);
+        forgetting.await.unwrap();
+    }
 
     #[test]
     fn art_is_cached_per_target_folder_not_per_target_id() {

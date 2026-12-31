@@ -120,11 +120,6 @@ pub fn notify_if_hidden(app: &AppHandle, title: &str, body: &str) {
     }
 }
 
-/// Closing the window hides it to the tray while auto sync runs; otherwise the app quits.
-pub fn close_hides(auto_sync: bool) -> bool {
-    auto_sync
-}
-
 /// The notification (title, body) an automatic run deserves: errors first, then skipped
 /// conflicts; None for a clean run.
 pub fn notice_of(summary: &SyncSummary) -> Option<(String, String)> {
@@ -153,12 +148,6 @@ pub fn notice_of(summary: &SyncSummary) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn closing_hides_to_the_tray_only_while_auto_sync_is_on() {
-        assert!(close_hides(true));
-        assert!(!close_hides(false));
-    }
 
     #[test]
     fn no_notice_for_a_clean_run() {

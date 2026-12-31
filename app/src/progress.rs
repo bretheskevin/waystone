@@ -74,13 +74,23 @@ pub fn finished_payload(summary: &SyncSummary, auto: bool) -> FinishedPayload {
 
 /// Streams the engine's progress to the window; a cancel takes effect after the current save.
 pub struct TauriSink {
-    pub app: AppHandle,
-    pub cancel: Arc<AtomicBool>,
+    app: AppHandle,
+    cancel: Arc<AtomicBool>,
     /// Started by the auto sync service rather than by the window.
-    pub auto: bool,
+    auto: bool,
 }
 
 impl TauriSink {
+    /// The sink of a new run: clears the cancel request a previous run may have left.
+    pub fn for_run(app: AppHandle, cancel: &Arc<AtomicBool>, auto: bool) -> Arc<Self> {
+        cancel.store(false, Ordering::SeqCst);
+        Arc::new(Self {
+            app,
+            cancel: Arc::clone(cancel),
+            auto,
+        })
+    }
+
     fn emit<T: Serialize + Clone>(&self, event: &str, payload: T) {
         if let Err(e) = self.app.emit(event, payload) {
             log::warn!("[sync] emitting {event} failed: {e}");
