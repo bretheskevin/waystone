@@ -26,14 +26,7 @@ export function SetupWizard({ onDone }: Props) {
     setBusy(true);
     try {
       await api.checkServerUrl(serverUrl);
-    } catch (err) {
-      logUi("warn", `setup server rejected: ${errorMessage(err)}`);
-      setError(errorMessage(err));
-      setBusy(false);
-      return;
-    }
-    logUi("info", `setup submitted (credentials=${username.trim() !== ""})`);
-    try {
+      logUi("info", `setup submitted (credentials=${username.trim() !== ""})`);
       await api.setup({ serverUrl: serverUrl.trim(), username: username.trim(), webdavPassword: password });
       logUi("info", "setup done, opening the library");
       setPassword("");

@@ -171,7 +171,7 @@ void UnlockScreen::poll() {
     wizard_.set_status("");
 
     if (login_rc_ != 0) {
-        wizard_.set_error(login_failed_message(login_rc_ > 0 ? login_rc_ : -1));
+        wizard_.set_error(login_failed_message(login_rc_));
         return;
     }
 

@@ -100,7 +100,7 @@ void UnlockActivity::do_login() {
         if (rc != 0) {
             printf("[session] log in failed (rc=%d)\n", rc);
             zeroize_string(session->dav.pass);
-            return {false, login_failed_message(rc > 0 ? rc : -1), {}};
+            return {false, login_failed_message(rc), {}};
         }
         printf("[session] log in ok\n");
         persist_session(session->dav.pass);

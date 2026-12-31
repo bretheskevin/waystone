@@ -31,7 +31,7 @@ async function pickFile(ctx, rec, path) {
 export default async function scenario(rec, ctx) {
   const { FeatureMismatch, until } = ctx.kit;
   const home = `${ctx.run}/home`;
-  await ctx.devices.unlockMain(rec);
+  await ctx.devices.signInMain(rec);
   await rec.waitFor({ text: 'emulators found on this PC' }, { timeout: 40000 });
   await rec.overlay();
   await ctx.kit.pause(500);

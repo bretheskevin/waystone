@@ -891,6 +891,8 @@ pub async fn save_settings(
         match effect {
             SettingsEffect::ClearSession => state.forget_session().await,
             SettingsEffect::RebuildCreds(password) => {
+                // Signed out since `apply_settings` saw a session: no new session behind its back.
+                require_session(&state).await?;
                 let creds = actions::rebuild_creds(
                     &config.server_url,
                     config.username.clone(),

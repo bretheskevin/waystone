@@ -23,8 +23,9 @@ struct HistoryEntry {
 std::vector<HistoryEntry> list_history(const std::string& base_path,
                                        const WebDavCfg& dav);
 
-// Resolve one entry's content hash: GET entry.get_path (plain head JSON) -> parse "hash". Deferred from list_history so listing costs a single
-// PROPFIND. Returns the hash, or empty string on failure (logged).
+// Resolve one entry's content hash: GET entry.get_path (plain head JSON) -> parse "hash".
+// Deferred from list_history so listing costs a single PROPFIND. Returns the hash, or empty
+// string on failure (logged).
 std::string fetch_history_hash(const HistoryEntry& entry,
                                const WebDavCfg& dav);
 

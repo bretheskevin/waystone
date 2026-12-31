@@ -51,8 +51,9 @@ int webdav_mkdir_p(const WebDavCfg& cfg, const char* path);
 int webdav_propfind(const WebDavCfg& cfg, const char* path,
                     std::vector<std::string>* out_hrefs);
 
-// Setup / log-in check (blocking): webdav_mkdir_p(cfg, "/") then a PROPFIND of the root.
-// 0 = the server accepts the login; else the failing call's code (HTTP status or -1). Logged [net].
+// Setup / log-in check (blocking): a PROPFIND of the root (a missing root, 404, passes).
+// 0 = the server accepts the login; the HTTP status (>= 400) when it refuses it; -1 on a
+// transport error or an unexpected status. Logged [net].
 int webdav_check_login(const WebDavCfg& cfg);
 
 // ---- WebDAV session (connection reuse) ----

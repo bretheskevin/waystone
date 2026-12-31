@@ -114,7 +114,7 @@
   not log for other files: `waystone.log` lives in the same dir. The writing CLI commands
   (`run_planned` unless dry run, history/snapshot restore) take `sync_lock` and refuse with
   `AnotherSyncRunning` when it is held.
-- No encryption (removed): a session is the WebDAV login only. `actions::setup` (GUI setup,
+- Saves are not encrypted: a session is the WebDAV login only. `actions::setup` (GUI setup,
   `waystone init`) runs `mkdir_p("/")` then a PROPFIND of the root (`check_login`) and remembers
   the session; `actions::sign_in` (GUI sign-in screen, CLI `open_with` without a keychain session,
   `open_headless`) only the PROPFIND. Nothing reads or writes `/keys.json`. An old keychain entry

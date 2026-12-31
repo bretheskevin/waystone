@@ -559,7 +559,8 @@ std::vector<SaveDecision> sync_scan_title(const void* title, const char* title_n
 }
 
 int sync_push_group(const void* title, const char* title_name, const ShellOps& ops,
-                    const SyncEngineCfg& cfg, const std::string& group_key, WebDavSession* dav, const SyncProgress* prog) {
+                    const SyncEngineCfg& cfg, const std::string& group_key, WebDavSession* dav,
+                    const SyncProgress* prog) {
     printf("[sync] keep-local '%s' %s begin\n", title_name, group_key.c_str());
     LocalSaveSet set;
     int lrc = ops.list_saves(ops.ctx, title, set);

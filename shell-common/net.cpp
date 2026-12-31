@@ -350,8 +350,9 @@ int webdav_mkdir_p_s(WebDavSession* s, const char* path) {
     return 0;
 }
 
+// http_out (optional) receives the response status (0 when no response came back).
 static int propfind_impl(CURL* c, const WebDavCfg& cfg, const char* path,
-                         std::vector<std::string>* out_hrefs) {
+                         std::vector<std::string>* out_hrefs, long* http_out = nullptr) {
     out_hrefs->clear();
     std::string url = webdav_url(cfg, path);
     WriteCtx wctx;
@@ -373,6 +374,7 @@ static int propfind_impl(CURL* c, const WebDavCfg& cfg, const char* path,
     long http_code = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &http_code);
     curl_slist_free_all(hdrs);
+    if (http_out) *http_out = res == CURLE_OK ? http_code : 0;
     if (res != CURLE_OK) return -1;
     if (http_code == 404) return 0;
     if (http_code < 200 || http_code >= 400) return -1;
@@ -416,16 +418,18 @@ int webdav_propfind_s(WebDavSession* s, const char* path,
 int webdav_check_login(const WebDavCfg& cfg) {
     std::string log_url = webdav_loggable_url(cfg.base_url ? cfg.base_url : "");
     printf("[net] login check %s ...\n", log_url.c_str());
-    int rc = webdav_mkdir_p(cfg, "/");
-    if (rc != 0) {
-        printf("[net] login check %s: mkdir / failed (rc=%d)\n", log_url.c_str(), rc);
-        return rc;
+    CURL* c = curl_easy_init();
+    if (!c) {
+        printf("[net] login check %s: curl_easy_init failed\n", log_url.c_str());
+        return -1;
     }
     std::vector<std::string> hrefs;
-    rc = webdav_propfind(cfg, "/", &hrefs);
+    long http_code = 0;
+    int rc = propfind_impl(c, cfg, "/", &hrefs, &http_code);
+    curl_easy_cleanup(c);
     if (rc != 0) {
-        printf("[net] login check %s: PROPFIND / failed (rc=%d)\n", log_url.c_str(), rc);
-        return rc;
+        printf("[net] login check %s: PROPFIND / failed (http=%ld)\n", log_url.c_str(), http_code);
+        return http_code >= 400 ? static_cast<int>(http_code) : -1;
     }
     printf("[net] login check %s: ok (%zu entries)\n", log_url.c_str(), hrefs.size());
     return 0;

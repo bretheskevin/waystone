@@ -199,7 +199,7 @@ void SyncScreen::poll() {
     if (!finished_logged_) results_ = worker_.results();
 
     // Defer worker start until one frame has rendered so the spinner is visible
-    // before the heavy/crash-prone network + crypto work begins (mirrors LoadingScreen).
+    // before the heavy/crash-prone network + save work begins (mirrors LoadingScreen).
     if (!worker_started_) {
         if (!frame_ready_) {
             frame_ready_ = true;

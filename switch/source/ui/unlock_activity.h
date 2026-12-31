@@ -31,7 +31,7 @@ class UnlockActivity : public WizardActivity {
     bool forget_pending_ = false;
     bool forget_done_    = false;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
-    UpdateFlow update_{status_sink(), "unlock"};
+    UpdateFlow update_{status_sink(), "login"};
 
     void do_login();
     void request_forget();

@@ -103,7 +103,7 @@ void SetupActivity::start_setup() {
 void SetupActivity::on_setup_done() {
     if (login_rc_ != 0) {
         printf("[ui] setup: login check failed (rc=%d) - staying on login step\n", login_rc_);
-        error_ = setup_probe_error(login_rc_ > 0 ? login_rc_ : -1);
+        error_ = setup_probe_error(login_rc_);
         schedule_refresh();
         return;
     }
@@ -115,8 +115,6 @@ void SetupActivity::on_setup_done() {
     session_->dav.pass          = values_[FIELD_PASSWORD];  // copy: zeroize_secrets wipes the source
     zeroize_secrets();
 
-    bool cfg_ok = wsconfig_save(session_->config, session_->config_path.c_str());
-    printf("[ui] setup: config.json save %s\n", cfg_ok ? "ok" : "FAILED");
-    persist_session(session_->dav.pass);
+    persist_setup_login(session_->config, session_->config_path.c_str(), session_->dav.pass);
     push_dashboard(session_);
 }

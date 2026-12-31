@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string>
 #include "secure_clear.h"
+#include "wsconfig.h"
 
 // Platform-specific device key accessor.
 // Switch: splGetConfig(SplConfigItem_DeviceId) -> 8-byte hardware ID.
@@ -63,6 +64,16 @@ inline bool update_webdav_pass(std::string& current, std::string& entered) {
     bool persisted = persist_session(current);
     printf("[session] webdav password updated (persisted=%d)\n", persisted ? 1 : 0);
     return true;
+}
+
+// Setup's last step, once the login check passed: writes config.json (server + username) and
+// session.bin, each outcome logged. false when either write failed.
+inline bool persist_setup_login(const WaystoneShellConfig& cfg, const char* config_path,
+                                const std::string& webdav_pass) {
+    bool cfg_ok = wsconfig_save(cfg, config_path);
+    printf("[session] setup: config.json save %s\n", cfg_ok ? "ok" : "FAILED");
+    bool session_ok = persist_session(webdav_pass);
+    return cfg_ok && session_ok;
 }
 
 #endif

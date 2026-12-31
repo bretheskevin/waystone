@@ -3,9 +3,7 @@ package dev.waystone.app.vm
 import dev.waystone.app.log.Log
 import dev.waystone.data.sync.SyncRepository
 import dev.waystone.data.sync.runCatchingCancellable
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withContext
 import uniffi.waystone_mobile.WebDav
 
 sealed interface UnlockResult {
@@ -54,7 +52,7 @@ class UnlockEngine(
         return runCatchingCancellable {
             val dav = davProvider.current() ?: error("Server is not configured")
             // Probe the server so rejected stored creds (401) surface here, not mid-sync.
-            checkLogin(dav)
+            checkWebdavLogin(dav, log)
             log("[session] auto sign-in: stored creds accepted")
             UnlockResult.Unlocked(dav, SyncRepository(dav, settings.load().deviceId))
         }.getOrElse { e ->
@@ -78,7 +76,7 @@ class UnlockEngine(
         }
         return try {
             runCatchingCancellable {
-                checkLogin(dav)
+                checkWebdavLogin(dav, log)
                 if (havePassword && !sessionCredStore.saveCreds(loaded.username ?: "", webdavPassword.copyOf())) {
                     log("[session] sign-in: storing the WebDAV creds failed; session kept for this run only")
                 }
@@ -91,12 +89,6 @@ class UnlockEngine(
         } finally {
             zeroizeWebdavPassword()
         }
-    }
-
-    private suspend fun checkLogin(dav: WebDav) {
-        log("[session] checking login (PROPFIND /)")
-        val entries = withContext(Dispatchers.IO) { dav.propfind("/") }
-        log("[session] login ok (${entries.size} root entries)")
     }
 
     internal fun webdavPasswordRef(): CharArray = webdavPassword

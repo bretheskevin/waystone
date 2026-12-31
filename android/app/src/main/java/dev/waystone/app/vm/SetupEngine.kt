@@ -22,6 +22,13 @@ data class SetupPrefill(val serverUrl: String, val username: String) {
     }
 }
 
+/** The setup / sign-in login check: a PROPFIND of the root, which throws when it is refused. */
+internal suspend fun checkWebdavLogin(dav: WebDav, log: (String) -> Unit) {
+    log("[session] checking login (PROPFIND /)")
+    val entries = withContext(Dispatchers.IO) { dav.propfind("/") }
+    log("[session] login ok (${entries.size} root entries)")
+}
+
 /** Pure setup flow: checks the WebDAV login with a PROPFIND of the root, then stores the creds. */
 class SetupEngine(
     private val sessionCredStore: SessionCredStore,
@@ -29,9 +36,8 @@ class SetupEngine(
 ) {
     suspend fun run(dav: WebDav, username: String, password: CharArray): SetupResult =
         runCatchingCancellable {
-            log("[session] setup: checking login for user=$username")
-            val entries = withContext(Dispatchers.IO) { dav.propfind("/") }
-            log("[session] setup: login ok (${entries.size} root entries)")
+            log("[session] setup for user=$username")
+            checkWebdavLogin(dav, log)
             sessionCredStore.clear()
             if (!sessionCredStore.saveCreds(username, password)) {
                 log("[session] setup: storing the WebDAV creds failed")

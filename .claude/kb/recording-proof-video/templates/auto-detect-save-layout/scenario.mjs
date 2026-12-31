@@ -12,7 +12,7 @@ export async function before(ctx) {
 export default async function scenario(rec, ctx) {
   const { FeatureMismatch } = ctx.kit;
   const S = ctx.saves;
-  await ctx.devices.unlockMain(rec);
+  await ctx.devices.signInMain(rec);
   await rec.waitFor({ text: 'Add a folder of saves to start syncing.' }, { timeout: 40000 });
   await rec.overlay();
   await ctx.kit.pause(500);

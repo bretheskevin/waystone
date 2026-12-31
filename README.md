@@ -198,7 +198,7 @@ Cargo workspace members: `core`, `desktop`, `app`, `ffi`, `sync`, `mobile`.
 
 | Crate | Purpose |
 |---|---|
-| `core` | Pure Rust, no_std — model, crypto, packaging, conflict |
+| `core` | Pure Rust, no_std — model, packaging, conflict |
 | `ffi` | C ABI wrapper (cbindgen) for Switch/3DS shells |
 | `sync` | Shared sync orchestration (WebDav trait + push/pull) — used by desktop and mobile |
 | `mobile` | UniFFI 0.32 Kotlin binding layer (Android) |

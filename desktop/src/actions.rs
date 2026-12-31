@@ -1,5 +1,5 @@
 //! UI-agnostic async actions: each returns its result instead of messaging a UI loop.
-//! Blocking work (save walks, blocking WebDAV, Argon2) runs on `spawn_blocking`.
+//! Blocking work (save walks, blocking WebDAV) runs on `spawn_blocking`.
 
 use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
@@ -681,8 +681,8 @@ async fn try_sign_in(
     })
 }
 
-/// First-run setup: creates the server root if needed, checks the login and remembers the
-/// session. An empty `username` / `password` means none.
+/// First-run setup: the same login check as `sign_in` (a PROPFIND of the root), from the setup
+/// form's fields, where an empty `username` / `password` means none.
 pub async fn setup(
     server_url: &str,
     username: &str,
@@ -693,37 +693,7 @@ pub async fn setup(
     let user = (!username.is_empty()).then(|| username.to_owned());
     let pass = (!password.is_empty()).then(|| password.clone());
     password.zeroize();
-    match try_setup(server_url, user.clone(), pass.clone()).await {
-        Ok(creds) => {
-            log::info!("[session] setup ok for {}", redact_userinfo(server_url));
-            crate::cli_session::remember(store, server_url, user, pass);
-            Ok(creds)
-        }
-        Err(e) => {
-            log::warn!(
-                "[session] setup failed for {}: {e:#}",
-                redact_userinfo(server_url)
-            );
-            Err(e)
-        }
-    }
-}
-
-async fn try_setup(
-    server_url: &str,
-    username: Option<String>,
-    password: Option<String>,
-) -> Result<SessionCreds> {
-    let dav = WebDavClient::new(server_url, username.clone(), password.clone());
-    dav.mkdir_p("/").await.inspect_err(|e| {
-        log::warn!("[net] setup: creating the server root failed: {e:#}");
-    })?;
-    check_login(&dav, server_url).await?;
-    let blocking_dav = make_blocking_dav(server_url, username, password).await?;
-    Ok(SessionCreds {
-        dav: Arc::new(dav),
-        blocking_dav: Arc::new(blocking_dav),
-    })
+    sign_in(server_url, user, pass, store).await
 }
 
 /// PNG of the 32x32 banner icon of the NDS ROM behind `group_key`; None when the target is not

@@ -102,9 +102,9 @@ server URL is the run's `ctx.davUrl`, a sub-path of dufs (`http://127.0.0.1:<por
 by record.sh with MKCOL), like a real server.
 
 Session: there is no secret service on this VM, so the keychain write only logs a warning and the
-session lives in memory. An app started on an already set-up config opens on **Unlock** ("Unlock
-Waystone", the server URL, a "WebDAV password" field): fill `proof` and submit
-(`ctx.devices.unlockMain(rec)`), proven on the rehearsal.
+session lives in memory. An app started on an already set-up config opens on **Sign in** ("Sign in",
+the server host, a "WebDAV password" field): fill `proof` and submit
+(`ctx.devices.signInMain(rec)`), proven on the rehearsal.
 
 ## 5. Test data and reaching each state
 
@@ -122,7 +122,7 @@ fake devices).
 - **First run (setup wizard)**: the default: the run's HOME has no config.
 - **Already set up**: set up in the GUI on camera (library-sync does), or in `before(ctx)`:
   `ctx.devices.configure(ctx, 'main', { saves })` (`waystone init` through the CLI, then the
-  source written into `config.json`). The app then opens on Unlock: `ctx.devices.unlockMain(rec)`.
+  source written into `config.json`). The app then opens on Sign in: `ctx.devices.signInMain(rec)`.
 - **Push needed / Pull needed / Conflict, all at once** (`kit/devices.mjs`, proven on the rehearsal:
   Celeste "Pull needed", Hades "Conflict" with "Conflicts 1" in the nav, Hollow Knight "Push
   needed"):
