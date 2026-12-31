@@ -8,7 +8,7 @@ use crate::adapters::lichii::SAVE_ROOT as LICHII_SAVE_ROOT;
 use crate::adapters::mgba::MgbaAdapter;
 use crate::model::SystemId;
 use crate::rom_pair::{is_hidden, pair_roms};
-use crate::rom_systems::{GLOBAL_SAVE_DIR, base_name, parent_dir, rom_system_for_file};
+use crate::rom_systems::{GLOBAL_SAVE_DIR, base_name, extension, parent_dir, rom_system_for_file};
 use crate::title_index::is_title_id;
 
 /// Deepest entry the prober lists, in path components (`nand/user/save` is 3).
@@ -52,6 +52,29 @@ fn guess(adapter: &'static str) -> Option<LayoutGuess> {
 /// A save file in a `<title>/<slot>/<file>` tree (JKSV, Checkpoint).
 fn is_title_slot_file(path: &str) -> bool {
     path.split('/').count() >= 3
+}
+
+/// ROM extensions that save data uses too (Pokémon: Let's Go's `savedata.bin`).
+const SAVE_DATA_ROM_EXTS: &[&str] = &["bin", "img"];
+
+fn has_save_data_ext(path: &str) -> bool {
+    extension(base_name(path)).is_some_and(|ext| {
+        SAVE_DATA_ROM_EXTS
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ext))
+    })
+}
+
+/// A ROM file. In a `<title>/<slot>/` tree only an extension save data doesn't use counts: a
+/// JKSV save named `savedata.bin` is not a PSX ROM.
+fn is_rom(path: &str) -> bool {
+    rom_system_for_file(path).is_some() && !(is_title_slot_file(path) && has_save_data_ext(path))
+}
+
+/// A loose mGBA save. mGBA writes them flat: a `.sav` in a `<title>/<slot>/` tree is a Switch
+/// game's own save data (Breath of the Wild's `0/game_data.sav`).
+fn is_loose_mgba_save(path: &str) -> bool {
+    !is_title_slot_file(path) && MgbaAdapter::is_save_file(base_name(path))
 }
 
 fn is_switch_title_id(tid: &str) -> bool {
@@ -107,7 +130,7 @@ pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
             saves_beside_roms: false,
         });
     }
-    if files.iter().any(|f| rom_system_for_file(f).is_some()) {
+    if files.iter().any(|f| is_rom(f)) {
         let owned: Vec<String> = files.iter().map(|f| String::from(*f)).collect();
         let beside = pair_roms(&owned).iter().any(|p| !p.save_paths.is_empty());
         return Some(LayoutGuess {
@@ -116,10 +139,7 @@ pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
             saves_beside_roms: beside,
         });
     }
-    if files
-        .iter()
-        .any(|f| MgbaAdapter::is_save_file(base_name(f)))
-    {
+    if files.iter().any(|f| is_loose_mgba_save(f)) {
         return guess("mgba");
     }
     if files.iter().any(|f| is_title_slot_file(f)) {
@@ -274,6 +294,52 @@ mod tests {
         assert_eq!(detect(&["Pokemon Emerald.sav"], &[]), mgba);
         assert_eq!(detect(&["Zelda.sa2"], &[]), mgba);
         assert_eq!(detect(&["Zelda.ss1"], &[]), mgba);
+    }
+
+    #[test]
+    fn jksv_save_data_named_like_a_rom_is_not_a_rom() {
+        assert_eq!(
+            detect(
+                &["Pokemon Lets Go Pikachu/Player - 2023.07.15/savedata.bin"],
+                &[]
+            ),
+            guess("jksv", &[SystemId::Switch], false)
+        );
+        assert_eq!(
+            detect(&["Game/main/save_data/system_data.IMG"], &[]),
+            guess("jksv", &[SystemId::Switch], false)
+        );
+    }
+
+    #[test]
+    fn jksv_sav_files_are_not_mgba_saves() {
+        assert_eq!(
+            detect(
+                &[
+                    "Zelda BotW/Player - 2023.07.15/0/game_data.sav",
+                    "Zelda BotW/Player - 2023.07.15/option.sav"
+                ],
+                &[]
+            ),
+            guess("jksv", &[SystemId::Switch], false)
+        );
+    }
+
+    #[test]
+    fn bin_rom_outside_a_title_slot_tree_is_a_rom() {
+        assert_eq!(detect(&["Crash.bin"], &[]), guess("rom_keyed", &[], false));
+        assert_eq!(
+            detect(&["psx/Crash.bin"], &[]),
+            guess("rom_keyed", &[], false)
+        );
+        assert_eq!(
+            detect(&["roms/psx/Crash.cue", "roms/psx/Crash.bin"], &[]),
+            guess("rom_keyed", &[], false)
+        );
+        assert_eq!(
+            detect(&["roms/gba/x.gba"], &[]),
+            guess("rom_keyed", &[], false)
+        );
     }
 
     #[test]

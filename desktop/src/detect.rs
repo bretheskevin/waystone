@@ -252,7 +252,10 @@ pub fn detect_folder_layout(path: &Path) -> FolderLayout {
             }
         }
         None => {
-            log::info!("[detect] folder layout {shown}: empty (entries={entries})");
+            log::info!(
+                "[detect] folder layout {shown}: empty (entries={entries}, capped={})",
+                listing.capped
+            );
             FolderLayout::Empty
         }
     }
