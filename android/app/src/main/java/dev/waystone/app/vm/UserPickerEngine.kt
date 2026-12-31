@@ -55,12 +55,15 @@ class UserPickerEngine(
         }
         val root = rootDav()
         try {
+            // createUser makes the user's folder itself; a picked user's folder is made here.
             val user = when (choice) {
-                is UserChoice.Existing -> choice.user.also { log("[user] picked ${it.slug}") }
+                is UserChoice.Existing -> choice.user.also {
+                    log("[user] picked ${it.slug}")
+                    withContext(Dispatchers.IO) { ensureUserSpace(root, it.slug) }
+                }
                 is UserChoice.New -> withContext(Dispatchers.IO) { createUser(root, choice.name) }
                     .also { log("[user] created or joined ${it.slug}") }
             }
-            withContext(Dispatchers.IO) { ensureUserSpace(root, user.slug) }
             val old = settings.load()
             settings.save(old.copy(userSlug = user.slug, userName = user.name))
             log("[user] saved ${user.slug} (was ${old.userSlug ?: "none"})")

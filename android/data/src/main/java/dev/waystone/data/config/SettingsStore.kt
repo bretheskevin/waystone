@@ -28,8 +28,7 @@ class SettingsStore(private val context: Context) {
     }
 
     companion object {
-        /** True when the sync target moved: another server, or another user's space on it. */
         fun serverChanged(old: Settings?, new: Settings): Boolean =
-            old == null || old.serverUrl != new.serverUrl || old.userSlug != new.userSlug
+            old == null || old.serverUrl != new.serverUrl
     }
 }

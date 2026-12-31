@@ -120,19 +120,22 @@
   `open_headless`) only the PROPFIND. Nothing reads or writes `/keys.json`. An old keychain entry
   carrying `mdk_hex` still loads (serde ignores the field). The GUI's "not signed in" error code is
   still `locked`, and `AppInfo`/`SessionState` still say `unlocked` (= signed in).
-- **Users (shared server):** one user per install, `WaystoneConfig.user: Option<ConfigUser{slug,name}>`
+- **Users (shared server):** one user per install, `WaystoneConfig.user: Option<waystone_core::users::User>`
   (config only; the keychain stays keyed by server URL + WebDAV login). Every sync client is built on
   `user_base_url(server, slug)` (`actions::session_base_url`), so sync paths are unchanged; only
   the login check (`PROPFIND /`), `list_users`, `create_user` and `ensure_user_space` use a root
   client (`actions::with_root_dav`). No user = no sync: `config::require_user` fails with the typed
-  `NoUser` (code `NO_USER` = `no_user`; the app's `ErrorCode::NoUser`, `require_session` checks it;
-  the GUI auto sync host returns no session; `open_with`/`open_headless` refuse). `actions::setup`
+  `NoUser` (the app's `ErrorCode::NoUser`, code `no_user`; `require_session` checks it; the GUI
+  auto sync host returns no session; `open_with`/`open_headless` refuse). `actions::setup`
   signs in on the root (no user yet); `sign_in`/`open_session` ensure the user space once
   (failure only logged), `restore_session` does it in the background (an offline start must not
-  wait). A user switch keeps the password and moves the clients: `actions::rebase_creds`
-  (`SettingsEffect::RebuildCreds(None)`; `Some(pw)` = new password); `watch::config_change` treats
-  a user change as `Session`. GUI: `choose_user` claims the busy slot (a running sync writes to the
-  old space), saves, rebases, `auto_sync::reconfigure`; `with_server` drops the user when the
-  server changes. Frontend: `UserStep` (setup's second step, and App routing when signed in with
+  wait). A user switch keeps the password and moves the clients (`actions::rebase_creds`);
+  `watch::config_change` treats a user change as `Session`. Rule "another server has other
+  users": `WaystoneConfig::user_for(server)` keeps the user on the same server URL only, used by
+  the app's `with_server` (setup), `settings::apply_settings` and CLI `init` (`cli_session::init_user`:
+  `--user`, else the user kept for that server, else refused before any request). GUI:
+  `choose_user` claims the busy slot (a running sync writes to the old space), saves, rebases,
+  `auto_sync::reconfigure`; `list_users` lists the configured server with the session's login.
+  Frontend: `UserStep` (setup's second step, and App routing when signed in with
   `AppInfo.user` null) and Settings' `UserSection` share `features/setup/UserPicker.tsx`; a switch
-  calls `lib/queries.ts` `resetUserCaches` and clears the selection. Never deployed: no migration.
+  calls `lib/queries.ts` `resetUserCaches` and clears the selection.

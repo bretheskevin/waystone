@@ -4,12 +4,8 @@
 #include "session.h"
 #include "users.h"
 
-// Root WebDAV cfg (config.server_url + the session's login): login check, user list/creation,
-// ensure_user_space. Borrows the session's strings.
-WebDavCfg session_root_cfg(const Session* session);
-
 // The one place the sync URL is set: session->user = user, dav.server_url =
-// <config.server_url>/users/<slug>.
+// <config.server_url>/users/<slug> (cleared for an empty user).
 void apply_session_user(Session* session, const WsUser& user);
 
 // accounts.tsv lookup / store for one console account (logged [user]).

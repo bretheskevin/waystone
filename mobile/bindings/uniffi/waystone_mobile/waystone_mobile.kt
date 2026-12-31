@@ -885,8 +885,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_user_base_url(
     ): Int
-    external fun uniffi_waystone_mobile_checksum_func_user_slug(
-    ): Int
     external fun uniffi_waystone_mobile_checksum_func_version_newer(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_install_log_sink(
@@ -1064,8 +1062,6 @@ internal object UniffiLib {
     external fun uniffi_waystone_mobile_fn_func_twilight_boxart_paths(`romFileName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_user_base_url(`serverUrl`: RustBuffer.ByValue,`slug`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_user_slug(`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_version_newer(`latest`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
@@ -1320,9 +1316,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_user_base_url() != 41884) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_func_user_slug() != 6553) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_version_newer() != 32498) {
@@ -5404,20 +5397,6 @@ public object FfiConverterSequenceTypeUser: FfiConverterRustBuffer<List<User>> {
         
         FfiConverterString.lower(`serverUrl`),
         FfiConverterString.lower(`slug`),_status)
-}
-    )
-    }
-    
-
-        /**
-         * Folder name of the user called `name`; `None` for a blank name.
-         */ fun `userSlug`(`name`: kotlin.String): kotlin.String? {
-            return FfiConverterOptionalString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_func_user_slug(
-    
-        
-        FfiConverterString.lower(`name`),_status)
 }
     )
     }

@@ -18,11 +18,6 @@ static bool same_uid(const AccountUid& a, const AccountUid& b) {
     return memcmp(&a, &b, sizeof a) == 0;
 }
 
-WebDavCfg session_root_cfg(const Session* session) {
-    return WebDavCfg{session->config.server_url.c_str(), session->dav.user.c_str(),
-                     session->dav.pass.c_str()};
-}
-
 void apply_session_user(Session* session, const WsUser& user) {
     session->user = user;
     session->dav.server_url = user_dav_url(session->config.server_url, user.slug);

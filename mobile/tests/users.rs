@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use waystone_mobile::error::WaystoneError;
-use waystone_mobile::exports::{
-    create_user, ensure_user_space, list_users, user_base_url, user_slug,
-};
+use waystone_mobile::exports::{create_user, ensure_user_space, list_users, user_base_url};
 use waystone_mobile::types::User;
 use waystone_mobile::webdav::WebDav;
 
@@ -60,12 +58,6 @@ fn dav() -> (Arc<RootDav>, Arc<dyn WebDav>) {
     let d = Arc::new(RootDav::default());
     let as_dyn: Arc<dyn WebDav> = d.clone();
     (d, as_dyn)
-}
-
-#[test]
-fn user_slug_of_blank_is_none() {
-    assert_eq!(user_slug("  ".into()), None);
-    assert_eq!(user_slug(" bob ".into()).as_deref(), Some("bob"));
 }
 
 #[test]

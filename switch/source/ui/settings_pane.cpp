@@ -78,6 +78,12 @@ void SettingsPane::edit_server() {
     std::string val = swkbd_prompt("Server URL", session_->config.server_url, false);
     if (val.empty()) return;
     printf("[ui] settings: server url changed\n");
+    if (val != session_->config.server_url) {
+        // Another server has other users: every account picks one there at the next load.
+        printf("[user] settings: server changed, account users forgotten\n");
+        forget_account_users();
+        session_->user = WsUser();
+    }
     session_->config.server_url = val;
     apply_session_user(session_, session_->user);
     zeroize_string(session_->dav.pass);

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use waystone_core::adapters::lichii::ADAPTER_ID as LICHII_ADAPTER;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::rom_flavor::SaveFlavor;
+use waystone_core::users::User;
 
 /// The config file's name in `WaystoneConfig::config_dir`.
 pub const CONFIG_FILE_NAME: &str = "config.json";
@@ -105,25 +106,6 @@ pub fn validate_sync_target(t: &SyncTarget) -> Result<()> {
     Ok(())
 }
 
-/// The save space this install syncs: `users/<slug>/` on the server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigUser {
-    pub slug: String,
-    pub name: String,
-}
-
-impl From<waystone_core::users::User> for ConfigUser {
-    fn from(u: waystone_core::users::User) -> Self {
-        Self {
-            slug: u.slug,
-            name: u.name,
-        }
-    }
-}
-
-/// Code of [`NoUser`], for shells that map errors to codes.
-pub const NO_USER: &str = "no_user";
-
 /// A sync was asked of a config with no user picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoUser;
@@ -142,7 +124,7 @@ pub fn is_no_user(e: &anyhow::Error) -> bool {
 }
 
 /// The config's user, or [`NoUser`]: every sync runs in a user's save space.
-pub fn require_user(config: &WaystoneConfig) -> Result<&ConfigUser> {
+pub fn require_user(config: &WaystoneConfig) -> Result<&User> {
     config.user.as_ref().ok_or_else(|| {
         log::warn!("[user] no user picked; sync refused");
         anyhow::Error::from(NoUser)
@@ -160,9 +142,9 @@ pub struct WaystoneConfig {
     pub conflict_policy: ConflictPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    /// The save space this install syncs (one user per install).
+    /// The save space this install syncs (`users/<slug>/` on the server; one user per install).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user: Option<ConfigUser>,
+    pub user: Option<User>,
     #[serde(default)]
     pub targets: Vec<SyncTarget>,
     #[serde(default = "default_true")]
@@ -192,6 +174,21 @@ impl Default for WaystoneConfig {
 }
 
 impl WaystoneConfig {
+    /// The user this config keeps once pointed at `server_url`: its own on the same server only,
+    /// since another server has other users (a same-named one there is someone else's space).
+    pub fn user_for(&self, server_url: &str) -> Option<User> {
+        let user = self.user.as_ref()?;
+        if self.server_url == server_url {
+            return Some(user.clone());
+        }
+        log::info!(
+            "[user] another server: user {} ({}) dropped",
+            user.name,
+            user.slug
+        );
+        None
+    }
+
     pub fn config_dir() -> Result<PathBuf> {
         let dir = dirs::config_dir()
             .context("could not determine config directory")?
@@ -404,7 +401,7 @@ mod tests {
         assert_eq!(cfg.user, None);
         assert!(!serde_json::to_string(&cfg).unwrap().contains("\"user\""));
         let with = WaystoneConfig {
-            user: Some(ConfigUser {
+            user: Some(User {
                 slug: "kevin".into(),
                 name: "Kevin".into(),
             }),
@@ -426,13 +423,33 @@ mod tests {
         assert!(is_no_user(&err), "{err:#}");
         assert!(err.to_string().contains("waystone init --user"), "{err}");
         let cfg = WaystoneConfig {
-            user: Some(ConfigUser {
+            user: Some(User {
                 slug: "a".into(),
                 name: "A".into(),
             }),
             ..Default::default()
         };
         assert_eq!(require_user(&cfg).unwrap().slug, "a");
+    }
+
+    #[test]
+    fn user_for_keeps_the_user_on_the_same_server_only() {
+        let kevin = User {
+            slug: "kevin".into(),
+            name: "Kevin".into(),
+        };
+        let cfg = WaystoneConfig {
+            server_url: "https://a".into(),
+            user: Some(kevin.clone()),
+            ..Default::default()
+        };
+        assert_eq!(cfg.user_for("https://a"), Some(kevin));
+        assert_eq!(
+            cfg.user_for("https://b"),
+            None,
+            "another server's users differ"
+        );
+        assert_eq!(WaystoneConfig::default().user_for(""), None);
     }
 
     #[test]

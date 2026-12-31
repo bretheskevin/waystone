@@ -6,19 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
+import { loggedFetch } from "@/lib/logged";
 import { keys } from "@/lib/queries";
 import type { User } from "@/lib/types";
 
-async function listUsers(): Promise<User[]> {
-  try {
-    const users = await api.listUsers();
-    logUi("info", `user picker: ${users.length} user(s) on the server`);
-    return users;
-  } catch (err) {
-    logUi("warn", `user picker: listing users failed: ${errorMessage(err)}`);
-    throw err;
-  }
-}
+const listUsers = () => loggedFetch("user picker: listing users", api.listUsers, (users) => `${users.length} on the server`);
 
 type Props = {
   // The user this install syncs now, if any.

@@ -24,7 +24,16 @@ bool create_user(const WebDavCfg& root, const std::string& name, WsUser* out);
 // MKCOL users/<slug> (and users/) when missing. false on a blank slug or a server error.
 bool ensure_user_space(const WebDavCfg& root, const std::string& slug);
 
-// <server_url>/users/<slug>: the WebDAV base URL the sync of that user runs with ("" on error).
+// <server_url>/users/<slug>: the WebDAV base URL the sync of that user runs with ("" for an
+// empty slug or on error).
 std::string user_dav_url(const std::string& server_url, const std::string& slug);
+
+// Root WebDAV cfg of a console session (its config.server_url + its WebDAV login, dav.user and
+// dav.pass): the login check, listing/creating users and ensure_user_space. Borrows the
+// session's strings.
+template <class ConsoleSession>
+WebDavCfg session_root_cfg(const ConsoleSession* s) {
+    return WebDavCfg{s->config.server_url.c_str(), s->dav.user.c_str(), s->dav.pass.c_str()};
+}
 
 #endif

@@ -52,9 +52,6 @@ export type TargetInput = Omit<Target, "id">;
 // A Lichii profile of the data folder's profiles.dat.
 export type LichiiProfile = { id: string; name: string };
 
-// `list_users` without arguments lists the configured server with the session's login.
-export type ListUsersArgs = { serverUrl?: string; username?: string | null; webdavPassword?: string | null };
-
 export type DetectedSource = {
   emulator: string;
   emulatorLabel: string;
@@ -172,7 +169,6 @@ export type Settings = {
   safetyBackup: boolean;
   autoSync: boolean;
   startAtLogin: boolean;
-  user: User | null;
   conflictPolicies: { id: string; label: string }[];
 };
 

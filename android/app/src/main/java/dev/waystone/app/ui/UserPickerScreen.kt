@@ -63,11 +63,12 @@ fun UserPickerScreen(
                 Text("No user on this server yet.", style = LocalWaystoneTypography.current.sm)
             }
             state.users.forEach { user ->
+                val isSelected = user.slug == selectedSlug && newName.isBlank()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .selectable(
-                            selected = user.slug == selectedSlug && newName.isBlank(),
+                            selected = isSelected,
                             enabled = enabled,
                             role = Role.RadioButton,
                             onClick = {
@@ -77,7 +78,7 @@ fun UserPickerScreen(
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = user.slug == selectedSlug && newName.isBlank(), onClick = null, enabled = enabled)
+                    RadioButton(selected = isSelected, onClick = null, enabled = enabled)
                     Text(user.name, style = LocalWaystoneTypography.current.base)
                 }
             }

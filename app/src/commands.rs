@@ -13,8 +13,9 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
+use waystone_core::users::{User, user_slug};
 use waystone_desktop::actions::{HeldSession, drop_off_runtime};
-use waystone_desktop::config::{ConfigUser, SyncTarget, WaystoneConfig};
+use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{
     ConflictEntry, DetectedSource, FolderLayout, HistoryView, LichiiProfileView, SnapshotView,
@@ -50,7 +51,7 @@ pub struct AppInfo {
     pub server_url: String,
     pub username: Option<String>,
     /// The save space this install syncs; None until one is picked.
-    pub user: Option<ConfigUser>,
+    pub user: Option<User>,
     pub unlocked: bool,
     pub log_dir: String,
 }
@@ -148,7 +149,6 @@ pub struct SettingsView {
     pub safety_backup: bool,
     pub auto_sync: bool,
     pub start_at_login: bool,
-    pub user: Option<ConfigUser>,
     pub conflict_policies: Vec<PolicyOption>,
 }
 
@@ -272,7 +272,6 @@ pub fn settings_view(config: &WaystoneConfig) -> SettingsView {
         safety_backup: config.safety_backup,
         auto_sync: config.auto_sync,
         start_at_login: config.start_at_login,
-        user: config.user.clone(),
         conflict_policies: POLICIES
             .iter()
             .map(|(_, id, label)| PolicyOption { id, label })
@@ -559,59 +558,33 @@ pub fn with_server(
     server_url: String,
     username: String,
 ) -> WaystoneConfig {
-    let user = if server_url == config.server_url {
-        config.user.clone()
-    } else {
-        None
-    };
     WaystoneConfig {
+        user: config.user_for(&server_url),
         server_url,
         username: non_empty(Some(username)),
-        user,
         ..config.clone()
     }
 }
 
 /// The config syncing in `user`'s space.
-pub fn with_user(config: &WaystoneConfig, user: waystone_core::users::User) -> WaystoneConfig {
+pub fn with_user(config: &WaystoneConfig, user: User) -> WaystoneConfig {
     WaystoneConfig {
-        user: Some(ConfigUser::from(user)),
+        user: Some(user),
         ..config.clone()
     }
 }
 
-/// The server's users, for the setup's user step and the settings' picker: on `server_url` with
-/// the given login when it is passed, else on the configured server with the session's login.
+/// The configured server's users (the setup's user step and the settings' picker), listed from
+/// its root with the session's login.
 #[tauri::command]
-pub async fn list_users(
-    state: State<'_, AppState>,
-    server_url: Option<String>,
-    username: Option<String>,
-    mut webdav_password: Option<String>,
-) -> CmdResult<Vec<waystone_core::users::User>> {
-    log::info!(
-        "[user] cmd list_users server={:?} login={username:?}",
-        server_url.as_deref().map(redact_userinfo)
-    );
+pub async fn list_users(state: State<'_, AppState>) -> CmdResult<Vec<User>> {
+    log::info!("[user] cmd list_users");
     let result = async {
-        match non_empty(server_url) {
-            Some(url) => {
-                let password = webdav_password.take();
-                server_url_rule(&url)?;
-                Ok(
-                    actions::list_users(url.trim(), non_empty(username), non_empty(password))
-                        .await?,
-                )
-            }
-            None => {
-                let held = state.held_session().await.ok_or_else(CmdError::locked)?;
-                let server_url = state.config.lock().await.server_url.clone();
-                Ok(actions::list_users_in(&held, &server_url).await?)
-            }
-        }
+        let held = state.held_session().await.ok_or_else(CmdError::locked)?;
+        let server_url = state.config.lock().await.server_url.clone();
+        Ok(actions::list_users_in(&held, &server_url).await?)
     }
     .await;
-    webdav_password.zeroize();
     done("list_users", result, |u| format!("users={}", u.len()))
 }
 
@@ -621,10 +594,10 @@ pub async fn choose_user(
     app: AppHandle,
     state: State<'_, AppState>,
     name: String,
-) -> CmdResult<waystone_core::users::User> {
+) -> CmdResult<User> {
     log::info!("[user] cmd choose_user {name:?}");
     let result = async {
-        if name.trim().is_empty() {
+        if user_slug(&name).is_none() {
             return Err(CmdError::invalid("Name the user."));
         }
         let held = state.held_session().await.ok_or_else(CmdError::locked)?;
@@ -1013,8 +986,6 @@ pub async fn save_settings(
             safety_backup,
             auto_sync,
             start_at_login,
-            // The user changes through `choose_user`.
-            user: None,
         };
         let unlocked = state.session.read().await.is_some();
         let (effect, config) = {
@@ -1032,22 +1003,16 @@ pub async fn save_settings(
             SettingsEffect::ClearSession => state.forget_session().await,
             SettingsEffect::RebuildCreds(password) => {
                 // Signed out since `apply_settings` saw a session: no new session behind its back.
-                let held = state.held_session().await.ok_or_else(CmdError::locked)?;
-                let user = config.user.as_ref().map(|u| u.slug.as_str());
-                let creds = match password {
-                    Some(password) => {
-                        actions::rebuild_creds(
-                            &config.server_url,
-                            user,
-                            config.username.clone(),
-                            password,
-                            state.store.as_ref(),
-                        )
-                        .await?
-                    }
-                    None => actions::rebase_creds(&held, &config.server_url, user).await?,
-                };
-                drop(held);
+                // Not `require_session`: a new password needs no user.
+                state.held_session().await.ok_or_else(CmdError::locked)?;
+                let creds = actions::rebuild_creds(
+                    &config.server_url,
+                    config.user.as_ref().map(|u| u.slug.as_str()),
+                    config.username.clone(),
+                    password,
+                    state.store.as_ref(),
+                )
+                .await?;
                 state.replace_session(Some(creds)).await;
             }
             SettingsEffect::None | SettingsEffect::PasswordNotApplied => {}
@@ -1290,7 +1255,6 @@ mod tests {
                 "safetyBackup": false,
                 "autoSync": false,
                 "startAtLogin": true,
-                "user": null,
                 "conflictPolicies": [
                     {"id": "newestWins", "label": "Newest save wins (older one kept in history)"},
                     {"id": "prompt", "label": "Ask me"}
@@ -1304,8 +1268,8 @@ mod tests {
         assert_eq!(effect_id(&SettingsEffect::None), "none");
         assert_eq!(effect_id(&SettingsEffect::ClearSession), "clearSession");
         assert_eq!(
-            effect_id(&SettingsEffect::RebuildCreds(Some(
-                zeroize::Zeroizing::new("x".into())
+            effect_id(&SettingsEffect::RebuildCreds(zeroize::Zeroizing::new(
+                "x".into()
             ))),
             "rebuildCreds"
         );
@@ -1397,8 +1361,8 @@ mod tests {
         assert_eq!(anonymous.username, None);
     }
 
-    fn kevin() -> ConfigUser {
-        ConfigUser {
+    fn kevin() -> User {
+        User {
             slug: "kevin".into(),
             name: "Kevin".into(),
         }
@@ -1418,18 +1382,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_view_shows_the_user() {
-        let config = WaystoneConfig {
-            user: Some(kevin()),
-            ..Default::default()
-        };
-        assert_eq!(
-            serde_json::to_value(settings_view(&config)).unwrap()["user"],
-            json!({"slug": "kevin", "name": "Kevin"})
-        );
-    }
-
-    #[test]
     fn target_view_carries_the_lichii_profile() {
         let mut t = SyncTarget::plain("L", Path::new("/l"), "lichii", "switch");
         t.profile = Some("00ff".into());
@@ -1442,13 +1394,7 @@ mod tests {
     #[test]
     fn with_user_sets_the_chosen_user() {
         let config = WaystoneConfig::default();
-        let next = with_user(
-            &config,
-            waystone_core::users::User {
-                slug: "kevin".into(),
-                name: "Kevin".into(),
-            },
-        );
+        let next = with_user(&config, kevin());
         assert_eq!(next.user, Some(kevin()));
     }
 }

@@ -121,17 +121,9 @@ class SettingsCodecTest {
     }
 
     @Test
-    fun `serverChanged is true when the user changes`() {
-        val base = Settings(deviceId = "d", serverUrl = "https://a", userSlug = "alice", userName = "Alice")
-        assertTrue(SettingsStore.serverChanged(base, base.copy(userSlug = "bob", userName = "Bob")))
-        assertTrue(SettingsStore.serverChanged(base.copy(userSlug = null), base))
-        assertFalse(SettingsStore.serverChanged(base, base.copy(userName = "Alice B")))
-    }
-
-    @Test
     fun `sync dav url is the user's space under the server`() {
         assertEquals("https://h/dav/users/bob", davBaseUrl("https://h/dav/ ", "bob"))
-        assertTrue(davBaseUrl("https://h", "bob").contains("/users/bob"))
+        assertEquals("https://h/users/bob", davBaseUrl("https://h", "bob"))
     }
 
     @Test

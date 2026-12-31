@@ -1,5 +1,5 @@
 use crate::actions::{self, SessionCreds};
-use crate::config::{ConfigUser, WaystoneConfig, require_user};
+use crate::config::{WaystoneConfig, require_user};
 use crate::keychain::{SecretStore, StoredSession, load_session, save_session};
 use crate::net_status::{self, NoInternetReason};
 use crate::webdav::BlockingWebDav;
@@ -281,8 +281,9 @@ pub async fn open_with(
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<CliSession> {
     let slug = require_user(cfg)?.slug.as_str();
-    let had_session = load_session(store, &cfg.server_url).is_some();
-    let (username, password) = webdav_login(cfg, username_override, store, prompt)?;
+    let stored = load_session(store, &cfg.server_url);
+    let had_session = stored.is_some();
+    let (username, password) = webdav_login(cfg, stored, username_override, store, prompt)?;
     let creds = if had_session {
         let creds = actions::open_session(&cfg.server_url, Some(slug), username, password).await?;
         log::info!("[session] CLI session opened from the keychain (user {slug})");
@@ -298,18 +299,19 @@ pub async fn open_with(
     Ok(CliSession { blocking })
 }
 
-/// The WebDAV login for `cfg`'s server, without checking it: the keychain session's identity
-/// (`session_identity`) or the configured username, and its password
+/// The WebDAV login for `cfg`'s server, without checking it: the keychain session's (`stored`)
+/// identity (`session_identity`) or the configured username, and its password
 /// (`resolve_webdav_password`, prompting when unknown). A password typed for a keychain session
 /// that had none is remembered.
 pub fn webdav_login(
     cfg: &WaystoneConfig,
+    stored: Option<StoredSession>,
     username_override: Option<String>,
     store: &dyn SecretStore,
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<(Option<String>, Option<String>)> {
     let username = username_override.or_else(|| cfg.username.clone());
-    match load_session(store, &cfg.server_url) {
+    match stored {
         Some(s) => {
             let (username, stored) = session_identity(&s, username);
             let had_stored = stored.is_some();
@@ -333,7 +335,7 @@ pub async fn list_users_with(
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<Vec<User>> {
     let url = require_server(cfg)?;
-    let (username, password) = webdav_login(cfg, None, store, prompt)?;
+    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
     actions::list_users(url, username, password).await
 }
 
@@ -345,12 +347,12 @@ pub async fn choose_user_with(
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<User> {
     let url = require_server(cfg)?;
-    let (username, password) = webdav_login(cfg, None, store, prompt)?;
+    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
     actions::choose_user(url, username, password, name).await
 }
 
 /// The lines of `waystone users`: `name (slug)`, the configured user marked with `*`.
-pub fn user_lines(users: &[User], current: Option<&ConfigUser>) -> Vec<String> {
+pub fn user_lines(users: &[User], current: Option<&User>) -> Vec<String> {
     if users.is_empty() {
         return vec!["No users yet.".to_string()];
     }
@@ -367,21 +369,43 @@ pub fn user_lines(users: &[User], current: Option<&ConfigUser>) -> Vec<String> {
         .collect()
 }
 
-/// `waystone init`: checks the login on `server` (remembering it), then creates or joins
-/// `user_name`; without one the configured user is kept, and a config without a user refuses
-/// before any request. Returns the config to save and its user.
+/// The user `waystone init` ends with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitUser {
+    /// `--user <name>`: created when new, joined when it exists.
+    Choose(String),
+    /// No `--user`: the configured user, on the same server.
+    Keep(User),
+}
+
+/// `waystone init`'s user, decided before any request: `--user`, else the one `cfg` keeps on
+/// `server` (`WaystoneConfig::user_for`); neither is an error.
+pub fn init_user(
+    cfg: &WaystoneConfig,
+    server: &str,
+    user_name: Option<String>,
+) -> Result<InitUser> {
+    if let Some(name) = user_name {
+        return Ok(InitUser::Choose(name));
+    }
+    let Some(kept) = cfg.user_for(server) else {
+        log::warn!("[user] init refused: no --user and none configured for this server");
+        anyhow::bail!("pick a user with --user <name> (created when new, joined when it exists)");
+    };
+    log::info!("[user] init keeps user {} ({})", kept.name, kept.slug);
+    Ok(InitUser::Keep(kept))
+}
+
+/// `waystone init`: checks the login on `server` (remembering it), then creates or joins the
+/// user (`init_user`). Returns the config to save and its user.
 pub async fn init_with(
     mut cfg: WaystoneConfig,
     server: &str,
     username: Option<String>,
-    user_name: Option<String>,
+    user: InitUser,
     store: &dyn SecretStore,
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<(WaystoneConfig, User)> {
-    if user_name.is_none() && cfg.user.is_none() {
-        log::warn!("[user] init refused: no --user and none configured");
-        anyhow::bail!("pick a user with --user <name> (created when new, joined when it exists)");
-    }
     let password = resolve_webdav_password(username.as_deref(), None, prompt)?;
     let creds = actions::setup(
         server,
@@ -394,32 +418,25 @@ pub async fn init_with(
     actions::drop_off_runtime(creds);
     cfg.server_url = server.to_string();
     cfg.username = username.clone();
-    let user = match (user_name, cfg.user.clone()) {
-        (Some(name), _) => actions::choose_user(server, username, password, &name).await?,
-        (None, Some(kept)) => {
-            log::info!("[user] init keeps user {} ({})", kept.name, kept.slug);
-            User {
-                slug: kept.slug,
-                name: kept.name,
-            }
-        }
-        (None, None) => anyhow::bail!("pick a user with --user <name>"),
+    let user = match user {
+        InitUser::Choose(name) => actions::choose_user(server, username, password, &name).await?,
+        InitUser::Keep(kept) => kept,
     };
-    cfg.user = Some(ConfigUser::from(user.clone()));
+    cfg.user = Some(user.clone());
     Ok((cfg, user))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ConfigUser, is_no_user};
+    use crate::config::is_no_user;
     use crate::keychain::MemoryStore;
     use crate::webdav::WebDavClient;
 
     fn cfg(url: &str) -> WaystoneConfig {
         WaystoneConfig {
             server_url: url.into(),
-            user: Some(ConfigUser {
+            user: Some(User {
                 slug: "kevin".into(),
                 name: "Kevin".into(),
             }),
@@ -1013,10 +1030,7 @@ mod tests {
 
     #[test]
     fn user_lines_mark_the_current_user() {
-        let current = ConfigUser {
-            slug: "kevin".into(),
-            name: "Kevin".into(),
-        };
+        let current = user("kevin", "Kevin");
         assert_eq!(
             user_lines(
                 &[user("bob", "Bob"), user("kevin", "Kevin")],
@@ -1069,7 +1083,7 @@ mod tests {
             start,
             &url,
             Some("alice".into()),
-            Some("bob".into()),
+            InitUser::Choose("bob".into()),
             &store,
             &|_| Ok("dav-pw".into()),
         )
@@ -1078,44 +1092,44 @@ mod tests {
         assert_eq!(chosen, user("bob", "Bob"));
         assert_eq!(next.server_url, url);
         assert_eq!(next.username.as_deref(), Some("alice"));
-        assert_eq!(
-            next.user,
-            Some(ConfigUser {
-                slug: "bob".into(),
-                name: "Bob".into()
-            })
-        );
+        assert_eq!(next.user, Some(user("bob", "Bob")));
         let stored = load_session(&store, &url).expect("remembered");
         assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn init_without_a_user_needs_one_when_the_config_has_none() {
-        let (url, log) = users_server();
-        let store = MemoryStore::default();
-        let err = match init_with(WaystoneConfig::default(), &url, None, None, &store, &|_| {
-            panic!("must not prompt")
-        })
-        .await
-        {
-            Ok(_) => panic!("expected --user to be required"),
-            Err(e) => e.to_string(),
-        };
-        assert!(err.contains("--user"), "{err}");
-        assert!(requests(&log).is_empty(), "refused before any request");
+    #[test]
+    fn init_user_is_the_named_one_else_the_one_configured_for_that_server() {
+        let named = init_user(&WaystoneConfig::default(), "http://a", Some("Eve".into())).unwrap();
+        assert_eq!(named, InitUser::Choose("Eve".into()));
+        let kept = init_user(&cfg("http://a"), "http://a", None).unwrap();
+        assert_eq!(kept, InitUser::Keep(user("kevin", "Kevin")));
+        for (c, server) in [
+            (WaystoneConfig::default(), "http://a"),
+            (cfg("http://a"), "http://b"),
+        ] {
+            let err = init_user(&c, server, None).unwrap_err().to_string();
+            assert!(err.contains("--user"), "{err}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn init_without_a_user_keeps_the_configured_one() {
-        let (url, _log) = users_server();
+        let (url, log) = users_server();
         let store = MemoryStore::default();
-        let (next, chosen) = init_with(cfg(&url), &url, None, None, &store, &|_| {
+        let kept = init_user(&cfg(&url), &url, None).unwrap();
+        let (next, chosen) = init_with(cfg(&url), &url, None, kept, &store, &|_| {
             panic!("must not prompt")
         })
         .await
         .unwrap();
         assert_eq!(chosen, user("kevin", "Kevin"));
-        assert_eq!(next.user.unwrap().slug, "kevin");
+        assert_eq!(next.user, Some(user("kevin", "Kevin")));
+        assert!(
+            !requests(&log)
+                .iter()
+                .any(|r| r.starts_with("PUT ") || r.contains("/users")),
+            "a kept user is neither created nor listed"
+        );
     }
 
     #[test]

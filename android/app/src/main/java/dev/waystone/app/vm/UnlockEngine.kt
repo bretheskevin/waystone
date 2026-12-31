@@ -54,12 +54,12 @@ class UnlockEngine(
         }
         creds.second.fill('\u0000')
         return runCatchingCancellable {
-            val root = davProvider.root() ?: error("Server is not configured")
+            val root = davProvider.root() ?: error(NOT_CONFIGURED)
             // Probe the server so rejected stored creds (401) surface here, not mid-sync.
             checkWebdavLogin(root, log)
             log("[session] auto sign-in: stored creds accepted")
             val loaded = settings.load()
-            openUserSession(root, loaded) { davProvider.current() ?: error("Server is not configured") }
+            openUserSession(root, loaded) { storedUserDav() }
         }.getOrElse { e ->
             log("[session] auto sign-in failed: ${e.javaClass.simpleName}; clearing stored creds")
             sessionCredStore.clear()
@@ -74,11 +74,11 @@ class UnlockEngine(
         val username = loaded.username ?: ""
         val root = when {
             havePassword -> {
-                if (loaded.serverUrl.isBlank()) return UnlockResult.Failed("Server is not configured")
+                if (loaded.serverUrl.isBlank()) return UnlockResult.Failed(NOT_CONFIGURED)
                 davFactory.create(loaded.serverUrl, username, String(webdavPassword))
             }
             needsWebdavPassword.value -> return UnlockResult.Failed("WebDAV password is required")
-            else -> davProvider.root() ?: return UnlockResult.Failed("Server is not configured")
+            else -> davProvider.root() ?: return UnlockResult.Failed(NOT_CONFIGURED)
         }
         return try {
             runCatchingCancellable {
@@ -91,7 +91,7 @@ class UnlockEngine(
                     if (havePassword) {
                         davFactory.create(loaded.serverUrl, username, String(webdavPassword), slug)
                     } else {
-                        davProvider.current() ?: error("Server is not configured")
+                        storedUserDav()
                     }
                 }
             }.getOrElse { e ->
@@ -120,9 +120,13 @@ class UnlockEngine(
         return UnlockResult.Unlocked(dav, SyncRepository(dav, loaded.deviceId))
     }
 
+    /** The sync dav from the stored creds, at the saved user's space. */
+    private suspend fun storedUserDav(): WebDav = davProvider.current() ?: error(NOT_CONFIGURED)
+
     internal fun webdavPasswordRef(): CharArray = webdavPassword
 
     private companion object {
         const val TAG = "WS:UNLOCK"
+        const val NOT_CONFIGURED = "Server is not configured"
     }
 }

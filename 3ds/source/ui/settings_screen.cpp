@@ -132,6 +132,13 @@ void SettingsScreen::activate_row(size_t row) {
         case 1: {
             std::string v = swkbd_prompt("Server URL", false, session_->config.server_url);
             if (!v.empty()) {
+                if (v != session_->config.server_url && !session_->config.user_slug.empty()) {
+                    // Another server has other users: pick one there (UserPickerScreen at load).
+                    printf("[user] settings: server changed, user '%s' dropped\n",
+                           session_->config.user_slug.c_str());
+                    session_->config.user_slug.clear();
+                    session_->config.user_name.clear();
+                }
                 session_->config.server_url = v;
                 apply_session_user(session_);
                 zeroize_string(session_->dav.pass);

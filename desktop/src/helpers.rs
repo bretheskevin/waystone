@@ -427,6 +427,16 @@ pub fn read_lichii_profiles(data_dir: &Path) -> Result<Vec<LichiiProfile>> {
     Ok(profiles)
 }
 
+/// The profile of `profiles` whose raw uuid hex is `id` (any case).
+pub fn find_lichii_profile<'a>(
+    profiles: &'a [LichiiProfile],
+    id: &str,
+) -> Option<&'a LichiiProfile> {
+    profiles
+        .iter()
+        .find(|p| p.raw_id().eq_ignore_ascii_case(id))
+}
+
 /// The Lichii profile a target syncs: `profile` (raw uuid hex, any case), or the first used slot
 /// of `profiles.dat` when None.
 pub fn lichii_profile(data_dir: &Path, profile: Option<&str>) -> Result<LichiiProfile> {
@@ -434,11 +444,7 @@ pub fn lichii_profile(data_dir: &Path, profile: Option<&str>) -> Result<LichiiPr
     let picked = match profile {
         None => profiles.first().cloned(),
         Some(id) => {
-            let Some(found) = profiles
-                .iter()
-                .find(|p| p.raw_id().eq_ignore_ascii_case(id))
-                .cloned()
-            else {
+            let Some(found) = find_lichii_profile(&profiles, id).cloned() else {
                 log::warn!("[saves] lichii: profile {id} not in profiles.dat");
                 anyhow::bail!("[saves] lichii: profile {id} not in profiles.dat");
             };

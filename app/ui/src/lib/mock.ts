@@ -360,7 +360,6 @@ export function createMockBackend() {
       safetyBackup: state.settings.safetyBackup,
       autoSync: state.settings.autoSync,
       startAtLogin: state.settings.startAtLogin,
-      user: state.user,
       conflictPolicies: [
         { id: "prompt", label: "Ask me" },
         { id: "newestWins", label: "Newest save wins (older one kept in history)" },

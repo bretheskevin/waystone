@@ -105,7 +105,6 @@ export const settings = (over: Partial<Settings> = {}): Settings => ({
   safetyBackup: true,
   autoSync: true,
   startAtLogin: false,
-  user: user("Kevin"),
   conflictPolicies: [
     { id: "prompt", label: "Ask me" },
     { id: "newestWins", label: "Newest save wins (older one kept in history)" },

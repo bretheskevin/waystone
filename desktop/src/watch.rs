@@ -386,7 +386,7 @@ mod tests {
     fn another_save_space_user_changes_the_session() {
         let old = config();
         let mut new = old.clone();
-        new.user = Some(crate::config::ConfigUser {
+        new.user = Some(waystone_core::users::User {
             slug: "eve".into(),
             name: "Eve".into(),
         });

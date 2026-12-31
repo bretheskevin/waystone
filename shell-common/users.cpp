@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <set>
 
 extern "C" {
 #include "waystone.h"
@@ -25,6 +26,23 @@ static bool by_name(const WsUser& a, const WsUser& b) {
     std::string la = lower(a.name), lb = lower(b.name);
     if (la != lb) return la < lb;
     return a.slug < b.slug;
+}
+
+static std::string without_trailing_slashes(std::string href) {
+    while (!href.empty() && href[href.size() - 1] == '/') href.erase(href.size() - 1);
+    return href;
+}
+
+// The users/ collection's own href in a PROPFIND listing (a Depth 1 answer lists it too): the
+// shortest href ending in "users", so a user whose slug is "users" lies under it and stays
+// listed (sync::users::child_slugs on the Rust side). "" when there is none.
+static std::string collection_href(const std::vector<std::string>& hrefs) {
+    std::string best;
+    for (size_t i = 0; i < hrefs.size(); i++) {
+        std::string h = without_trailing_slashes(hrefs[i]);
+        if (href_last_segment(h) == USERS_DIR && (best.empty() || h.size() < best.size())) best = h;
+    }
+    return best;
 }
 
 // GET users/<slug>/user.json: 0 = found (*name set, "" when it holds none), 1 = absent, -1 = error.
@@ -54,9 +72,12 @@ bool list_users(const WebDavCfg& root, std::vector<WsUser>* out) {
         printf("[user] PROPFIND %s failed rc=%d\n", USERS_DIR, rc);
         return false;
     }
+    const std::string collection = collection_href(hrefs);
+    std::set<std::string> seen;
     for (size_t i = 0; i < hrefs.size(); i++) {
+        if (without_trailing_slashes(hrefs[i]) == collection) continue;
         std::string slug = href_last_segment(hrefs[i]);
-        if (slug.empty() || slug == USERS_DIR) continue;
+        if (slug.empty() || !seen.insert(slug).second) continue;
         WsUser u;
         u.slug = slug;
         int grc = read_user_name(root, slug, &u.name);
@@ -134,6 +155,10 @@ bool ensure_user_space(const WebDavCfg& root, const std::string& slug) {
 }
 
 std::string user_dav_url(const std::string& server_url, const std::string& slug) {
+    if (slug.empty()) {
+        printf("[user] user_dav_url: no user slug\n");
+        return "";
+    }
     char* raw = ws_user_base_url(server_url.c_str(), slug.c_str());
     if (!raw) {
         printf("[user] user_dav_url failed for slug '%s' (%s)\n", slug.c_str(), ws_last_error());

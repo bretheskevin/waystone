@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn slug_hashes_unsafe_names() {
-        assert_eq!(user_slug("Kévin"), Some(path_segment("Kévin")));
+        assert_eq!(user_slug("Kévin").as_deref(), Some("K_vin-6db72668"));
     }
 
     #[test]

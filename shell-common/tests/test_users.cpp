@@ -128,6 +128,21 @@ static void test_list_names_sorted_with_slug_fallback() {
     printf("test_list_names_sorted_with_slug_fallback PASSED\n");
 }
 
+static void test_list_keeps_a_user_named_users_and_drops_duplicates() {
+    reset();
+    g_hrefs.push_back("/root/users/");
+    g_hrefs.push_back("/root/users/users/");
+    g_hrefs.push_back("/root/users/bob/");
+    g_hrefs.push_back("/root/users/bob");
+    std::vector<WsUser> users;
+    assert(list_users(ROOT, &users));
+    assert(users.size() == 2);
+    assert(users[0].slug == "bob");
+    assert(users[1].slug == "users" && users[1].name == "users");
+    assert(g_live == 0);
+    printf("test_list_keeps_a_user_named_users_and_drops_duplicates PASSED\n");
+}
+
 static void test_create_new_user() {
     reset();
     WsUser u;
@@ -187,6 +202,7 @@ static void test_user_dav_url() {
     reset();
     assert(user_dav_url("https://dav.example.com/root/", "bob") ==
            "https://dav.example.com/root/users/bob");
+    assert(user_dav_url("https://dav.example.com/root", "").empty());
     assert(g_live == 0);
     printf("test_user_dav_url PASSED\n");
 }
@@ -195,6 +211,7 @@ int main() {
     test_list_empty_listing();
     test_list_transport_error();
     test_list_names_sorted_with_slug_fallback();
+    test_list_keeps_a_user_named_users_and_drops_duplicates();
     test_create_new_user();
     test_create_existing_user_keeps_stored_name();
     test_create_blank_name_refused();

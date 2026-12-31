@@ -43,7 +43,7 @@ enum Commands {
         /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD[_FILE] or prompt)
         #[arg(long)]
         username: Option<String>,
-        /// Your user on the server: created when new, joined when it exists (required when none is configured)
+        /// Your user on the server: created when new, joined when it exists (required unless one is configured for this server)
         #[arg(long)]
         user: Option<String>,
     },
@@ -607,11 +607,7 @@ async fn run(cli: Cli) -> Result<()> {
             let shown = waystone_core::url::redact_userinfo(&server);
             log::info!("[session] cli init for {shown} (login={username:?}, user={user:?})");
             let cfg = config::WaystoneConfig::load()?;
-            if user.is_none() && cfg.user.is_none() {
-                anyhow::bail!(
-                    "pick a user with --user <name> (created when new, joined when it exists)"
-                );
-            }
+            let user = cli_session::init_user(&cfg, &server, user)?;
             cli_session::ensure_online(&server).await?;
             let (cfg, chosen) = cli_session::init_with(
                 cfg,
@@ -657,7 +653,7 @@ async fn run(cli: Cli) -> Result<()> {
                 &cli_session::prompt_secret,
             )
             .await?;
-            cfg.user = Some(config::ConfigUser::from(chosen.clone()));
+            cfg.user = Some(chosen.clone());
             cfg.save().inspect_err(|e| {
                 log::warn!("[user] saving config after the user switch failed: {e:#}");
             })?;

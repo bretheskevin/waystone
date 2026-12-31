@@ -21,5 +21,5 @@ bool create_user(const WebDavCfg&, const std::string& name, WsUser* out) {
 bool ensure_user_space(const WebDavCfg&, const std::string& slug) { return !slug.empty(); }
 
 std::string user_dav_url(const std::string& server_url, const std::string& slug) {
-    return server_url + "/users/" + slug;
+    return slug.empty() ? std::string() : server_url + "/users/" + slug;
 }

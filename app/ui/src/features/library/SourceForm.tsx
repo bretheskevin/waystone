@@ -11,6 +11,7 @@ import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { describeLayout, folderRefusal, seedSystems } from "@/lib/layouts";
 import { reportRejection } from "@/lib/notify";
+import { loggedFetch } from "@/lib/logged";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
 import type { DetectedSource, LichiiProfile, SourceCatalog, Target, TargetInput } from "@/lib/types";
@@ -23,15 +24,15 @@ import { useFolderLayout } from "./useFolderLayout";
 const NO_PRESET = "none";
 const LICHII = "lichii";
 
-async function lichiiProfiles(path: string): Promise<LichiiProfile[]> {
-  try {
-    const profiles = await api.lichiiProfiles(path);
-    logUi("info", `lichii profiles: ${profiles.length} found`);
-    return profiles;
-  } catch (err) {
-    logUi("warn", `lichii profiles: reading failed: ${errorMessage(err)}`);
-    throw err;
-  }
+const lichiiProfiles = (path: string) =>
+  loggedFetch("lichii profiles", () => api.lichiiProfiles(path), (profiles) => `${profiles.length} found`);
+
+// The Lichii profile a source sends: none (the first one) unless the folder holds several, then
+// the `wanted` one if listed, else the first. Unread profiles keep the `stored` choice.
+function profileToSend(profiles: LichiiProfile[] | undefined, wanted: string | null, stored: string | null): string | null {
+  if (!profiles) return stored;
+  if (profiles.length <= 1) return null;
+  return (profiles.find((p) => p.id === wanted) ?? profiles[0]).id;
 }
 
 type Props = {
@@ -101,15 +102,8 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     staleTime: 0,
   });
   const profileList = isLichii ? (profiles.data ?? []) : [];
-  const wantedProfile = chosenProfile ?? seed?.profile ?? null;
-  // One profile needs no choice (null = the first one); unread profiles keep the stored choice.
-  const profile = !isLichii
-    ? null
-    : !profiles.data
-      ? (seed?.profile ?? null)
-      : profileList.length > 1
-        ? (profileList.find((p) => p.id === wantedProfile) ?? profileList[0]).id
-        : null;
+  const storedProfile = seed?.profile ?? null;
+  const profile = isLichii ? profileToSend(profiles.data, chosenProfile ?? storedProfile, storedProfile) : null;
   const profileOptions = profileList.map((p) => ({ value: p.id, label: p.name }));
 
   const save = useMutation({

@@ -516,12 +516,6 @@ pub fn rom_system_badge(system: String) -> String {
     waystone_core::rom_art::system_badge(&system).to_string()
 }
 
-/// Folder name of the user called `name`; `None` for a blank name.
-#[uniffi::export]
-pub fn user_slug(name: String) -> Option<String> {
-    waystone_core::users::user_slug(&name)
-}
-
 /// WebDAV base URL of a user's save space: `<server_url>/users/<slug>`.
 #[uniffi::export]
 pub fn user_base_url(server_url: String, slug: String) -> String {
