@@ -85,12 +85,11 @@ https://libctru.devkitpro.org/swkbd_8h_source.html before using it.
 - Bootstrap order (LIFO cleanup): `gfxInitDefault`→`psInit`→`socInit(aligned SOC buffer)`→`romfsInit`
   (before curl)→`curl_global_init`; teardown reverse. GUI adds `C3D_Init`/`C2D_Init` after
   `gfxInitDefault` and `C2D_Fini`/`C3D_Fini` before `gfxExit`.
-- **Argon2 KDF (`ws_vault_init`/unlock) + network sync are heavy/blocking** → run on the `threadCreate`
-  worker, never the render thread, so `aptMainLoop` keeps pumping and the home menu never flags the app
-  unresponsive (the Switch learned this — Create-Vault black-screen, commit 617565c).
-- Every FFI `WsBuf`→`ws_buf_free`, `WsVault*`→`ws_vault_free`, once (watch error/skip paths).
-  `struct Vault;` before including the cbindgen `waystone.h`.
-- See also the 3DS engine gotchas in Serena memory `3ds` (getrandom shim, `jsmn.h` `JSMN_HEADER`
+- **Network work (the setup / log-in check, title listing, sync) is blocking** → run it on the
+  `threadCreate` worker, never the render thread, so `aptMainLoop` keeps pumping and the home menu
+  never flags the app unresponsive (the Switch learned this — black screen, commit 617565c).
+- Every FFI `WsBuf`→`ws_buf_free`, `char*`→`ws_string_free`, once (watch error/skip paths).
+- See also the 3DS engine gotchas in Serena memory `3ds` (`jsmn.h` `JSMN_HEADER`
   duplicate-symbol rule, FS write truncation, restore-correctness vs Checkpoint).
 
 ## Dev workflow

@@ -182,7 +182,7 @@ void WizardRenderer::init_layout(
     const std::string& finish_label,
     const std::function<void()>& finish_cb)
 {
-    // Clear orphaned views left by a previous renderer (e.g. after reload_steps()).
+    // Clear orphaned views left by a previous renderer (e.g. after a step rebuild).
     brls::Application::giveFocus(nullptr);
     auto& ch = parent_->getChildren();
     while (!ch.empty()) parent_->removeView(ch.front());

@@ -413,6 +413,24 @@ int webdav_propfind_s(WebDavSession* s, const char* path,
     return rc;
 }
 
+int webdav_check_login(const WebDavCfg& cfg) {
+    std::string log_url = webdav_loggable_url(cfg.base_url ? cfg.base_url : "");
+    printf("[net] login check %s ...\n", log_url.c_str());
+    int rc = webdav_mkdir_p(cfg, "/");
+    if (rc != 0) {
+        printf("[net] login check %s: mkdir / failed (rc=%d)\n", log_url.c_str(), rc);
+        return rc;
+    }
+    std::vector<std::string> hrefs;
+    rc = webdav_propfind(cfg, "/", &hrefs);
+    if (rc != 0) {
+        printf("[net] login check %s: PROPFIND / failed (rc=%d)\n", log_url.c_str(), rc);
+        return rc;
+    }
+    printf("[net] login check %s: ok (%zu entries)\n", log_url.c_str(), hrefs.size());
+    return 0;
+}
+
 int http_get(const char* url, std::string* out) {
     CURL* c = curl_easy_init();
     if (!c) return -1;

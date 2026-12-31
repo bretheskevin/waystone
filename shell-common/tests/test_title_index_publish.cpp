@@ -15,11 +15,11 @@ static int g_puts = 0, g_mkdirs = 0;
 static std::string g_mkdir_path, g_put_path, g_put_body, g_encode_device, g_encode_lines;
 
 extern "C" {
-char* ws_title_index_path(const WsVault*, const char* system, const char* device_id) {
+char* ws_title_index_path(const char* system, const char* device_id) {
     if (g_path_fail) return nullptr;
     return dup_c(std::string(system) + "/_titles/" + device_id + ".json");
 }
-struct WsBuf ws_title_index_encode(const WsVault*, const char* device_id, const char* lines) {
+struct WsBuf ws_title_index_encode(const char* device_id, const char* lines) {
     if (g_encode_fail) {
         WsBuf b;
         b.ptr = nullptr;
@@ -28,7 +28,7 @@ struct WsBuf ws_title_index_encode(const WsVault*, const char* device_id, const 
     }
     g_encode_device = device_id;
     g_encode_lines = lines;
-    std::string body = std::string("sealed:") + lines;
+    std::string body = std::string("json:") + lines;
     return dup_buf((const uint8_t*)body.data(), body.size());
 }
 }
@@ -62,7 +62,6 @@ static void reset_counters() {
 }
 
 int main() {
-    const WsVault* vault = reinterpret_cast<const WsVault*>(0x1);
     WebDavCfg dav = {"http://x", "u", "p"};
 
     Titles messy;
@@ -74,46 +73,46 @@ int main() {
 
     // Failures return <0, free everything, and never mark the index as published.
     g_path_fail = true;
-    assert(publish_title_index(vault, dav, "switch", "dev1", two_titles()) < 0);
+    assert(publish_title_index(dav, "switch", "dev1", two_titles()) < 0);
     assert(g_puts == 0 && g_live == 0);
     g_path_fail = false;
 
     g_mkdir_rc = -1;
-    assert(publish_title_index(vault, dav, "switch", "dev1", two_titles()) < 0);
+    assert(publish_title_index(dav, "switch", "dev1", two_titles()) < 0);
     assert(g_mkdirs == 1 && g_puts == 0 && g_live == 0);
     g_mkdir_rc = 0;
     reset_counters();
 
     g_encode_fail = true;
-    assert(publish_title_index(vault, dav, "switch", "dev1", two_titles()) < 0);
+    assert(publish_title_index(dav, "switch", "dev1", two_titles()) < 0);
     assert(g_puts == 0 && g_live == 0);
     g_encode_fail = false;
     reset_counters();
 
     g_put_rc = 500;
-    assert(publish_title_index(vault, dav, "switch", "dev1", two_titles()) < 0);
+    assert(publish_title_index(dav, "switch", "dev1", two_titles()) < 0);
     assert(g_puts == 1 && g_live == 0);
     g_put_rc = 0;
     reset_counters();
 
-    // Success: mkdir the parent, encode the TSV for the device, PUT the sealed bytes at the path.
-    assert(publish_title_index(vault, dav, "switch", "dev1", two_titles()) == 0);
+    // Success: mkdir the parent, encode the TSV for the device, PUT the JSON bytes at the path.
+    assert(publish_title_index(dav, "switch", "dev1", two_titles()) == 0);
     assert(g_mkdir_path == "switch/_titles");
     assert(g_encode_device == "dev1");
     assert(g_encode_lines == title_index_lines(two_titles()));
     assert(g_put_path == "switch/_titles/dev1.json");
-    assert(g_put_body == "sealed:" + title_index_lines(two_titles()));
+    assert(g_put_body == "json:" + title_index_lines(two_titles()));
     assert(g_puts == 1 && g_live == 0);
 
     // Unchanged list: skipped, nothing sent.
     reset_counters();
-    assert(publish_title_index(vault, dav, "switch", "dev1", two_titles()) == 0);
+    assert(publish_title_index(dav, "switch", "dev1", two_titles()) == 0);
     assert(g_puts == 0 && g_mkdirs == 0 && g_live == 0);
 
     // Changed list: republished.
     Titles three = two_titles();
     three.push_back(std::make_pair(std::string("0100F2C0115B6000"), std::string("Zelda")));
-    assert(publish_title_index(vault, dav, "switch", "dev1", three) == 0);
+    assert(publish_title_index(dav, "switch", "dev1", three) == 0);
     assert(g_puts == 1 && g_live == 0);
 
     printf("ALL PASSED\n");

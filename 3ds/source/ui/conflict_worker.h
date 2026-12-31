@@ -10,7 +10,7 @@
 
 class ConflictWorker {
 public:
-    ConflictWorker(WsVault* vault, const std::string& device_id,
+    ConflictWorker(const std::string& device_id,
                    const WebDavCfg& dav, std::vector<TitleInfo> titles,
                    const WaystoneShellConfig& config);
     ~ConflictWorker();

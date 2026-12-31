@@ -27,13 +27,6 @@ inline void preview_press(brls::ControllerButton b) {
     brls::Application::onControllerButtonPressed(b, false);
 }
 
-// Unencrypted-server keys.json fixture for UnlockActivity (plain login).
-inline const uint8_t* preview_plain_keys(size_t* len) {
-    static const char keys[] = "{\"encryption\":\"none\",\"version\":1}";
-    *len = sizeof(keys) - 1;
-    return reinterpret_cast<const uint8_t*>(keys);
-}
-
 // Leaked self-firing timer: presses `seq` once `delay_ms` has elapsed.
 inline void preview_press_after(int delay_ms, std::vector<brls::ControllerButton> seq) {
     auto* timer = new brls::Timer();
@@ -64,7 +57,7 @@ class PreviewLoginSetupActivity : public SetupActivity {
 
 // Stubbed controller (preview/stubs/sync_controller_stub.cpp): fixture titles, canned progress.
 inline SyncController* preview_sync_controller(const WaystoneShellConfig* cfg) {
-    return new SyncController(nullptr, AccountUid{}, "", nullptr, {}, cfg);
+    return new SyncController(AccountUid{}, "", nullptr, {}, cfg);
 }
 
 class PreviewShellActivity : public brls::Activity {

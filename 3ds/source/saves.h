@@ -7,8 +7,6 @@
 #include <3ds.h>
 #include "net.h"
 
-struct Vault;
-typedef Vault WsVault;
 
 enum TitleSource { SourceArchive = 0, SourceRom = 1 };
 
@@ -30,7 +28,7 @@ struct TitleInfo {
 };
 
 // Enumerate installed titles via AM service (SD + NAND TWL/DSiWare).
-std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav);
+std::vector<TitleInfo> list_titles(const WebDavCfg& dav);
 
 // Extract savedata for a title as a WsFileTree buffer (binary file-tree).
 // Empty vector = failure / no save.

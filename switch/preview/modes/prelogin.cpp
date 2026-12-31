@@ -6,17 +6,15 @@
 #include "setup_activity.h"
 #include "unlock_activity.h"
 
-static void push_plain_unlock(Session& session, WsAction press) {
+static void push_login(Session& session, WsAction press) {
     preview_seed_session(session);
-    size_t len = 0;
-    const uint8_t* keys = preview_plain_keys(&len);
-    brls::Application::pushActivity(new UnlockActivity(&session, keys, len));
+    brls::Application::pushActivity(new UnlockActivity(&session));
     preview_press_after(PREVIEW_READY_DELAY_MS, {ws_brls(press)});
 }
 
-static void run_unlock_forget(Session& s) { push_plain_unlock(s, WsAction::ForgetServer); }
+static void run_unlock_forget(Session& s) { push_login(s, WsAction::ForgetServer); }
 
-static void run_unlock_update(Session& s) { push_plain_unlock(s, WsAction::CheckUpdates); }
+static void run_unlock_update(Session& s) { push_login(s, WsAction::CheckUpdates); }
 
 static void run_setup_prefilled(Session& session) {
     preview_seed_session(session);

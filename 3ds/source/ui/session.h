@@ -4,9 +4,6 @@
 #include "wsconfig.h"
 #include "secure_clear.h"
 
-struct Vault;
-typedef Vault WsVault;
-
 // Owns the server/user/pass strings backing the WebDavCfg pointers.
 struct OwnedWebDavCfg {
     std::string server_url;
@@ -27,13 +24,12 @@ private:
 };
 
 struct Session {
-    WsVault* vault;
     std::string device_id;
     OwnedWebDavCfg dav;
     WaystoneShellConfig config;
     std::string config_path;  // "sdmc:/waystone/config.json"
 
-    Session() : vault(0) {}
+    Session() {}
 private:
     Session(const Session&);
     Session& operator=(const Session&);

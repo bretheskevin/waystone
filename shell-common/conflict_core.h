@@ -50,10 +50,10 @@ struct ConflictItem {
 template <class TitleT>
 class ConflictCore {
 public:
-    ConflictCore(const WsVault* vault, const char* device_id, const WebDavCfg& dav,
+    ConflictCore(const char* device_id, const WebDavCfg& dav,
                  std::vector<TitleT> titles, const WaystoneShellConfig& config,
                  const ShellOps* ops, ConflictLockOps lock, void (*prepare_item)(TitleT&) = 0)
-        : vault_(vault), device_id_(device_id ? device_id : ""),
+        : device_id_(device_id ? device_id : ""),
           titles_(std::move(titles)),
           config_(config), ops_(ops), lock_(lock), prepare_item_(prepare_item),
           phase_((int)ConflictPhase::Idle), running_(false), cancel_(false), version_(0),
@@ -120,7 +120,7 @@ public:
 
             const unsigned long long t0 = wall_now_ms();
             std::vector<SaveDecision> decisions = sync_scan_title(
-                vault_, &t, t.name.c_str(), *ops_, ecfg, 1 /* Prompt */, sess, 0, 0);
+                &t, t.name.c_str(), *ops_, ecfg, 1 /* Prompt */, sess, 0, 0);
             scanned++;
 
             size_t title_conflicts = 0;
@@ -358,7 +358,6 @@ private:
         Guard& operator=(const Guard&);
     };
 
-    const WsVault* vault_;
     std::string device_id_;
     WebDavCfgCopy dav_;
     std::vector<TitleT> titles_;
@@ -431,9 +430,9 @@ private:
         SyncEngineCfg ecfg = sync_cfg_from(config_, device_id_.c_str());
         int rc;
         if (keep_local) {
-            rc = sync_push_group(vault_, &ti, ti.name.c_str(), *ops_, ecfg, item.group_key, sess, 0);
+            rc = sync_push_group(&ti, ti.name.c_str(), *ops_, ecfg, item.group_key, sess, 0);
         } else {
-            rc = sync_pull_hash(vault_, &ti, *ops_, ecfg, item.base_path, item.group_key,
+            rc = sync_pull_hash(&ti, *ops_, ecfg, item.base_path, item.group_key,
                                 item.remote_hash, item.remote_mtime, item.raw_tree, sess, 0);
         }
         const bool ok = (rc == 0);

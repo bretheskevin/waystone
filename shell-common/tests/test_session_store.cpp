@@ -1,7 +1,7 @@
-// Host-only test for the auto-unlock session store (session.bin) on plain + encrypted servers.
+// Host-only test for the auto-login session store (session.bin = the WebDAV password only).
 // SESSION_STORE_PATH is the relative "sdmc:/waystone/session.bin" on the host, so the test runs
 // from a temp dir that holds an "sdmc:" directory.
-// Build (from repo root):
+// Build (from repo root; on Linux link -lpthread -ldl -lm instead of -liconv -lSystem -lc -lm):
 //   cargo build -p waystone-ffi
 //   g++ -std=c++11 -fno-exceptions -fno-rtti -Wall -Wextra -I shell-common -I ffi/include \
 //     shell-common/tests/test_session_store.cpp shell-common/session_store.cpp \
@@ -17,160 +17,144 @@
 #include <unistd.h>
 #include <vector>
 
-#include "ffi_err.h"
-
 namespace {
 
+uint8_t g_device_byte = 1;
+
 bool fake_device_key(uint8_t* out, size_t* len) {
-    const uint8_t key[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const uint8_t key[8] = {g_device_byte, 2, 3, 4, 5, 6, 7, 8};
     memcpy(out, key, sizeof key);
     *len = sizeof key;
     return true;
 }
 
-std::vector<uint8_t> keys_of(WsVault* v) {
-    WsBuf b = ws_vault_keys_json(v);
-    assert(b.ptr);
-    std::vector<uint8_t> out(b.ptr, b.ptr + b.len);
-    ws_buf_free(b);
-    return out;
-}
-
-std::vector<uint8_t> mdk_of(WsVault* v) {
-    WsBuf b = ws_vault_export_mdk(v);
+std::vector<uint8_t> read_file() {
     std::vector<uint8_t> out;
-    if (b.ptr) out.assign(b.ptr, b.ptr + b.len);
-    ws_buf_free(b);
+    FILE* f = fopen(SESSION_STORE_PATH, "rb");
+    if (!f) return out;
+    uint8_t buf[256];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.insert(out.end(), buf, buf + n);
+    fclose(f);
     return out;
 }
 
-void test_plain_session_round_trip() {
-    WsVault* v = ws_vault_plain();
-    std::vector<uint8_t> keys = keys_of(v);
-    assert(persist_session(v, "webdav-pw"));
-    ws_vault_free(v);
+void write_file(const std::vector<uint8_t>& bytes) {
+    FILE* f = fopen(SESSION_STORE_PATH, "wb");
+    assert(f);
+    assert(fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
+    fclose(f);
+}
+
+bool contains(const std::vector<uint8_t>& hay, const std::string& needle) {
+    for (size_t i = 0; i + needle.size() <= hay.size(); i++)
+        if (memcmp(&hay[i], needle.data(), needle.size()) == 0) return true;
+    return false;
+}
+
+void test_round_trip_password_only() {
+    assert(persist_session("webdav-pw"));
     assert(session_store_exists());
-
+    assert(!contains(read_file(), "webdav-pw"));   // obfuscated, never the plain password
     std::string pass;
-    WsVault* loaded = session_store_load_vault(pass, keys.data(), keys.size());
-    assert(loaded);
-    assert(!ws_vault_is_encrypted(loaded));
+    assert(session_store_load(pass));
     assert(pass == "webdav-pw");
-    ws_vault_free(loaded);
     session_store_clear();
-    printf("test_plain_session_round_trip PASSED\n");
-}
-
-void test_encrypted_session_round_trip() {
-    WsBuf rec = {nullptr, 0};
-    WsBuf kb = {nullptr, 0};
-    WsVault* v = ws_vault_init("pw", &rec, &kb);
-    assert(v);
-    std::vector<uint8_t> keys(kb.ptr, kb.ptr + kb.len);
-    ws_buf_free(rec);
-    ws_buf_free(kb);
-    std::vector<uint8_t> mdk = mdk_of(v);
-    assert(mdk.size() == 32);
-    assert(persist_session(v, "secret-pw"));
-    ws_vault_free(v);
-
-    std::string pass;
-    WsVault* loaded = session_store_load_vault(pass, keys.data(), keys.size());
-    assert(loaded && ws_vault_is_encrypted(loaded));
-    assert(mdk_of(loaded) == mdk);
-    assert(pass == "secret-pw");
-    ws_vault_free(loaded);
-    session_store_clear();
-    printf("test_encrypted_session_round_trip PASSED\n");
-}
-
-void test_persist_null_vault_fails() {
-    assert(!persist_session(nullptr, "pw"));
     assert(!session_store_exists());
-    printf("test_persist_null_vault_fails PASSED\n");
+    printf("test_round_trip_password_only PASSED\n");
 }
 
-void test_invalid_local_keys_fail() {
-    WsVault* v = ws_vault_plain();
-    assert(persist_session(v, "pw"));
-    ws_vault_free(v);
-    std::string pass;
-    const char* junk = "junk";
-    assert(!session_store_load_vault(pass, reinterpret_cast<const uint8_t*>(junk), 4));
-    assert(pass.empty());
-    assert(!session_store_load_vault(pass, nullptr, 0));
-    assert(pass.empty());
+void test_empty_and_long_passwords() {
+    std::string pass = "x";
+    assert(session_store_save(""));
+    assert(session_store_load(pass) && pass.empty());
+    std::string long_pw(300, 'p');
+    assert(session_store_save(long_pw));
+    assert(session_store_load(pass) && pass == long_pw);
     session_store_clear();
-    printf("test_invalid_local_keys_fail PASSED\n");
+    printf("test_empty_and_long_passwords PASSED\n");
 }
 
-void test_update_webdav_pass_on_plain_vault() {
-    WsVault* v = ws_vault_plain();
-    std::vector<uint8_t> keys = keys_of(v);
+void test_missing_file_is_no_session() {
+    session_store_clear();
+    std::string pass = "stale";
+    assert(!session_store_load(pass));
+    assert(pass.empty());
+    printf("test_missing_file_is_no_session PASSED\n");
+}
+
+void test_old_format_is_no_session() {
+    // A session.bin of the older "WS01" format is not read any more.
+    std::vector<uint8_t> old;
+    const char magic[4] = {'W', 'S', '0', '1'};
+    old.insert(old.end(), magic, magic + 4);
+    const uint8_t len[4] = {40, 0, 0, 0};
+    old.insert(old.end(), len, len + 4);
+    old.insert(old.end(), 40, 0xAB);
+    write_file(old);
+    std::string pass = "stale";
+    assert(!session_store_load(pass));
+    assert(pass.empty());
+    write_file(std::vector<uint8_t>(3, 0x00));
+    assert(!session_store_load(pass));
+    session_store_clear();
+    printf("test_old_format_is_no_session PASSED\n");
+}
+
+void test_other_device_is_no_session() {
+    assert(session_store_save("pw-of-device-1"));
+    g_device_byte = 9;
+    std::string pass = "stale";
+    assert(!session_store_load(pass));
+    assert(pass.empty());
+    g_device_byte = 1;
+    assert(session_store_load(pass) && pass == "pw-of-device-1");
+    session_store_clear();
+    printf("test_other_device_is_no_session PASSED\n");
+}
+
+void test_update_webdav_pass_persists() {
     std::string current = "old";
     std::string entered = "new-pw";
-    assert(update_webdav_pass(v, current, entered));
-    ws_vault_free(v);
+    assert(update_webdav_pass(current, entered));
+    assert(current == "new-pw" && entered.empty());
     std::string pass;
-    WsVault* loaded = session_store_load_vault(pass, keys.data(), keys.size());
-    assert(loaded && pass == "new-pw");
-    ws_vault_free(loaded);
+    assert(session_store_load(pass) && pass == "new-pw");
+    std::string none;
+    assert(!update_webdav_pass(current, none));
+    assert(current == "new-pw");
     session_store_clear();
-    printf("test_update_webdav_pass_on_plain_vault PASSED\n");
-}
-
-void test_ffi_keys_plain_and_mode_name() {
-    WsVault* v = ws_vault_plain();
-    std::vector<uint8_t> plain = keys_of(v);
-    ws_vault_free(v);
-    WsBuf rec = {nullptr, 0};
-    WsBuf kb = {nullptr, 0};
-    v = ws_vault_init("pw", &rec, &kb);
-    assert(v);
-    std::vector<uint8_t> enc(kb.ptr, kb.ptr + kb.len);
-    ws_buf_free(rec);
-    ws_buf_free(kb);
-    ws_vault_free(v);
-
-    assert(ffi_keys_plain(plain.data(), plain.size()));
-    assert(!ffi_keys_plain(enc.data(), enc.size()));
-    assert(!ffi_keys_plain(reinterpret_cast<const uint8_t*>("junk"), 4));
-    assert(!ffi_keys_plain(nullptr, 0));
-    assert(strcmp(keys_mode_name(true), "plain") == 0);
-    assert(strcmp(keys_mode_name(false), "encrypted") == 0);
-    printf("test_ffi_keys_plain_and_mode_name PASSED\n");
+    printf("test_update_webdav_pass_persists PASSED\n");
 }
 
 void test_drop_login_clears_everything() {
-    WsVault* v = ws_vault_plain();
-    assert(persist_session(v, "pw"));
+    assert(persist_session("pw"));
     assert(session_store_exists());
     std::string user = "alice";
     std::string pass = "pw";
-    session_drop_login(v, user, pass);
-    assert(v == nullptr);
+    session_drop_login(user, pass);
     assert(user.empty() && pass.empty());
     assert(!session_store_exists());
-    session_drop_login(v, user, pass);
-    assert(v == nullptr);
+    session_drop_login(user, pass);
     printf("test_drop_login_clears_everything PASSED\n");
 }
 
 } // namespace
 
 int main() {
-    char tmpl[] = "/private/tmp/ws_session_store_XXXXXX";
+    char tmpl[] = "/tmp/ws_session_store_XXXXXX";
     assert(mkdtemp(tmpl));
     assert(chdir(tmpl) == 0);
     assert(mkdir("sdmc:", 0755) == 0);
+    assert(mkdir("sdmc:/waystone", 0755) == 0);
     session_store_set_device_key_fn(fake_device_key);
 
-    test_plain_session_round_trip();
-    test_encrypted_session_round_trip();
-    test_persist_null_vault_fails();
-    test_invalid_local_keys_fail();
-    test_update_webdav_pass_on_plain_vault();
-    test_ffi_keys_plain_and_mode_name();
+    test_round_trip_password_only();
+    test_empty_and_long_passwords();
+    test_missing_file_is_no_session();
+    test_old_format_is_no_session();
+    test_other_device_is_no_session();
+    test_update_webdav_pass_persists();
     test_drop_login_clears_everything();
 
     std::string cmd = std::string("rm -rf '") + tmpl + "'";

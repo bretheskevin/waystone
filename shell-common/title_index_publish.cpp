@@ -25,7 +25,7 @@ static int publish_failed(const char* step, int err, const char* why, unsigned l
     return err < 0 ? err : -1;
 }
 
-int publish_title_index(const WsVault* vault, const WebDavCfg& dav, const char* system,
+int publish_title_index(const WebDavCfg& dav, const char* system,
                         const std::string& device_id,
                         const std::vector<std::pair<std::string, std::string> >& titles) {
     static std::string last_published;
@@ -38,7 +38,7 @@ int publish_title_index(const WsVault* vault, const WebDavCfg& dav, const char* 
     }
 
     unsigned long long t0 = wall_now_ms();
-    char* path = ws_title_index_path(vault, system, device_id.c_str());
+    char* path = ws_title_index_path(system, device_id.c_str());
     if (!path) return publish_failed("path", -1, ffi_err(), t0);
     std::string remote = path;
     ws_string_free(path);
@@ -48,12 +48,12 @@ int publish_title_index(const WsVault* vault, const WebDavCfg& dav, const char* 
     int mrc = webdav_mkdir_p(dav, parent.c_str());
     if (mrc != 0) return publish_failed("mkdir", mrc, "webdav", t0);
 
-    WsBuf enc = ws_title_index_encode(vault, device_id.c_str(), lines.c_str());
-    if (!enc.ptr) return publish_failed("encode", -1, ffi_err(), t0);
+    WsBuf body = ws_title_index_encode(device_id.c_str(), lines.c_str());
+    if (!body.ptr) return publish_failed("encode", -1, ffi_err(), t0);
 
-    int prc = webdav_put(dav, remote.c_str(), enc.ptr, enc.len);
-    size_t sent = enc.len;
-    ws_buf_free(enc);
+    int prc = webdav_put(dav, remote.c_str(), body.ptr, body.len);
+    size_t sent = body.len;
+    ws_buf_free(body);
     if (prc != 0) return publish_failed("put", prc, "webdav", t0);
 
     last_published = lines;

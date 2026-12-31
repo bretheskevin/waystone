@@ -11,7 +11,7 @@
 
 class ConflictController {
 public:
-    ConflictController(WsVault* vault, AccountUid uid, std::string device_id, WebDavCfg dav,
+    ConflictController(AccountUid uid, std::string device_id, WebDavCfg dav,
                        std::vector<TitleInfo> titles, WaystoneShellConfig config);
     ~ConflictController();
     ConflictController(const ConflictController&) = delete;

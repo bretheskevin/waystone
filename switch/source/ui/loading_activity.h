@@ -11,11 +11,8 @@
 // A loading screen with an animated spinner that runs heavy work on a
 // background thread and pushes the dashboard when done.
 //
-// Usage (manual unlock):
-//   new LoadingActivity(session, [session, pass_copy, keys_data, keys_len, recovery_mode]() -> LoadResult { ... })
-//
-// Usage (auto-unlock):
-//   new LoadingActivity(session, [session, mdk_buf, webdav_pass]() -> LoadResult { ... })
+// Usage (log in):   new LoadingActivity(session, [session, pwd]() -> LoadResult { ... })
+// Usage (session.bin auto log-in): new LoadingActivity(session, worker, on_failure)
 //
 // The worker_fn runs OFF the render thread. The LoadingActivity polls
 // completion via RefreshPump (16ms) and pushes the dashboard from the
@@ -29,7 +26,7 @@ public:
     };
 
     // worker: runs on a background thread; must not touch borealis.
-    // on_failure: optional callback when the worker fails (e.g., fall through to UnlockActivity).
+    // on_failure: optional callback when the worker fails (e.g., fall through to the log-in screen).
     //             Called on the render thread from the poll callback.
     LoadingActivity(Session* session,
                     std::function<LoadResult()> worker,
@@ -75,3 +72,10 @@ private:
     void show_error_ui(const std::string& error);
 
 };
+
+// Worker thread, after a successful setup / log-in / session restore: lists the titles of
+// session->uid. session->dav must be populated.
+std::vector<TitleInfo> load_titles_after_sign_in(Session* session);
+
+// After setup: run load_titles_after_sign_in on a LoadingActivity, then push the dashboard.
+void push_dashboard(Session* session);

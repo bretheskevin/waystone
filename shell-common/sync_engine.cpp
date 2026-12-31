@@ -97,7 +97,7 @@ static bool package_local(const LocalSave& s, std::string& mtime, std::string& h
     return true;
 }
 
-std::string sync_base_path(const WsVault* vault, const std::string& group_key) {
+std::string sync_base_path(const std::string& group_key) {
     size_t p1 = group_key.find('/');
     size_t p2 = (p1 != std::string::npos) ? group_key.find('/', p1 + 1) : std::string::npos;
     if (p1 == std::string::npos || p2 == std::string::npos) {
@@ -107,11 +107,11 @@ std::string sync_base_path(const WsVault* vault, const std::string& group_key) {
     std::string sys_str = group_key.substr(0, p1);
     std::string game_str = group_key.substr(p1 + 1, p2 - p1 - 1);
     std::string slot_str = group_key.substr(p2 + 1);
-    char* sys_seg = ws_vault_path_segment(vault, sys_str.c_str());
-    char* game_seg = ws_vault_path_segment(vault, game_str.c_str());
-    char* slot_seg = ws_vault_path_segment(vault, slot_str.c_str());
+    char* sys_seg = ws_path_segment(sys_str.c_str());
+    char* game_seg = ws_path_segment(game_str.c_str());
+    char* slot_seg = ws_path_segment(slot_str.c_str());
     if (!sys_seg || !game_seg || !slot_seg) {
-        printf("[sync] base_path: ws_vault_path_segment failed for %s: %s\n",
+        printf("[sync] base_path: ws_path_segment failed for %s: %s\n",
                group_key.c_str(), ffi_err());
         ws_string_free(sys_seg);
         ws_string_free(game_seg);
@@ -157,22 +157,16 @@ static int put_creating_parent(WebDavSession* dav, const std::string& parent_dir
 }
 
 // heads/<device_id>.json = {device_id, hash, mtime}; with_history adds a history entry (push only).
-static int put_device_head(const WsVault* vault, const std::string& base_path,
+static int put_device_head(const std::string& base_path,
                            const char* device_id, const std::string& hash,
                            const std::string& mtime, bool with_history, WebDavSession* dav,
                            const SyncProgress* prog) {
     std::string heads_path = base_path + "/heads";
     std::string head_json = build_device_head_json(device_id, hash.c_str(), mtime.c_str());
-    WsBuf enc = ws_vault_encrypt_heads(vault, reinterpret_cast<const uint8_t*>(head_json.data()),
-                                       head_json.size());
-    if (!enc.ptr) {
-        printf("[sync] ws_vault_encrypt_heads failed: %s\n", ffi_err());
-        return -1;
-    }
+    const uint8_t* body = reinterpret_cast<const uint8_t*>(head_json.data());
     std::string head_remote = heads_path + "/" + device_id + ".json";
-    int hrc = put_creating_parent(dav, heads_path, head_remote, enc.ptr, enc.len,
+    int hrc = put_creating_parent(dav, heads_path, head_remote, body, head_json.size(),
                                   "Updating index", false, prog);
-    ws_buf_free(enc);
     if (hrc != 0) {
         printf("[sync] PUT head %s failed (rc=%d)\n", head_remote.c_str(), hrc);
         return -1;
@@ -182,21 +176,16 @@ static int put_device_head(const WsVault* vault, const std::string& base_path,
 
     std::string history_path = base_path + "/history";
     std::string hist_remote = history_path + "/" + history_timestamp() + "-" + device_id + ".json";
-    WsBuf eh = ws_vault_encrypt_heads(vault, reinterpret_cast<const uint8_t*>(head_json.data()),
-                                      head_json.size());
-    if (!eh.ptr) {
-        printf("[sync] WARN: encrypt history entry failed: %s (non-fatal)\n", ffi_err());
-        return 0;
-    }
-    if (put_creating_parent(dav, history_path, hist_remote, eh.ptr, eh.len, "Updating index",
-                            false, prog) != 0)
+    if (put_creating_parent(dav, history_path, hist_remote, body, head_json.size(),
+                            "Updating index", false, prog) != 0)
         printf("[sync] WARN: PUT history %s failed (non-fatal)\n", hist_remote.c_str());
-    ws_buf_free(eh);
+    else
+        printf("[sync] history %s written\n", hist_remote.c_str());
     return 0;
 }
 
-// Fetch + decrypt heads under d.base_path and fill the decision. d.local_hash may be empty.
-static void decide_from_heads(const WsVault* vault, SaveDecision& d, int policy,
+// Fetch the plain-JSON heads under d.base_path and fill the decision. d.local_hash may be empty.
+static void decide_from_heads(SaveDecision& d, int policy,
                               const char* device_id, WebDavSession* dav) {
     std::string heads_path = d.base_path + "/heads";
     std::vector<std::string> hrefs;
@@ -207,33 +196,33 @@ static void decide_from_heads(const WsVault* vault, SaveDecision& d, int policy,
         return;
     }
 
-    size_t json_hrefs = 0, decrypted = 0;
+    size_t json_hrefs = 0, readable = 0;
     std::string arr = "[";
     for (size_t i = 0; i < hrefs.size(); i++) {
         if (!is_head_href(hrefs[i])) continue;
         json_hrefs++;
-        std::vector<uint8_t> enc;
-        int grc = webdav_get_s(dav, hrefs[i].c_str(), &enc);
+        std::vector<uint8_t> body;
+        int grc = webdav_get_s(dav, hrefs[i].c_str(), &body);
         if (grc != 0) {
             printf("[sync] decide %s: GET head %s failed (rc=%d)\n", d.group_key.c_str(),
                    hrefs[i].c_str(), grc);
             continue;
         }
-        WsBuf dec = ws_vault_decrypt_heads(vault, enc.data(), enc.size());
-        if (!dec.ptr) {
-            printf("[sync] WARN: decrypt head %s failed: %s\n", hrefs[i].c_str(), ffi_err());
+        std::string head(body.begin(), body.end());
+        if (json_get_string(head.c_str(), "hash").empty()) {
+            printf("[sync] WARN: head %s is not a valid head JSON (%zu bytes) -- skipped\n",
+                   hrefs[i].c_str(), head.size());
             continue;
         }
-        if (decrypted) arr += ",";
-        arr.append(reinterpret_cast<const char*>(dec.ptr), dec.len);
-        ws_buf_free(dec);
-        decrypted++;
+        if (readable) arr += ",";
+        arr += head;
+        readable++;
     }
     arr += "]";
     const bool have_local = !d.local_hash.empty();
-    HeadsOutcome ho = classify_heads(json_hrefs, decrypted, have_local);
+    HeadsOutcome ho = classify_heads(json_hrefs, readable, have_local);
     printf("[sync] decide %s: %zu head file(s), %zu readable in %llu ms\n", d.group_key.c_str(),
-           json_hrefs, decrypted, wall_ms_since(t0));
+           json_hrefs, readable, wall_ms_since(t0));
     if (ho == HeadsOutcome::Push) {
         d.decision_type = "push";
         printf("[sync] decide %s -> push (no remote heads: first upload)\n", d.group_key.c_str());
@@ -283,7 +272,7 @@ static void decide_from_heads(const WsVault* vault, SaveDecision& d, int policy,
            d.own_head_hash.c_str(), d.head_mtime.c_str());
 }
 
-static SaveDecision decide_local_save(const WsVault* vault, const LocalSave& s, int index,
+static SaveDecision decide_local_save(const LocalSave& s, int index,
                                       const SyncEngineCfg& cfg, int cfg_policy,
                                       WebDavSession* dav) {
     SaveDecision d;
@@ -296,18 +285,18 @@ static SaveDecision decide_local_save(const WsVault* vault, const LocalSave& s, 
         d.local_hash.clear();
         return d;
     }
-    d.base_path = sync_base_path(vault, d.group_key);
+    d.base_path = sync_base_path(d.group_key);
     if (d.base_path.empty()) return d;
     int policy = effective_policy(cfg_policy, !d.local_mtime.empty());
     if (policy != cfg_policy)
         printf("[sync] %s: no usable local mtime -> NewestWins treated as Prompt\n",
                d.group_key.c_str());
-    decide_from_heads(vault, d, policy, cfg.device_id, dav);
+    decide_from_heads(d, policy, cfg.device_id, dav);
     return d;
 }
 
 // Phase 1 of a title: enumerate + decide every save. No server writes happen here.
-static int decide_title(const WsVault* vault, const void* title, const char* name,
+static int decide_title(const void* title, const char* name,
                         const ShellOps& ops, const SyncEngineCfg& cfg, int cfg_policy,
                         WebDavSession* dav, const SyncProgress* prog, LocalSaveSet& set,
                         std::vector<SaveDecision>& out) {
@@ -324,21 +313,21 @@ static int decide_title(const WsVault* vault, const void* title, const char* nam
     if (!set.saves.empty()) report_step(prog, "Checking server");
     std::vector<std::string> local_gks;
     for (size_t i = 0; i < set.saves.size(); i++) {
-        SaveDecision d = decide_local_save(vault, set.saves[i], (int)i, cfg, cfg_policy, dav);
+        SaveDecision d = decide_local_save(set.saves[i], (int)i, cfg, cfg_policy, dav);
         if (!d.group_key.empty()) local_gks.push_back(d.group_key);
         out.push_back(d);
     }
 
     if (ops.list_remote_only) {
         std::vector<std::string> remote_gks;
-        int rrc = ops.list_remote_only(ops.ctx, vault, dav, title, local_gks, remote_gks);
+        int rrc = ops.list_remote_only(ops.ctx, dav, title, local_gks, remote_gks);
         if (rrc != 0)
             printf("[sync] %s: remote-only probe failed (err=%d) -- continuing\n", name, rrc);
         for (size_t i = 0; i < remote_gks.size(); i++) {
             SaveDecision d;
             d.group_key = remote_gks[i];
-            d.base_path = sync_base_path(vault, d.group_key);
-            if (!d.base_path.empty()) decide_from_heads(vault, d, cfg_policy, cfg.device_id, dav);
+            d.base_path = sync_base_path(d.group_key);
+            if (!d.base_path.empty()) decide_from_heads(d, cfg_policy, cfg.device_id, dav);
             printf("[sync] %s: remote-only %s -> %s\n", name, d.group_key.c_str(),
                    d.decision_type.empty() ? "(no decision)" : d.decision_type.c_str());
             out.push_back(d);
@@ -347,24 +336,14 @@ static int decide_title(const WsVault* vault, const void* title, const char* nam
     return 0;
 }
 
-// <blobs_dir>/<blob name>.<vault blob ext>; "" (logged) when ws_vault_blob_name fails.
-static std::string blob_remote_path(const WsVault* vault, const std::string& blobs_dir,
-                                    const std::string& hash, const char* op,
-                                    const std::string& group_key) {
-    char* bn = ws_vault_blob_name(vault, hash.c_str());
-    if (!bn) {
-        printf("[sync] %s %s: ws_vault_blob_name failed: %s\n", op, group_key.c_str(), ffi_err());
-        return std::string();
-    }
-    std::string path = blobs_dir + "/" + bn + "." + ws_vault_blob_ext(vault);
-    ws_string_free(bn);
-    return path;
+// <blobs_dir>/<sha256>.zip -- the cross-device blob name (sync crate `blob_path`).
+static std::string blob_remote_path(const std::string& blobs_dir, const std::string& hash) {
+    return blobs_dir + "/" + hash + ".zip";
 }
 
-static int push_save(const WsVault* vault, const LocalSave& s, const SyncEngineCfg& cfg,
-                     WebDavSession* dav, const SyncProgress* prog) {
-    const bool encrypted = ws_vault_is_encrypted(vault);
-    report_step(prog, encrypted ? "Encrypting" : "Packaging");
+static int push_save(const LocalSave& s, const SyncEngineCfg& cfg, WebDavSession* dav,
+                     const SyncProgress* prog) {
+    report_step(prog, "Packaging");
     std::string mtime, hash, group_key;
     WsBuf zip = {0, 0};
     unsigned long long t0 = wall_now_ms();
@@ -375,29 +354,13 @@ static int push_save(const WsVault* vault, const LocalSave& s, const SyncEngineC
     printf("[sync] push %s hash=%.12s mtime=%s zip=%zu bytes in %llu ms\n", group_key.c_str(),
            hash.c_str(), mtime.c_str(), (size_t)zip.len, wall_ms_since(t0));
 
-    std::string base_path = sync_base_path(vault, group_key);
+    std::string base_path = sync_base_path(group_key);
     if (base_path.empty()) {
         ws_buf_free(zip);
         return -1;
     }
     std::string blobs_path = base_path + "/blobs";
-
-    size_t zip_len = zip.len;
-    t0 = wall_now_ms();
-    WsBuf enc = ws_vault_encrypt_blob(vault, zip.ptr, zip.len);
-    ws_buf_free(zip);
-    if (!enc.ptr) {
-        printf("[sync] push %s: ws_vault_encrypt_blob failed: %s\n", group_key.c_str(), ffi_err());
-        return -1;
-    }
-    printf("[sync] seal done (encrypted=%d): %zu -> %zu bytes in %llu ms\n", encrypted ? 1 : 0, zip_len,
-           (size_t)enc.len, wall_ms_since(t0));
-
-    std::string blob_remote = blob_remote_path(vault, blobs_path, hash, "push", group_key);
-    if (blob_remote.empty()) {
-        ws_buf_free(enc);
-        return -1;
-    }
+    std::string blob_remote = blob_remote_path(blobs_path, hash);
 
     report_step(prog, "Checking server");
     t0 = wall_now_ms();
@@ -405,43 +368,41 @@ static int push_save(const WsVault* vault, const LocalSave& s, const SyncEngineC
     printf("[sync] blob exists check rc=%d in %llu ms\n", exists, wall_ms_since(t0));
     if (exists <= 0) {
         report_step(prog, "Uploading");
-        if (prog && prog->bytes) prog->bytes(0, enc.len, prog->ctx);
-        printf("[sync] upload blob start: %zu bytes\n", (size_t)enc.len);
-        int prc = put_creating_parent(dav, blobs_path, blob_remote, enc.ptr, enc.len,
+        if (prog && prog->bytes) prog->bytes(0, zip.len, prog->ctx);
+        printf("[sync] upload blob start: %s (%zu bytes)\n", blob_remote.c_str(), (size_t)zip.len);
+        int prc = put_creating_parent(dav, blobs_path, blob_remote, zip.ptr, zip.len,
                                       "Uploading", true, prog);
         if (prc != 0) {
             printf("[sync] PUT blob failed (rc=%d)\n", prc);
-            ws_buf_free(enc);
+            ws_buf_free(zip);
             return -1;
         }
-        printf("[sync] upload blob done: %zu bytes\n", (size_t)enc.len);
+        printf("[sync] upload blob done: %zu bytes\n", (size_t)zip.len);
     } else {
         report_step(prog, "Already up to date");
         printf("[sync] blob already on server -- upload skipped\n");
     }
-    ws_buf_free(enc);
+    ws_buf_free(zip);
 
     report_step(prog, "Updating index");
-    int hrc = put_device_head(vault, base_path, cfg.device_id, hash, mtime, true, dav, prog);
+    int hrc = put_device_head(base_path, cfg.device_id, hash, mtime, true, dav, prog);
     printf("[sync] push %s %s\n", group_key.c_str(), hrc == 0 ? "done" : "FAILED (head)");
     return hrc;
 }
 
-int sync_restore_hash(const WsVault* vault, const void* title, const ShellOps& ops,
+int sync_restore_hash(const void* title, const ShellOps& ops,
                       const SyncEngineCfg& cfg, const std::string& base_path,
                       const std::string& group_key, const std::string& hash,
                       const std::vector<uint8_t>& raw_tree, WebDavSession* dav,
                       const SyncProgress* prog) {
     printf("[sync] restore %s hash=%.12s safety_backup=%d\n", group_key.c_str(), hash.c_str(),
            (int)cfg.safety_backup);
-    std::string blob_remote = blob_remote_path(vault, base_path + "/blobs", hash, "restore",
-                                               group_key);
-    if (blob_remote.empty()) return -1;
+    std::string blob_remote = blob_remote_path(base_path + "/blobs", hash);
 
     report_step(prog, "Downloading");
-    std::vector<uint8_t> enc;
+    std::vector<uint8_t> blob;
     unsigned long long t0 = wall_now_ms();
-    int grc = webdav_get_s(dav, blob_remote.c_str(), &enc, prog ? prog->bytes : 0,
+    int grc = webdav_get_s(dav, blob_remote.c_str(), &blob, prog ? prog->bytes : 0,
                            prog ? prog->ctx : 0);
     if (grc == 1) {
         printf("[sync] restore %s: blob not found (404)\n", group_key.c_str());
@@ -451,17 +412,11 @@ int sync_restore_hash(const WsVault* vault, const void* title, const ShellOps& o
         printf("[sync] restore %s: GET blob failed (rc=%d)\n", group_key.c_str(), grc);
         return -1;
     }
-    printf("[sync] download blob done: %zu bytes in %llu ms\n", enc.size(), wall_ms_since(t0));
+    printf("[sync] download blob done: %zu bytes in %llu ms\n", blob.size(), wall_ms_since(t0));
 
-    WsBuf dec = ws_vault_decrypt_blob(vault, enc.data(), enc.size());
-    std::vector<uint8_t>().swap(enc);
-    if (!dec.ptr) {
-        printf("[sync] restore %s: ws_vault_decrypt_blob failed: %s\n", group_key.c_str(), ffi_err());
-        return -1;
-    }
-    size_t blob_len = dec.len;
-    WsBuf tree = ws_unzip(dec.ptr, dec.len);
-    ws_buf_free(dec);
+    size_t blob_len = blob.size();
+    WsBuf tree = ws_unzip(blob.data(), blob.size());
+    std::vector<uint8_t>().swap(blob);
     if (!tree.ptr) {
         printf("[sync] restore %s: ws_unzip failed: %s\n", group_key.c_str(), ffi_err());
         return -1;
@@ -493,16 +448,16 @@ int sync_restore_hash(const WsVault* vault, const void* title, const ShellOps& o
     return wrc == 0 ? 0 : -1;
 }
 
-int sync_pull_hash(const WsVault* vault, const void* title, const ShellOps& ops,
+int sync_pull_hash(const void* title, const ShellOps& ops,
                    const SyncEngineCfg& cfg, const std::string& base_path,
                    const std::string& group_key, const std::string& hash,
                    const std::string& head_mtime, const std::vector<uint8_t>& raw_tree,
                    WebDavSession* dav, const SyncProgress* prog) {
-    int rc = sync_restore_hash(vault, title, ops, cfg, base_path, group_key, hash, raw_tree, dav, prog);
+    int rc = sync_restore_hash(title, ops, cfg, base_path, group_key, hash, raw_tree, dav, prog);
     if (rc != 0) return rc;
     report_step(prog, "Updating index");
     std::string mtime = head_mtime.empty() ? utc_now() : head_mtime;
-    if (put_device_head(vault, base_path, cfg.device_id, hash, mtime, false, dav, prog) != 0)
+    if (put_device_head(base_path, cfg.device_id, hash, mtime, false, dav, prog) != 0)
         printf("[sync] WARN: base update failed for %s -- healed by the next in-sync pass\n",
                group_key.c_str());
     else
@@ -511,9 +466,8 @@ int sync_pull_hash(const WsVault* vault, const void* title, const ShellOps& ops,
     return 0;
 }
 
-TitleTally sync_title(const WsVault* vault, const void* title, const char* title_name,
-                      const ShellOps& ops, const SyncEngineCfg& cfg, WebDavSession* dav,
-                      const SyncProgress* prog) {
+TitleTally sync_title(const void* title, const char* title_name, const ShellOps& ops,
+                      const SyncEngineCfg& cfg, WebDavSession* dav, const SyncProgress* prog) {
     TitleTally t;
     unsigned long long t0 = wall_now_ms();
     printf("[sync] title '%s' begin (policy=%d safety_backup=%d)\n", title_name,
@@ -521,7 +475,7 @@ TitleTally sync_title(const WsVault* vault, const void* title, const char* title
 
     LocalSaveSet set;
     std::vector<SaveDecision> ds;
-    if (decide_title(vault, title, title_name, ops, cfg, cfg.conflict_policy, dav, prog, set, ds) != 0) {
+    if (decide_title(title, title_name, ops, cfg, cfg.conflict_policy, dav, prog, set, ds) != 0) {
         tally_fail(t, "Read save failed");
         printf("[sync] title '%s' FAILED: could not read local saves -- continuing\n", title_name);
         return t;
@@ -538,8 +492,8 @@ TitleTally sync_title(const WsVault* vault, const void* title, const char* title
                 !d.base_path.empty() && !d.head_mtime.empty()) {
                 printf("[sync] %s: base stale (own=%.12s local=%.12s) -- repairing\n",
                        d.group_key.c_str(), d.own_head_hash.c_str(), d.local_hash.c_str());
-                if (put_device_head(vault, d.base_path, cfg.device_id, d.local_hash, d.head_mtime,
-                                    false, dav, prog) != 0)
+                if (put_device_head(d.base_path, cfg.device_id, d.local_hash, d.head_mtime, false,
+                                    dav, prog) != 0)
                     printf("[sync] WARN: base repair failed for %s (non-fatal)\n", d.group_key.c_str());
             }
             break;
@@ -547,7 +501,7 @@ TitleTally sync_title(const WsVault* vault, const void* title, const char* title
             if (d.save_index < 0) {
                 printf("[sync] %s: push decided for a remote-only save -- skipped\n", d.group_key.c_str());
                 tally_fail(t, "Upload failed");
-            } else if (push_save(vault, set.saves[(size_t)d.save_index], cfg, dav, prog) == 0) {
+            } else if (push_save(set.saves[(size_t)d.save_index], cfg, dav, prog) == 0) {
                 t.uploaded = true;
             } else {
                 printf("[sync] %s: push FAILED -- continuing\n", d.group_key.c_str());
@@ -558,7 +512,7 @@ TitleTally sync_title(const WsVault* vault, const void* title, const char* title
             if (d.pull_hash.empty()) {
                 printf("[sync] %s: no pull hash -- skipped\n", d.group_key.c_str());
                 tally_fail(t, "Restore failed");
-            } else if (sync_pull_hash(vault, title, ops, cfg, d.base_path, d.group_key, d.pull_hash,
+            } else if (sync_pull_hash(title, ops, cfg, d.base_path, d.group_key, d.pull_hash,
                                       d.head_mtime, set.raw_tree, dav, prog) == 0) {
                 t.downloaded = true;
             } else {
@@ -588,15 +542,14 @@ TitleTally sync_title(const WsVault* vault, const void* title, const char* title
     return t;
 }
 
-std::vector<SaveDecision> sync_scan_title(const WsVault* vault, const void* title,
-                                          const char* title_name, const ShellOps& ops,
-                                          const SyncEngineCfg& cfg, int policy,
+std::vector<SaveDecision> sync_scan_title(const void* title, const char* title_name,
+                                          const ShellOps& ops, const SyncEngineCfg& cfg, int policy,
                                           WebDavSession* dav, bool* error,
                                           const SyncProgress* prog) {
     if (error) *error = false;
     LocalSaveSet set;
     std::vector<SaveDecision> ds;
-    if (decide_title(vault, title, title_name, ops, cfg, policy, dav, prog, set, ds) != 0) {
+    if (decide_title(title, title_name, ops, cfg, policy, dav, prog, set, ds) != 0) {
         if (error) *error = true;
         return ds;
     }
@@ -605,9 +558,8 @@ std::vector<SaveDecision> sync_scan_title(const WsVault* vault, const void* titl
     return ds;
 }
 
-int sync_push_group(const WsVault* vault, const void* title, const char* title_name,
-                    const ShellOps& ops, const SyncEngineCfg& cfg,
-                    const std::string& group_key, WebDavSession* dav, const SyncProgress* prog) {
+int sync_push_group(const void* title, const char* title_name, const ShellOps& ops,
+                    const SyncEngineCfg& cfg, const std::string& group_key, WebDavSession* dav, const SyncProgress* prog) {
     printf("[sync] keep-local '%s' %s begin\n", title_name, group_key.c_str());
     LocalSaveSet set;
     int lrc = ops.list_saves(ops.ctx, title, set);
@@ -623,7 +575,7 @@ int sync_push_group(const WsVault* vault, const void* title, const char* title_n
             continue;
         }
         if (gk != group_key) continue;
-        int rc = push_save(vault, s, cfg, dav, prog);
+        int rc = push_save(s, cfg, dav, prog);
         printf("[sync] keep-local %s %s\n", group_key.c_str(), rc == 0 ? "done" : "FAILED");
         return rc;
     }
@@ -631,7 +583,7 @@ int sync_push_group(const WsVault* vault, const void* title, const char* title_n
     return -1;
 }
 
-int sync_local_keys(const WsVault* vault, const void* title, const ShellOps& ops,
+int sync_local_keys(const void* title, const ShellOps& ops,
                     std::vector<LocalSaveKey>& out, std::vector<uint8_t>* raw_tree) {
     out.clear();
     if (raw_tree) raw_tree->clear();
@@ -650,7 +602,7 @@ int sync_local_keys(const WsVault* vault, const void* title, const ShellOps& ops
         }
         LocalSaveKey k;
         k.group_key = gk;
-        k.base_path = sync_base_path(vault, gk);
+        k.base_path = sync_base_path(gk);
         printf("[sync] local keys: save %zu group_key=%s base_path=%s\n", i, gk.c_str(),
                k.base_path.empty() ? "(empty)" : k.base_path.c_str());
         out.push_back(k);

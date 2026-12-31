@@ -121,36 +121,6 @@ void WizardActivity::pump_tick() {
     }
 }
 
-void WizardActivity::reload_steps() {
-    steps_    = get_steps();
-    delete renderer_;
-    renderer_ = new WizardRenderer(content_box_, steps_);
-    step_changed_ = false;
-}
-
-WizardFieldDef WizardActivity::vault_secret_field(size_t value_index, bool recovery) {
-    return {value_index, vault_secret_label(recovery), !recovery, "not set",
-            vault_secret_hint(recovery, ws_glyph(ws_button(WsAction::ToggleRecovery)))};
-}
-
-void WizardActivity::register_recovery_toggle(bool* recovery_mode, size_t value_index,
-                                              std::function<bool()> active) {
-    registerAction(ws_label(WsAction::ToggleRecovery), ws_brls(WsAction::ToggleRecovery),
-                   [this, recovery_mode, value_index, active](brls::View*) {
-        if (active()) toggle_recovery(recovery_mode, value_index);
-        return true;
-    });
-}
-
-void WizardActivity::toggle_recovery(bool* recovery_mode, size_t value_index) {
-    *recovery_mode = !*recovery_mode;
-    printf("[ui] wizard: recovery mode -> %s\n", *recovery_mode ? "on" : "off");
-    zeroize_string(values_[value_index]);
-    error_.clear();
-    reload_steps();
-    schedule_refresh();
-}
-
 void WizardActivity::edit_field(const WizardFieldDef& f) {
     if (nav_locked()) {
         printf("[ui] wizard edit ignored: busy\n");

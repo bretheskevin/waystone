@@ -7,13 +7,11 @@
 #include "session_store.h"
 #include "wsconfig.h"
 #include "saves.h"
-#include "keys_file.h"
 #include "version.h"
 #include "keymap_3ds.h"
 #include <cstdio>
 #include <cstdlib>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }
@@ -138,7 +136,7 @@ void SettingsScreen::activate_row(size_t row) {
         }
         case 2: {
             std::string v = swkbd_prompt("WebDAV password", true, "");
-            if (update_webdav_pass(session_->vault, session_->dav.pass, v)) status_text_ = "WebDAV password updated";
+            if (update_webdav_pass(session_->dav.pass, v)) status_text_ = "WebDAV password updated";
             break;
         }
         case 3: {
@@ -171,15 +169,9 @@ void SettingsScreen::activate_row(size_t row) {
             // set_screen/pop_screen below delete this screen; detach first so
             // ~SettingsScreen never joins a running worker on the render thread.
             update_.release();
-            session_drop_login(session_->vault, session_->dav.user, session_->dav.pass);
-            long klen = 0;
-            uint8_t* kbuf = read_keys_file(WS_KEYS_PATH, &klen);
-            if (kbuf && klen > 0) {
-                // kbuf intentionally not freed: UnlockScreen borrows it for app lifetime
-                App::instance().set_screen(new UnlockScreen(session_, kbuf, static_cast<size_t>(klen)));
-                return;
-            }
-            App::instance().pop_screen();
+            session_drop_login(session_->dav.user, session_->dav.pass);
+            printf("[session] logout -> log-in screen\n");
+            App::instance().set_screen(new UnlockScreen(session_));
             return;
         }
     }

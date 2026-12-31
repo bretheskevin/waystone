@@ -17,16 +17,13 @@ void remote_set_from_hrefs(const std::vector<std::string>& hrefs, const std::str
     }
 }
 
-bool fetch_remote_game_set(const WsVault* vault, const WebDavCfg& dav, const char* system_name,
+bool fetch_remote_game_set(const WebDavCfg& dav, const char* system_name,
                            std::set<std::string>& out_game_set) {
     out_game_set.clear();
-    if (!vault) {
-        printf("[net] fetch_remote_game_set(%s): no vault -- filter disabled (fail-open)\n", system_name);
-        return false;
-    }
-    char* sys_raw = ws_vault_path_segment(vault, system_name);
+    char* sys_raw = ws_path_segment(system_name);
     if (!sys_raw) {
-        printf("[net] fetch_remote_game_set: ws_vault_path_segment('%s') failed\n", system_name);
+        printf("[net] fetch_remote_game_set: ws_path_segment('%s') failed -- filter disabled (fail-open)\n",
+               system_name);
         return false;
     }
     std::string sys_str(sys_raw);
@@ -45,11 +42,11 @@ bool fetch_remote_game_set(const WsVault* vault, const WebDavCfg& dav, const cha
     return true;
 }
 
-bool is_key_in_remote_set(const WsVault* vault, const std::string& game_key,
+bool is_key_in_remote_set(const std::string& game_key,
                           const std::set<std::string>& remote_games) {
-    char* gseg = ws_vault_path_segment(vault, game_key.c_str());
+    char* gseg = ws_path_segment(game_key.c_str());
     if (!gseg) {
-        printf("[net] is_key_in_remote_set: ws_vault_path_segment('%s') failed\n", game_key.c_str());
+        printf("[net] is_key_in_remote_set: ws_path_segment('%s') failed\n", game_key.c_str());
         return false;
     }
     bool found = remote_games.count(std::string(gseg)) > 0;
@@ -57,7 +54,7 @@ bool is_key_in_remote_set(const WsVault* vault, const std::string& game_key,
     return found;
 }
 
-bool is_in_remote_set(const WsVault* vault, const std::string& display_name,
+bool is_in_remote_set(const std::string& display_name,
                       const std::set<std::string>& remote_games) {
-    return is_key_in_remote_set(vault, normalize_game_name(display_name), remote_games);
+    return is_key_in_remote_set(normalize_game_name(display_name), remote_games);
 }

@@ -54,7 +54,7 @@ static std::vector<TitleInfo> make_fixture_titles() {
     return v;
 }
 
-SyncController::SyncController(WsVault*, AccountUid, std::string,
+SyncController::SyncController(AccountUid, std::string,
                                const OwnedWebDavCfg*, std::vector<TitleInfo>, const WaystoneShellConfig*)
     : dav_src_(nullptr), titles_(make_fixture_titles()), config_(nullptr)
 {}

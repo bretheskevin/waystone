@@ -2,14 +2,15 @@
 #include "wizard_activity.h"
 #include "session.h"
 #include "update_flow.h"
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
+// Log-in screen (config.json names a server, no session.bin): asks the WebDAV password only,
+// checks it against the server, writes session.bin and loads the title list.
 class UnlockActivity : public WizardActivity {
   public:
-    UnlockActivity(Session* session, const uint8_t* keys_data, size_t keys_len);
+    explicit UnlockActivity(Session* session);
     ~UnlockActivity() override;
 
   protected:
@@ -22,22 +23,17 @@ class UnlockActivity : public WizardActivity {
     std::vector<WsAction>      extra_hint_actions()       const override;
 
   private:
-    Session*       session_;
-    const uint8_t* keys_data_;
-    size_t         keys_len_;
-    bool           recovery_mode_ = false;
-    bool           plain_;  // unencrypted server: only the WebDAV password is asked
+    Session* session_;
 
-    static const size_t FIELD_PASSPHRASE = 0;
-    static const size_t FIELD_PASSWORD   = 1;
-    static const size_t NUM_VALUES       = 2;
+    static const size_t FIELD_PASSWORD = 0;
+    static const size_t NUM_VALUES     = 1;
 
     bool forget_pending_ = false;
     bool forget_done_    = false;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     UpdateFlow update_{status_sink(), "unlock"};
 
-    void do_unlock();
+    void do_login();
     void request_forget();
     void run_forget();
 };

@@ -28,12 +28,10 @@ static std::vector<std::string> g_decisions;   // scripted ws_decide_pull result
 static std::vector<int> g_policy_args;
 static std::set<std::string> g_propfind_fail;
 static int g_net_calls = 0;                     // every fake webdav_*_s call
-static const char* g_blob_ext = "bin";          // fake ws_vault_blob_ext result
 
 static void reset() {
     g_files.clear(); g_dirs.clear(); g_events.clear(); g_decisions.clear();
     g_policy_args.clear(); g_propfind_fail.clear(); g_net_calls = 0;
-    g_blob_ext = "bin";
 }
 static std::string parent_of(const std::string& p) {
     size_t s = p.rfind('/');
@@ -46,14 +44,7 @@ static std::string file_str(const std::string& p) {
 }
 
 extern "C" {
-char* ws_vault_path_segment(const WsVault*, const char* name) { return dup_c(name); }
-char* ws_vault_blob_name(const WsVault*, const char* hash) { return dup_c(std::string("blob-") + hash); }
-const char* ws_vault_blob_ext(const WsVault*) { return g_blob_ext; }
-bool ws_vault_is_encrypted(const WsVault*) { return strcmp(g_blob_ext, "bin") == 0; }
-WsBuf ws_vault_encrypt_blob(const WsVault*, const uint8_t* d, uintptr_t n) { return dup_buf(d, n); }
-WsBuf ws_vault_decrypt_blob(const WsVault*, const uint8_t* d, uintptr_t n) { return dup_buf(d, n); }
-WsBuf ws_vault_encrypt_heads(const WsVault*, const uint8_t* d, uintptr_t n) { return dup_buf(d, n); }
-WsBuf ws_vault_decrypt_heads(const WsVault*, const uint8_t* d, uintptr_t n) { return dup_buf(d, n); }
+char* ws_path_segment(const char* name) { return dup_c(name); }
 WsBuf ws_unzip(const uint8_t* d, uintptr_t n) { return dup_buf(d, n); }
 char* ws_package(const char* meta, const uint8_t* files, uintptr_t n, WsBuf* out_zip) {
     std::string gk = json_get_string(meta, "group_key");
@@ -173,7 +164,7 @@ static void seed_head(const std::string& base, const char* dev, const char* hash
 }
 static void seed_blob(const std::string& base, const char* hash, const char* body) {
     std::string b(body);
-    g_files[base + "/blobs/blob-" + hash + "." + g_blob_ext] = std::vector<uint8_t>(b.begin(), b.end());
+    g_files[base + "/blobs/" + hash + ".zip"] = std::vector<uint8_t>(b.begin(), b.end());
     webdav_mkdir_p_s(0, (base + "/blobs").c_str());
 }
 static SyncEngineCfg cfg(int policy, bool backup) {
@@ -198,10 +189,10 @@ static int last_event(const std::string& prefix) {
 static void test_first_upload_pushes() {
     reset();
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-01T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, true), 0, 0);
     assert(r.uploaded && !r.failed && !r.downloaded && !r.conflict);
     assert(first_event("decide") == -1);                 // no heads -> push without asking core
-    assert(g_files.count("sw/game/main/blobs/blob-h1.bin"));
+    assert(g_files.count("sw/game/main/blobs/h1.zip"));
     assert(json_get_string(file_str("sw/game/main/heads/me.json").c_str(), "hash") == "h1");
     assert(first_event("put409:") >= 0 && first_event("mkdir:") >= 0);   // lazy parent creation
     assert(g_live == 0);
@@ -216,7 +207,7 @@ static void test_remote_newer_pulls_and_updates_base() {
     g_events.clear();
     g_decisions.push_back("{\"type\":\"pull\",\"head_hash\":\"h2\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h0", "2026-01-01T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, true), 0, 0);
     assert(r.downloaded && !r.failed && !r.uploaded);
     assert(first_event("snapshot:") >= 0 && first_event("snapshot:") < first_event("write:sw/game/main"));
     std::string me = file_str("sw/game/main/heads/me.json");
@@ -234,7 +225,7 @@ static void test_conflict_resolved_remote_pulls_folded_head() {
     g_events.clear();
     g_decisions.push_back("{\"type\":\"conflict_resolved\",\"winner\":\"remote\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-02T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, true), 0, 0);
     assert(r.downloaded && !r.failed && !r.uploaded && !r.conflict);
     assert(first_event("write:sw/game/main") >= 0);
     std::string me = file_str("sw/game/main/heads/me.json");
@@ -252,7 +243,7 @@ static void test_safety_backup_off_skips_snapshot() {
     g_events.clear();
     g_decisions.push_back("{\"type\":\"pull\",\"head_hash\":\"h2\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h0", "2026-01-01T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, false), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, false), 0, 0);
     assert(r.downloaded);
     assert(first_event("snapshot:") == -1);
     assert(first_event("write:sw/game/main") >= 0);
@@ -267,7 +258,7 @@ static void test_prompt_conflict_is_skipped() {
     g_events.clear();
     g_decisions.push_back("{\"type\":\"conflict_needs_input\",\"local_hash\":\"h1\",\"remote_hash\":\"h2\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-03T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(1, true), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(1, true), 0, 0);
     assert(r.conflict && !r.failed && !r.uploaded && !r.downloaded);
     assert(first_event("put:") == -1 && first_event("write:") == -1);
     assert(final_title_state(r) == TitleState::Conflict);
@@ -282,7 +273,7 @@ static void test_newest_wins_without_mtime_downgrades_to_prompt() {
     g_events.clear();
     g_decisions.push_back("{\"type\":\"conflict_needs_input\",\"local_hash\":\"h1\",\"remote_hash\":\"h2\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", ""));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, true), 0, 0);
     assert(g_policy_args.size() == 1 && g_policy_args[0] == 1);
     assert(r.conflict);
     assert(g_live == 0);
@@ -301,7 +292,7 @@ static void test_decide_all_before_acting() {
     FakeTitle t;
     t.saves.push_back(save("sw/a/main", "hA1", "2026-01-03T00:00:00Z"));
     t.saves.push_back(save("sw/b/main", "hB0", "2026-01-01T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "two", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "two", fake_ops(), cfg(0, true), 0, 0);
     assert(r.uploaded && r.downloaded && !r.failed);
     assert(final_title_state(r) == TitleState::UpDown);
     int last_decide = last_event("decide");
@@ -318,7 +309,7 @@ static void test_server_check_failure_continues() {
     FakeTitle t;
     t.saves.push_back(save("sw/a/main", "hA1", "2026-01-03T00:00:00Z"));
     t.saves.push_back(save("sw/b/main", "hB1", "2026-01-03T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "two", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "two", fake_ops(), cfg(0, true), 0, 0);
     assert(r.failed && r.reason == "Server check failed");
     assert(r.uploaded);                                  // save b still pushed
     assert(json_get_string(file_str("sw/b/main/heads/me.json").c_str(), "hash") == "hB1");
@@ -333,7 +324,7 @@ static void test_in_sync_repairs_stale_base() {
     g_events.clear();
     g_decisions.push_back("{\"type\":\"in_sync\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-03T00:00:00Z"));
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, true), 0, 0);
     assert(!r.failed && !r.uploaded && !r.downloaded && !r.conflict);
     std::string me = file_str("sw/game/main/heads/me.json");
     assert(json_get_string(me.c_str(), "hash") == "h1");
@@ -345,7 +336,7 @@ static void test_in_sync_repairs_stale_base() {
 static void test_list_failure_marks_title_failed() {
     reset();
     FakeTitle t; t.list_rc = -1;
-    TitleTally r = sync_title(0, &t, "broken", fake_ops(), cfg(0, true), 0, 0);
+    TitleTally r = sync_title(&t, "broken", fake_ops(), cfg(0, true), 0, 0);
     assert(r.failed && r.reason == "Read save failed");
     assert(g_live == 0);
     printf("test_list_failure_marks_title_failed PASSED\n");
@@ -356,10 +347,10 @@ static void test_push_group_pushes_only_that_save() {
     FakeTitle t;
     t.saves.push_back(save("sw/a/main", "hA1", "2026-01-03T00:00:00Z"));
     t.saves.push_back(save("sw/b/main", "hB1", "2026-01-03T00:00:00Z"));
-    int rc = sync_push_group(0, &t, "two", fake_ops(), cfg(1, true), "sw/b/main", 0, 0);
+    int rc = sync_push_group(&t, "two", fake_ops(), cfg(1, true), "sw/b/main", 0, 0);
     assert(rc == 0);
     assert(g_files.count("sw/b/main/heads/me.json") && !g_files.count("sw/a/main/heads/me.json"));
-    assert(sync_push_group(0, &t, "two", fake_ops(), cfg(1, true), "sw/zzz/main", 0, 0) != 0);
+    assert(sync_push_group(&t, "two", fake_ops(), cfg(1, true), "sw/zzz/main", 0, 0) != 0);
     assert(g_live == 0);
     printf("test_push_group_pushes_only_that_save PASSED\n");
 }
@@ -371,7 +362,7 @@ static void test_scan_title_copies_raw_tree() {
     g_decisions.push_back("{\"type\":\"conflict_needs_input\",\"local_hash\":\"h1\",\"remote_hash\":\"h2\"}");
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-03T00:00:00Z"));
     bool err = true;
-    std::vector<SaveDecision> d = sync_scan_title(0, &t, "game", fake_ops(), cfg(0, true), 1, 0, &err, 0);
+    std::vector<SaveDecision> d = sync_scan_title(&t, "game", fake_ops(), cfg(0, true), 1, 0, &err, 0);
     assert(!err && d.size() == 1);
     assert(d[0].decision_type == "conflict_needs_input");
     assert(d[0].raw_tree == t.raw);
@@ -410,7 +401,7 @@ static void test_adopt_normalized_owns_or_frees_buffer() {
     printf("test_adopt_normalized_owns_or_frees_buffer PASSED\n");
 }
 
-static int fake_remote_only(void*, const WsVault*, WebDavSession*, const void*,
+static int fake_remote_only(void*, WebDavSession*, const void*,
                             const std::vector<std::string>&, std::vector<std::string>&) {
     g_events.push_back("remote_only");
     return 0;
@@ -425,7 +416,7 @@ static void test_local_keys_packages_every_save_offline() {
     ops.list_remote_only = fake_remote_only;
     std::vector<LocalSaveKey> keys;
     std::vector<uint8_t> raw;
-    int n = sync_local_keys(0, &t, ops, keys, &raw);
+    int n = sync_local_keys(&t, ops, keys, &raw);
     assert(n == 2 && keys.size() == 2);
     assert(keys[0].group_key == "sw/a/main" && keys[0].base_path == "sw/a/main");
     assert(keys[1].group_key == "sw/b/extdata" && keys[1].base_path == "sw/b/extdata");
@@ -441,7 +432,7 @@ static void test_local_keys_skips_unpackageable_save() {
     t.saves.push_back(save("sw/bad/main", "", "2026-01-03T00:00:00Z"));
     t.saves.push_back(save("sw/ok/main", "hOK", "2026-01-03T00:00:00Z"));
     std::vector<LocalSaveKey> keys;
-    int n = sync_local_keys(0, &t, fake_ops(), keys, 0);
+    int n = sync_local_keys(&t, fake_ops(), keys, 0);
     assert(n == 2);
     assert(keys.size() == 1 && keys[0].group_key == "sw/ok/main");
     assert(g_net_calls == 0);
@@ -455,7 +446,7 @@ static void test_local_keys_no_local_save() {
     std::vector<LocalSaveKey> keys;
     keys.push_back(LocalSaveKey());
     std::vector<uint8_t> raw(3, 9);
-    int n = sync_local_keys(0, &t, fake_ops(), keys, &raw);
+    int n = sync_local_keys(&t, fake_ops(), keys, &raw);
     assert(n == 0 && keys.empty());
     assert(raw == t.raw);
     assert(g_net_calls == 0 && g_live == 0);
@@ -468,7 +459,7 @@ static void test_local_keys_list_error() {
     t.saves.push_back(save("sw/a/main", "hA", ""));
     std::vector<LocalSaveKey> keys;
     std::vector<uint8_t> raw(3, 9);
-    int n = sync_local_keys(0, &t, fake_ops(), keys, &raw);
+    int n = sync_local_keys(&t, fake_ops(), keys, &raw);
     assert(n < 0 && keys.empty() && raw.empty());
     assert(g_net_calls == 0 && g_live == 0);
     printf("test_local_keys_list_error PASSED\n");
@@ -478,37 +469,50 @@ static void record_step(void* ctx, const char* label) {
     static_cast<std::vector<std::string>*>(ctx)->push_back(label);
 }
 
-static void test_plain_vault_pushes_zip_blob() {
+static void test_push_writes_zip_blob_and_plain_json_head() {
     reset();
-    g_blob_ext = "zip";
     FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-01T00:00:00Z"));
     std::vector<std::string> steps;
     SyncProgress prog = {record_step, 0, &steps};
-    TitleTally r = sync_title(0, &t, "game", fake_ops(), cfg(0, true), 0, &prog);
+    TitleTally r = sync_title(&t, "game", fake_ops(), cfg(0, true), 0, &prog);
     assert(r.uploaded && !r.failed);
     assert(std::find(steps.begin(), steps.end(), "Packaging") != steps.end());
-    assert(std::find(steps.begin(), steps.end(), "Encrypting") == steps.end());
-    assert(g_files.count("sw/game/main/blobs/blob-h1.zip"));
-    assert(!g_files.count("sw/game/main/blobs/blob-h1.bin"));
+    assert(file_str("sw/game/main/blobs/h1.zip") == std::string(t.files.begin(), t.files.end()));
+    assert(file_str("sw/game/main/heads/me.json") ==
+           build_device_head_json("me", "h1", "2026-01-01T00:00:00Z"));
+    assert(file_str("sw/game/main/history/20260101T000000Z-me.json") ==
+           build_device_head_json("me", "h1", "2026-01-01T00:00:00Z"));
     assert(g_live == 0);
-    printf("test_plain_vault_pushes_zip_blob PASSED\n");
+    printf("test_push_writes_zip_blob_and_plain_json_head PASSED\n");
 }
 
-static void test_restore_gets_blob_with_vault_ext() {
-    const char* exts[] = { "zip", "bin" };
-    for (size_t i = 0; i < 2; i++) {
-        reset();
-        g_blob_ext = exts[i];
-        seed_blob("sw/game/main", "h5", "remote");
-        FakeTitle t; t.saves.push_back(save("sw/game/main", "h0", "2026-01-01T00:00:00Z"));
-        std::vector<uint8_t> raw;
-        int rc = sync_restore_hash(0, &t, fake_ops(), cfg(0, false), "sw/game/main", "sw/game/main",
-                                   "h5", raw, 0, 0);
-        assert(rc == 0);
-        assert(first_event("write:sw/game/main") >= 0);
-        assert(g_live == 0);
-    }
-    printf("test_restore_gets_blob_with_vault_ext PASSED\n");
+static void test_restore_gets_zip_blob_by_hash() {
+    reset();
+    seed_blob("sw/game/main", "h5", "remote");
+    FakeTitle t; t.saves.push_back(save("sw/game/main", "h0", "2026-01-01T00:00:00Z"));
+    std::vector<uint8_t> raw;
+    int rc = sync_restore_hash(&t, fake_ops(), cfg(0, false), "sw/game/main", "sw/game/main",
+                               "h5", raw, 0, 0);
+    assert(rc == 0);
+    assert(first_event("write:sw/game/main") >= 0);
+    assert(g_live == 0);
+    printf("test_restore_gets_zip_blob_by_hash PASSED\n");
+}
+
+static void test_unparseable_head_is_skipped() {
+    reset();
+    std::string junk = "not json";
+    g_files["sw/game/main/heads/broken.json"] = std::vector<uint8_t>(junk.begin(), junk.end());
+    seed_head("sw/game/main", "other", "h2", "2026-01-02T00:00:00Z");
+    g_events.clear();
+    g_decisions.push_back("{\"type\":\"pull\",\"head_hash\":\"h2\"}");
+    FakeTitle t; t.saves.push_back(save("sw/game/main", "h1", "2026-01-01T00:00:00Z"));
+    bool err = true;
+    std::vector<SaveDecision> d = sync_scan_title(&t, "game", fake_ops(), cfg(0, true), 0, 0, &err, 0);
+    assert(!err && d.size() == 1 && d[0].decision_type == "pull");
+    assert(d[0].heads_array == "[" + build_device_head_json("other", "h2", "2026-01-02T00:00:00Z") + "]");
+    assert(g_live == 0);
+    printf("test_unparseable_head_is_skipped PASSED\n");
 }
 
 int main() {
@@ -529,8 +533,9 @@ int main() {
     test_local_keys_skips_unpackageable_save();
     test_local_keys_no_local_save();
     test_local_keys_list_error();
-    test_plain_vault_pushes_zip_blob();
-    test_restore_gets_blob_with_vault_ext();
+    test_push_writes_zip_blob_and_plain_json_head();
+    test_restore_gets_zip_blob_by_hash();
+    test_unparseable_head_is_skipped();
     printf("ALL PASSED\n");
     return 0;
 }

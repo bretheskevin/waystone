@@ -13,13 +13,11 @@
 #include <citro2d.h>
 #include <curl/curl.h>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }
 
 #include "saves.h"
-#include "keys_file.h"
 #include "wsconfig.h"
 #include "session_store.h"
 #include "secure_clear.h"
@@ -79,7 +77,6 @@ int main(int argc, char* argv[]) {
                             "sdmc:/3ds/waystone/waystone-3ds-spike.3dsx");
     u32* SOC_buffer = static_cast<u32*>(memalign(0x1000, 0x100000));
     bool ps_ok=false, cfgu_ok=false, soc_ok=false, romfs_ok=false, curl_ok=false;
-    uint8_t* kbuf = 0;
 
     gfxInitDefault();
     C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
@@ -118,17 +115,18 @@ int main(int argc, char* argv[]) {
         {
             App app;
 
-            long klen = 0;
-            kbuf = read_keys_file(WS_KEYS_PATH, &klen);
-
             // Wrap routing in a lambda so the no-internet gate can retry it.
+            // session.bin -> auto log-in; a server without a session -> log in; else setup.
             auto route_to_first_screen = [&]() {
-                if (kbuf && klen > 0 && session_store_exists()) {
-                    app.set_screen(new LoadingScreen(&session, true, kbuf, static_cast<size_t>(klen)));
-                } else if (kbuf && klen > 0) {
-                    app.set_screen(new UnlockScreen(&session, kbuf, static_cast<size_t>(klen)));
+                const bool has_server = !session.config.server_url.empty();
+                if (has_server && session_store_exists()) {
+                    printf("[boot] server + session -> LoadingScreen (auto log-in)\n");
+                    app.set_screen(new LoadingScreen(&session, true));
+                } else if (has_server) {
+                    printf("[boot] server, no session -> log-in screen\n");
+                    app.set_screen(new UnlockScreen(&session));
                 } else {
-                    free(kbuf); kbuf = 0;
+                    printf("[boot] no server configured -> SetupScreen\n");
                     app.set_screen(new SetupScreen(&session));
                 }
             };
@@ -141,13 +139,10 @@ int main(int argc, char* argv[]) {
             }
 
             app.run();
-        } // ~App: all screens deleted, worker threads joined before vault is freed
-
-        if (session.vault) { ws_vault_free(session.vault); session.vault = 0; }
+        } // ~App: all screens deleted, worker threads joined before the session goes
     }
 
 cleanup:
-    free(kbuf);
     if (curl_ok) curl_global_cleanup();
     if (romfs_ok) romfsExit();
     if (soc_ok) socExit();

@@ -26,7 +26,7 @@ TitleListScreen::TitleListScreen(Session* session)
     printf("[title_list] enumerating titles...\n");
     {
         WebDavCfg dav = session_->dav.as_cfg();
-        titles_ = list_titles(session_->vault, dav);
+        titles_ = list_titles(dav);
     }
     printf("[title_list] found %zu titles\n", titles_.size());
     init_icon_cache();

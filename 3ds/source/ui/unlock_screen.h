@@ -7,10 +7,11 @@
 #include <atomic>
 #include <string>
 
+// Log-in screen (config.json names a server, no session.bin): asks the WebDAV password only,
+// checks it against the server on a worker thread, writes session.bin and loads the title list.
 class UnlockScreen : public Screen {
 public:
-    // Borrows keys_data for the lifetime of this screen; does NOT free it.
-    UnlockScreen(Session* session, uint8_t* keys_data, size_t keys_len);
+    explicit UnlockScreen(Session* session);
     ~UnlockScreen();
     void draw_top(C3D_RenderTarget* target);
     void draw_bottom(C3D_RenderTarget* target);
@@ -18,24 +19,19 @@ public:
     void poll();
 private:
     Session*  session_;
-    uint8_t*  keys_data_;
-    size_t    keys_len_;
-    bool      plain_;
-    bool      recovery_mode_;
     Wizard    wizard_;
-    bool      unlocking_;
-    std::atomic<bool> unlock_done_;
-    Thread    unlock_thread_;
-    bool      unlock_success_;
-    std::string unlock_error_;
+    bool      logging_in_;
+    std::atomic<bool> login_done_;
+    Thread    login_thread_;
+    int       login_rc_;
     UpdateFlow update_;
     bool       forget_confirm_;
-    static const size_t FIELD_PASSPHRASE = 0, FIELD_PASSWORD = 1, NUM_VALUES = 2;
+    static const size_t FIELD_PASSWORD = 0, NUM_VALUES = 1;
     std::vector<WizardStepDef> make_steps() const;
     bool validate();
-    void do_unlock();
+    void do_login();
     void forget_server();  // deletes this screen; caller must return
-    static void unlock_thread_entry(void* arg);
+    static void login_thread_entry(void* arg);
     UnlockScreen(const UnlockScreen&);
     UnlockScreen& operator=(const UnlockScreen&);
 };

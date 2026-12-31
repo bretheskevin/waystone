@@ -5,29 +5,22 @@
 #include "theme.h"
 #include "widgets.h"
 #include "worker_thread.h"
-#include "vault_helpers.h"
 #include <cstdio>
 
-struct Vault;
-extern "C" {
-#include "waystone.h"
-}
 #include "session_store.h"
 
-LoadingScreen::LoadingScreen(Session* session, bool auto_unlock,
-                             uint8_t* keys_data, size_t keys_len)
-    : session_(session), auto_unlock_(auto_unlock),
-      keys_data_(keys_data), keys_len_(keys_len),
+LoadingScreen::LoadingScreen(Session* session, bool auto_login)
+    : session_(session), auto_login_(auto_login),
       worker_thread_(0), worker_started_(false), frame_ready_(false),
       handled_(false), spinner_angle_(0.0f)
 {
     // Worker is spawned lazily in poll() — only after at least one frame has
     // rendered — so the spinner is guaranteed visible before the heavy/crash-prone
-    // vault-unlock + PROPFIND + per-title probe work begins. If that work faults
+    // session restore + PROPFIND + per-title probe work begins. If that work faults
     // (a fault on any thread kills the whole app on 3DS), the loading visual has
     // already shown and the [titles]/[net] logs have started streaming.
-    printf("[loading] screen created (auto_unlock=%d) — worker deferred to first frame\n",
-           auto_unlock_ ? 1 : 0);
+    printf("[loading] screen created (auto_login=%d) — worker deferred to first frame\n",
+           auto_login_ ? 1 : 0);
 }
 
 LoadingScreen::~LoadingScreen() {
@@ -41,30 +34,27 @@ void LoadingScreen::worker_entry(void* arg) {
     LoadingScreen* self = static_cast<LoadingScreen*>(arg);
     printf("[loading] worker_entry: start\n");
 
-    if (self->auto_unlock_) {
-        printf("[vault] auto-unlock: loading session...\n");
+    if (self->auto_login_) {
+        printf("[session] auto log-in: loading session.bin...\n");
         std::string webdav_pass;
-        WsVault* v = session_store_load_vault(webdav_pass, self->keys_data_, self->keys_len_);
-        if (!v) {
-            printf("[vault] auto-unlock: session expired\n");
+        if (!session_store_load(webdav_pass)) {
+            printf("[session] auto log-in: session.bin unusable\n");
             self->ctx_.result.success = false;
             self->ctx_.result.error   = "session expired";
             self->ctx_.done.store(true);
             return;
         }
-        self->session_->vault          = v;
         self->session_->dav.server_url = self->session_->config.server_url;
         self->session_->dav.user       = self->session_->config.username;
         self->session_->dav.pass       = webdav_pass;
         zeroize_string(webdav_pass);
-        printf("[vault] auto-unlock: vault unlocked\n");
+        printf("[session] auto log-in: session restored\n");
     }
 
     {
         WebDavCfg dav = self->session_->dav.as_cfg();
-        vault_publish_local_if_absent(dav, WS_KEYS_PATH);
         printf("[titles] listing titles...\n");
-        self->ctx_.result.titles = list_titles(self->session_->vault, dav);
+        self->ctx_.result.titles = list_titles(dav);
     }
     printf("[titles] done: %zu titles\n", self->ctx_.result.titles.size());
     self->ctx_.result.success = true;
@@ -126,14 +116,10 @@ void LoadingScreen::on_done() {
 
     // Failure path
     printf("[loading] worker failed: %s\n", ctx_.result.error.c_str());
-    if (auto_unlock_) {
+    if (auto_login_) {
         session_store_clear();
-        if (keys_data_ && keys_len_ > 0) {
-            App::instance().set_screen(
-                new UnlockScreen(session_, keys_data_, keys_len_));
-        } else {
-            App::instance().pop_screen();
-        }
+        printf("[loading] auto log-in failed -> log-in screen\n");
+        App::instance().set_screen(new UnlockScreen(session_));
     } else {
         App::instance().pop_screen();
     }

@@ -5,8 +5,6 @@
 #include <borealis.hpp>
 #include "registry.h"
 #include "kit_preview.h"
-#include "keys_file.h"
-#include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -167,23 +165,10 @@ void run_repro_confirm(Session& session) {
     finish(s, 300);
 }
 
-// SettingsPane::do_logout reads WS_KEYS_PATH (relative to the run dir on desktop).
-void write_keys_fixture() {
-    mkdir("sdmc:", 0755);
-    mkdir("sdmc:/waystone", 0755);
-    size_t len = 0;
-    const uint8_t* keys = preview_plain_keys(&len);
-    FILE* f = fopen(WS_KEYS_PATH, "wb");
-    const bool ok = f && fwrite(keys, 1, len, f) == len;
-    if (f) fclose(f);
-    printf("[repro] keys fixture %s -> %s\n", WS_KEYS_PATH, ok ? "written" : "FAILED");
-}
-
 // Every hop pushes an opaque activity onto an opaque one (dashboard -> Unlock -> Loading ->
 // dashboard): the regression was Unlock left at alpha 0 (blank screen after Log out).
 void run_repro_logout(Session& session) {
     printf("[repro] logout start\n");
-    write_keys_fixture();
     preview_seed_session(session);
     brls::Application::pushActivity(new TitleListActivity(preview_sync_controller(&session.config), &session));
     auto* s = new ReproScript();

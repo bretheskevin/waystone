@@ -21,8 +21,7 @@ struct SaveLocation {
     std::vector<uint8_t> raw_tree;
 };
 
-std::vector<SaveLocation> resolve_save_locations(const WsVault* vault,
-                                                 const TitleInfo& title,
+std::vector<SaveLocation> resolve_save_locations(const TitleInfo& title,
                                                  bool* error = 0);
 
 #endif

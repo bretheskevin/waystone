@@ -3,11 +3,10 @@
 #include "sync.h"
 #include <cstdio>
 
-SyncController::SyncController(WsVault* vault, AccountUid uid, std::string device_id,
+SyncController::SyncController(AccountUid uid, std::string device_id,
                                const OwnedWebDavCfg* dav, std::vector<TitleInfo> titles,
                                const WaystoneShellConfig* config)
-    : vault_(vault),
-      uid_(uid),
+    : uid_(uid),
       device_id_(std::move(device_id)),
       dav_src_(dav),
       titles_(std::move(titles)),
@@ -142,7 +141,7 @@ void SyncController::worker() {
             results_[i].state = TitleState::Active;
         }
         printf("[sync] title %zu/%zu: %s\n", i + 1, n, titles_[i].name.c_str());
-        TitleTally t = sync_title(vault_, &titles_[i], titles_[i].name.c_str(), ops, cfg, sess, &prog);
+        TitleTally t = sync_title(&titles_[i], titles_[i].name.c_str(), ops, cfg, sess, &prog);
         TitleState fs = final_title_state(t);
         bool bad = (fs == TitleState::Failed);
         if (bad) failed++;

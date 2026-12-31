@@ -26,7 +26,7 @@ class SettingsPane : public brls::Box {
     void toggle_policy();
     void toggle_backup();
     void save_settings();
-    // Workers borrow the vault (History also reads the Session's WebDAV strings): no logout
+    // Workers borrow the session (History also reads the Session's WebDAV strings): no logout
     // or credential edit while one runs. Logs + toasts the refusal.
     bool refuse_while_busy(const char* what) const;
     void request_logout();

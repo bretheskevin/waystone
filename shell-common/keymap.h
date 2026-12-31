@@ -9,9 +9,8 @@ enum class WsAction {
     SyncGame, SyncAll, OpenConflicts, OpenSettings, OpenSnapshots, OpenHistory,
     KeepLocal, KeepRemote, Restore,
     WizardEdit, WizardNext, WizardPrev, WizardPrevAlt,
-    ToggleRecovery, Retry, ExitApp, Continue, Update, Quit,
+    Retry, ExitApp, Continue, Update, Quit,
     OpenGame, JumpUp, JumpDown,
-    ToggleEncryption,
     ForgetServer, CheckUpdates,
     Count
 };
@@ -40,7 +39,6 @@ inline const WsBinding* ws_binding_table() {
         { WsAction::WizardNext,     WsButton::R,      "Next" },
         { WsAction::WizardPrev,     WsButton::B,      "Back" },
         { WsAction::WizardPrevAlt,  WsButton::L,      "Back" },
-        { WsAction::ToggleRecovery, WsButton::Y,      "Toggle Recovery" },
         { WsAction::Retry,          WsButton::A,      "Retry" },
         { WsAction::ExitApp,        WsButton::B,      "Exit" },
         { WsAction::Continue,       WsButton::A,      "Continue" },
@@ -49,7 +47,6 @@ inline const WsBinding* ws_binding_table() {
         { WsAction::OpenGame,       WsButton::A,      "Open" },
         { WsAction::JumpUp,         WsButton::L,      "Jump" },
         { WsAction::JumpDown,       WsButton::R,      "Jump" },
-        { WsAction::ToggleEncryption, WsButton::Y,    "Encryption" },
         { WsAction::ForgetServer,   WsButton::X,      "Forget server" },
         { WsAction::CheckUpdates,   WsButton::Select, "Updates" },
     };

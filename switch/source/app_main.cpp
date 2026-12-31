@@ -12,7 +12,6 @@
 #include <curl/curl.h>
 #include <borealis.hpp>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }
@@ -20,7 +19,6 @@ extern "C" {
 #include "net.h"
 #include "net_status.h"
 #include "saves.h"
-#include "keys_file.h"
 #include "wsconfig.h"
 #include "ui/session.h"
 #include "ui/theme_tint.h"
@@ -29,7 +27,6 @@ extern "C" {
 #include "ui/unlock_activity.h"
 #include "ui/no_internet_activity.h"
 #include "ui/loading_activity.h"
-#include "ui/vault_helpers.h"
 #include "session_store.h"
 #include "updater.h"
 #include "log_rotate.h"
@@ -133,54 +130,40 @@ int main(int argc, char* argv[])
         worker_reaper_start();
         printf("[boot] window created\n");
 
-        uint8_t* kbuf = nullptr;
-
-        // Choose SetupActivity or UnlockActivity based on whether keys.json exists.
-        // Task 6: when session.bin exists, try auto-unlock via LoadingActivity first.
+        // session.bin -> auto log-in on LoadingActivity; a configured server without a session
+        // -> log-in screen; no server -> SetupActivity.
         auto route_to_first_screen = [&]() {
-            long klen = 0;
-            kbuf = read_keys_file(WS_KEYS_PATH, &klen);
-            if (kbuf && klen > 0) {
-                if (session_store_exists()) {
-                    // kbuf lives until after the mainloop (freed below), so the worker may borrow it.
-                    auto worker = [&session, kbuf, klen]() -> LoadingActivity::LoadResult {
-                        std::string webdav_pass;
-                        WsVault* vault = session_store_load_vault(
-                            webdav_pass, kbuf, static_cast<size_t>(klen));
-                        if (!vault) {
-                            printf("[vault] auto-unlock: session load failed\n");
-                            return {false, "session expired", {}};
-                        }
-                        printf("[vault] auto-unlock: session loaded (encrypted=%d)\n",
-                               ws_vault_is_encrypted(vault) ? 1 : 0);
+            const bool has_server = !session.config.server_url.empty();
+            if (has_server && session_store_exists()) {
+                auto worker = [&session]() -> LoadingActivity::LoadResult {
+                    std::string webdav_pass;
+                    if (!session_store_load(webdav_pass)) {
+                        printf("[session] auto log-in: session.bin unusable\n");
+                        return {false, "session expired", {}};
+                    }
+                    printf("[session] auto log-in: session restored\n");
+                    session.dav.server_url = session.config.server_url;
+                    session.dav.user       = session.config.username;
+                    session.dav.pass       = std::move(webdav_pass);
+                    zeroize_string(webdav_pass);
+                    return {true, "", load_titles_after_sign_in(&session)};
+                };
 
-                        session.vault          = vault;
-                        session.dav.server_url = session.config.server_url;
-                        session.dav.user       = session.config.username;
-                        session.dav.pass       = std::move(webdav_pass);
-                        zeroize_string(webdav_pass);
+                // on_failure runs from RefreshPump::run() on the render thread.
+                // pushActivity is safe; popActivity is NOT (UAF).
+                auto on_failure = [&session](const std::string&) {
+                    session_store_clear();
+                    brls::Application::pushActivity(new UnlockActivity(&session));
+                };
 
-                        return {true, "", load_titles_after_unlock(&session)};
-                    };
-
-                    // on_failure runs from RefreshPump::run() on the render thread.
-                    // pushActivity is safe; popActivity is NOT (UAF).
-                    auto on_failure = [&session, kbuf, klen](const std::string&) {
-                        session_store_clear();
-                        brls::Application::pushActivity(
-                            new UnlockActivity(&session, kbuf, static_cast<size_t>(klen)));
-                    };
-
-                    printf("[boot] vault present + session -> LoadingActivity\n");
-                    brls::Application::pushActivity(
-                        new LoadingActivity(&session, worker, on_failure));
-                } else {
-                    printf("[boot] vault present, no session -> UnlockActivity\n");
-                    brls::Application::pushActivity(
-                        new UnlockActivity(&session, kbuf, static_cast<size_t>(klen)));
-                }
+                printf("[boot] server + session -> LoadingActivity\n");
+                brls::Application::pushActivity(
+                    new LoadingActivity(&session, worker, on_failure));
+            } else if (has_server) {
+                printf("[boot] server, no session -> log-in screen\n");
+                brls::Application::pushActivity(new UnlockActivity(&session));
             } else {
-                printf("[boot] no usable keys.json -> SetupActivity\n");
+                printf("[boot] no server configured -> SetupActivity\n");
                 brls::Application::pushActivity(new SetupActivity(&session));
             }
         };
@@ -204,14 +187,11 @@ int main(int argc, char* argv[])
         printf("[boot] entering mainloop\n");
         while (brls::Application::mainLoop()) {}
         printf("[boot] mainloop exited\n");
-        free(kbuf);
     } else {
         printf("[boot] brls::Application::init FAILED\n");
     }
 
 cleanup:
-    if (session.vault) ws_vault_free(session.vault);
-    session.vault = nullptr;
     curl_global_cleanup();
     return 0;
 }

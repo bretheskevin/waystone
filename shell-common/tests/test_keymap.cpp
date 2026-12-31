@@ -41,13 +41,10 @@ static void test_no_button_clash_per_screen() {
     static const A updater_banner[]  = { A::Update, A::Cancel, A::Quit };
     static const A wizard[]          = { A::WizardEdit, A::WizardNext, A::WizardPrev,
                                          A::WizardPrevAlt, A::Quit };
-    static const A setup_create[]    = { A::WizardEdit, A::WizardNext, A::WizardPrev,
-                                         A::WizardPrevAlt, A::ToggleEncryption, A::Quit };
-    static const A unlock[]          = { A::WizardEdit, A::WizardNext, A::WizardPrev,
-                                         A::WizardPrevAlt, A::ToggleRecovery, A::Quit,
-                                         A::ForgetServer, A::CheckUpdates };
+    static const A login[]           = { A::WizardEdit, A::WizardNext, A::WizardPrev,
+                                         A::WizardPrevAlt, A::Quit, A::ForgetServer,
+                                         A::CheckUpdates };
     static const A setup_welcome[]   = { A::WizardEdit, A::WizardNext, A::CheckUpdates, A::Quit };
-    static const A recovery_key[]    = { A::Continue, A::Quit };
     static const A no_internet[]     = { A::Retry, A::ExitApp, A::Quit };
     static const A sync_progress[]   = { A::Continue, A::Quit };
     static const A loading_error[]   = { A::Back, A::Quit };
@@ -58,10 +55,8 @@ static void test_no_button_clash_per_screen() {
     CHECK_SCREEN(settings);
     CHECK_SCREEN(updater_banner);
     CHECK_SCREEN(wizard);
-    CHECK_SCREEN(setup_create);
-    CHECK_SCREEN(unlock);
+    CHECK_SCREEN(login);
     CHECK_SCREEN(setup_welcome);
-    CHECK_SCREEN(recovery_key);
     CHECK_SCREEN(no_internet);
     CHECK_SCREEN(sync_progress);
     CHECK_SCREEN(loading_error);
@@ -91,19 +86,17 @@ static void test_decided_bindings() {
     assert(ws_button(WsAction::KeepRemote)    == WsButton::X);
     assert(ws_button(WsAction::OpenSnapshots) == WsButton::L);
     assert(ws_button(WsAction::OpenHistory)   == WsButton::R);
-    assert(ws_button(WsAction::ToggleRecovery)== WsButton::Y);
     assert(ws_button(WsAction::Confirm)       == WsButton::A);
     assert(ws_button(WsAction::Cancel)        == WsButton::B);
     assert(ws_button(WsAction::OpenGame)      == WsButton::A);
     assert(ws_button(WsAction::JumpUp)        == WsButton::L);
     assert(ws_button(WsAction::JumpDown)      == WsButton::R);
-    assert(ws_button(WsAction::ToggleEncryption) == WsButton::Y);
-    assert(strcmp(ws_label(WsAction::ToggleEncryption), "Encryption") == 0);
     assert(ws_button(WsAction::ForgetServer) == WsButton::X);
     assert(strcmp(ws_label(WsAction::ForgetServer), "Forget server") == 0);
     assert(ws_button(WsAction::CheckUpdates) == WsButton::Select);
     assert(strcmp(ws_label(WsAction::CheckUpdates), "Updates") == 0);
     assert(static_cast<size_t>(WsAction::CheckUpdates) == WS_ACTION_COUNT - 1);
+    assert(WS_ACTION_COUNT == 27);   // one entry per action, nothing extra
     assert(strcmp(ws_label(WsAction::OpenGame), "Open") == 0);
     assert(strcmp(ws_label(WsAction::JumpUp), "Jump") == 0);
     assert(strcmp(ws_label(WsAction::JumpDown), "Jump") == 0);
@@ -125,7 +118,7 @@ static const char* fake_glyph(WsButton b) {
 static void test_format_hint() {
     WsHintStyle st = { &fake_glyph, ": ", " | " };
     assert(ws_format_hint(WsAction::Retry, st, nullptr) == "<A>: Retry");
-    assert(ws_format_hint(WsAction::WizardNext, st, "Create Vault") == "<R>: Create Vault");
+    assert(ws_format_hint(WsAction::WizardNext, st, "Finish") == "<R>: Finish");
     assert(ws_format_hint(WsAction::WizardNext, st, "") == "<R>: Next");
     const WsAction bar[] = { WsAction::Retry, WsAction::ExitApp };
     assert(ws_format_hint_bar(bar, 2, st) == "<A>: Retry | <B>: Exit");

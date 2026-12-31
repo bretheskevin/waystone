@@ -6,9 +6,6 @@
 #include "wsconfig.h"
 #include "secure_clear.h"
 
-struct Vault;
-typedef Vault WsVault;
-
 // Owns the server/user/pass strings backing the WebDavCfg pointers.
 struct OwnedWebDavCfg {
     std::string server_url;
@@ -29,13 +26,12 @@ struct OwnedWebDavCfg {
 };
 
 struct Session {
-    WsVault* vault = nullptr;
     AccountUid uid = {};
     std::string device_id;
     OwnedWebDavCfg dav;
     WaystoneShellConfig config;
     std::string config_path;  // e.g. "sdmc:/waystone/config.json"
-    // Set by the dashboard: true while a sync or conflict-scan worker (which borrows vault) runs.
+    // Set by the dashboard: true while a sync or conflict-scan worker (which borrows the session) runs.
     std::function<bool()> sync_busy;
     // Set by the dashboard: true while a SyncController (Sync All or single-title) runs.
     std::function<bool()> sync_running;

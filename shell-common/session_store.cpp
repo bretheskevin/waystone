@@ -1,12 +1,11 @@
 #include "session_store.h"
 #include "secure_clear.h"
-#include "ffi_err.h"
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
+#include <vector>
 
 extern "C" {
-struct Vault;
 #include "waystone.h"
 }
 
@@ -14,176 +13,134 @@ static DeviceKeyFn g_device_key_fn = nullptr;
 
 void session_store_set_device_key_fn(DeviceKeyFn fn) { g_device_key_fn = fn; }
 
-static const char MAGIC[4] = {'W', 'S', '0', '1'};
+// "WS02" = password-only format; any other header (the older "WS01" included) is not read.
+static const char MAGIC[4] = {'W', 'S', '0', '2'};
+// Prefix of the de-obfuscated payload: a wrong device key or a corrupt file never yields it.
+static const char PAYLOAD_TAG[4] = {'W', 'S', 'P', 'W'};
+static const uint32_t MAX_PAYLOAD = 4 + 0xFFFF;
 
-// Derive a 32-byte obfuscation key from the hardware device key.
-// SHA-256("waystone-session-v1" || device_key) via ws_content_hash FFI.
-static bool derive_obfuscation_key(uint8_t key_out[32]) {
-    if (!g_device_key_fn) return false;
-
+// XOR `buf` with the device keystream: block i = SHA-256("waystone-session-v2" || device_key ||
+// u32le(i)) via ws_content_hash. Obfuscation against casual reads of the SD card, not encryption.
+static bool apply_device_keystream(uint8_t* buf, size_t len) {
+    if (!g_device_key_fn) {
+        printf("[session] no device key function set\n");
+        return false;
+    }
     uint8_t device_key[64];
     size_t device_key_len = sizeof(device_key);
-    if (!g_device_key_fn(device_key, &device_key_len)) {
+    if (!g_device_key_fn(device_key, &device_key_len) || device_key_len > sizeof(device_key)) {
         secure_clear(device_key, sizeof(device_key));
+        printf("[session] device key unavailable\n");
         return false;
     }
 
-    const char* domain = "waystone-session-v1";
-    size_t domain_len = strlen(domain);
-    size_t input_len = domain_len + device_key_len;
-    uint8_t* input = new uint8_t[input_len];
-    memcpy(input, domain, domain_len);
-    memcpy(input + domain_len, device_key, device_key_len);
+    const char* domain = "waystone-session-v2";
+    const size_t domain_len = strlen(domain);
+    std::vector<uint8_t> input(domain_len + device_key_len + 4);
+    memcpy(&input[0], domain, domain_len);
+    memcpy(&input[domain_len], device_key, device_key_len);
     secure_clear(device_key, sizeof(device_key));
+    const size_t ctr_at = domain_len + device_key_len;
 
-    char* hash_hex = ws_content_hash(input, input_len);
-    secure_clear(input, input_len);
-    delete[] input;
-
-    if (!hash_hex) return false;
-
-    for (int i = 0; i < 32; i++) {
-        unsigned hi, lo;
-        sscanf(hash_hex + i * 2, "%1x", &hi);
-        sscanf(hash_hex + i * 2 + 1, "%1x", &lo);
-        key_out[i] = static_cast<uint8_t>((hi << 4) | lo);
+    bool ok = true;
+    for (size_t off = 0, block = 0; off < len; off += 32, block++) {
+        input[ctr_at] = static_cast<uint8_t>(block & 0xFF);
+        input[ctr_at + 1] = static_cast<uint8_t>((block >> 8) & 0xFF);
+        input[ctr_at + 2] = static_cast<uint8_t>((block >> 16) & 0xFF);
+        input[ctr_at + 3] = static_cast<uint8_t>((block >> 24) & 0xFF);
+        char* hex = ws_content_hash(&input[0], input.size());
+        if (!hex || strlen(hex) < 64) {
+            printf("[session] keystream hash failed\n");
+            ws_string_free(hex);
+            ok = false;
+            break;
+        }
+        for (size_t i = 0; i < 32 && off + i < len; i++) {
+            unsigned byte = 0;
+            sscanf(hex + i * 2, "%2x", &byte);
+            buf[off + i] ^= static_cast<uint8_t>(byte);
+        }
+        secure_clear(hex, strlen(hex));
+        ws_string_free(hex);
     }
-    ws_string_free(hash_hex);
-    return true;
+    secure_clear(&input[0], input.size());
+    return ok;
 }
 
-bool session_store_save(const uint8_t* mdk, size_t mdk_len,
-                        const std::string& webdav_pass) {
-    if (mdk_len != 32) return false;
-    if (webdav_pass.size() > 0xFFFF) return false;
-
-    uint8_t obf_key[32];
-    if (!derive_obfuscation_key(obf_key)) return false;
-
-    uint16_t pass_len = static_cast<uint16_t>(webdav_pass.size());
-    size_t payload_len = 32 + 2 + pass_len;
-    uint8_t* payload = new uint8_t[payload_len];
-    memcpy(payload, mdk, 32);
-    payload[32] = static_cast<uint8_t>(pass_len & 0xFF);
-    payload[33] = static_cast<uint8_t>((pass_len >> 8) & 0xFF);
-    memcpy(payload + 34, webdav_pass.data(), pass_len);
-
-    WsVault* tmp_vault = ws_vault_from_mdk(obf_key, 32);
-    secure_clear(obf_key, 32);
-    if (!tmp_vault) {
-        secure_clear(payload, payload_len);
-        delete[] payload;
+bool session_store_save(const std::string& webdav_pass) {
+    if (webdav_pass.size() > 0xFFFF) {
+        printf("[session] save refused: password too long (%zu bytes)\n", webdav_pass.size());
         return false;
     }
-
-    WsBuf encrypted = ws_vault_encrypt_blob(tmp_vault, payload, payload_len);
-    secure_clear(payload, payload_len);
-    delete[] payload;
-    ws_vault_free(tmp_vault);
-
-    if (!encrypted.ptr || encrypted.len == 0) {
-        ws_buf_free(encrypted);
+    std::vector<uint8_t> payload(4 + webdav_pass.size());
+    memcpy(&payload[0], PAYLOAD_TAG, 4);
+    if (!webdav_pass.empty()) memcpy(&payload[4], webdav_pass.data(), webdav_pass.size());
+    if (!apply_device_keystream(&payload[0], payload.size())) {
+        secure_clear(&payload[0], payload.size());
         return false;
     }
 
     mkdir("sdmc:/waystone", 0755);
     FILE* f = fopen(SESSION_STORE_PATH, "wb");
     if (!f) {
-        ws_buf_free(encrypted);
+        printf("[session] save failed: cannot open %s\n", SESSION_STORE_PATH);
         return false;
     }
-
-    uint32_t enc_len = static_cast<uint32_t>(encrypted.len);
+    uint32_t n = static_cast<uint32_t>(payload.size());
     uint8_t len_bytes[4] = {
-        static_cast<uint8_t>(enc_len & 0xFF),
-        static_cast<uint8_t>((enc_len >> 8) & 0xFF),
-        static_cast<uint8_t>((enc_len >> 16) & 0xFF),
-        static_cast<uint8_t>((enc_len >> 24) & 0xFF),
+        static_cast<uint8_t>(n & 0xFF),
+        static_cast<uint8_t>((n >> 8) & 0xFF),
+        static_cast<uint8_t>((n >> 16) & 0xFF),
+        static_cast<uint8_t>((n >> 24) & 0xFF),
     };
-
     bool ok = (fwrite(MAGIC, 1, 4, f) == 4)
            && (fwrite(len_bytes, 1, 4, f) == 4)
-           && (fwrite(encrypted.ptr, 1, encrypted.len, f) == encrypted.len);
-
+           && (fwrite(&payload[0], 1, payload.size(), f) == payload.size());
     fclose(f);
-    ws_buf_free(encrypted);
+    if (!ok) printf("[session] save failed: short write to %s\n", SESSION_STORE_PATH);
     return ok;
 }
 
-bool session_store_load(uint8_t* mdk_out, size_t mdk_cap,
-                        std::string& pass_out) {
-    pass_out.clear();
-    if (mdk_cap < 32) return false;
-    memset(mdk_out, 0, mdk_cap);
-
+bool session_store_load(std::string& pass_out) {
+    zeroize_string(pass_out);
     FILE* f = fopen(SESSION_STORE_PATH, "rb");
-    if (!f) return false;
-
+    if (!f) {
+        printf("[session] no session.bin\n");
+        return false;
+    }
     char magic[4];
-    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, MAGIC, 4) != 0) {
-        fclose(f);
-        return false;
-    }
-
     uint8_t len_bytes[4];
-    if (fread(len_bytes, 1, 4, f) != 4) {
-        fclose(f); return false;
-    }
-    uint32_t enc_len = static_cast<uint32_t>(len_bytes[0])
-                     | (static_cast<uint32_t>(len_bytes[1]) << 8)
-                     | (static_cast<uint32_t>(len_bytes[2]) << 16)
-                     | (static_cast<uint32_t>(len_bytes[3]) << 24);
-
-    if (enc_len == 0 || enc_len > 1024 * 1024) {
-        fclose(f); return false;
-    }
-
-    uint8_t* enc_data = new uint8_t[enc_len];
-    if (fread(enc_data, 1, enc_len, f) != enc_len) {
-        delete[] enc_data;
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, MAGIC, 4) != 0 ||
+        fread(len_bytes, 1, 4, f) != 4) {
         fclose(f);
+        printf("[session] session.bin has an old or unknown format -- no session\n");
         return false;
     }
+    uint32_t n = static_cast<uint32_t>(len_bytes[0])
+               | (static_cast<uint32_t>(len_bytes[1]) << 8)
+               | (static_cast<uint32_t>(len_bytes[2]) << 16)
+               | (static_cast<uint32_t>(len_bytes[3]) << 24);
+    if (n < 4 || n > MAX_PAYLOAD) {
+        fclose(f);
+        printf("[session] session.bin has a bad length (%u) -- no session\n", (unsigned)n);
+        return false;
+    }
+    std::vector<uint8_t> payload(n);
+    size_t got = fread(&payload[0], 1, n, f);
     fclose(f);
-
-    uint8_t obf_key[32];
-    if (!derive_obfuscation_key(obf_key)) {
-        delete[] enc_data;
+    if (got != n) {
+        printf("[session] session.bin truncated (%zu/%u bytes) -- no session\n", got, (unsigned)n);
         return false;
     }
-
-    WsVault* tmp_vault = ws_vault_from_mdk(obf_key, 32);
-    secure_clear(obf_key, 32);
-    if (!tmp_vault) {
-        delete[] enc_data;
+    if (!apply_device_keystream(&payload[0], payload.size()) ||
+        memcmp(&payload[0], PAYLOAD_TAG, 4) != 0) {
+        secure_clear(&payload[0], payload.size());
+        printf("[session] session.bin unreadable (corrupt or another device) -- no session\n");
         return false;
     }
-
-    WsBuf decrypted = ws_vault_decrypt_blob(tmp_vault, enc_data, enc_len);
-    delete[] enc_data;
-    ws_vault_free(tmp_vault);
-
-    if (!decrypted.ptr || decrypted.len < 34) {
-        if (decrypted.ptr) secure_clear(decrypted.ptr, decrypted.len);
-        ws_buf_free(decrypted);
-        return false;
-    }
-
-    memcpy(mdk_out, decrypted.ptr, 32);
-    uint16_t pass_len = static_cast<uint16_t>(decrypted.ptr[32])
-                      | (static_cast<uint16_t>(decrypted.ptr[33]) << 8);
-
-    if (static_cast<size_t>(34) + pass_len > decrypted.len) {
-        secure_clear(mdk_out, mdk_cap);
-        secure_clear(decrypted.ptr, decrypted.len);
-        ws_buf_free(decrypted);
-        return false;
-    }
-
-    pass_out.assign(reinterpret_cast<const char*>(decrypted.ptr + 34), pass_len);
-
-    secure_clear(decrypted.ptr, decrypted.len);
-    ws_buf_free(decrypted);
+    pass_out.assign(reinterpret_cast<const char*>(&payload[4]), payload.size() - 4);
+    secure_clear(&payload[0], payload.size());
+    printf("[session] session.bin loaded (password %s)\n", pass_out.empty() ? "empty" : "set");
     return true;
 }
 
@@ -220,64 +177,15 @@ void session_store_clear() {
     remove(SESSION_STORE_PATH);
 }
 
-void session_drop_login(WsVault*& vault, std::string& dav_user, std::string& dav_pass) {
+void session_drop_login(std::string& dav_user, std::string& dav_pass) {
     session_store_clear();
-    const bool had_vault = vault != nullptr;
-    if (vault) {
-        ws_vault_free(vault);
-        vault = nullptr;
-    }
     zeroize_string(dav_pass);
     zeroize_string(dav_user);
-    printf("[vault] login dropped: session.bin cleared, vault %s, webdav creds wiped\n",
-           had_vault ? "freed" : "absent");
+    printf("[session] login dropped: session.bin cleared, webdav creds wiped\n");
 }
 
-bool persist_session(WsVault* vault, const std::string& webdav_pass) {
-    if (!vault) {
-        printf("[vault] persist_session: no vault - FAILED\n");
-        return false;
-    }
-    const bool plain = !ws_vault_is_encrypted(vault);
-    bool ok = false;
-    if (plain) {
-        const uint8_t placeholder[32] = {0};
-        ok = session_store_save(placeholder, sizeof placeholder, webdav_pass);
-    } else {
-        WsBuf mdk_buf = ws_vault_export_mdk(vault);
-        if (mdk_buf.ptr && mdk_buf.len == 32) ok = session_store_save(mdk_buf.ptr, mdk_buf.len, webdav_pass);
-        else printf("[vault] persist_session: MDK export failed (len=%zu)\n", (size_t)mdk_buf.len);
-        if (mdk_buf.ptr) secure_clear(mdk_buf.ptr, mdk_buf.len);
-        ws_buf_free(mdk_buf);
-    }
-    printf("[vault] persist_session (mode=%s): %s\n", keys_mode_name(plain), ok ? "saved" : "FAILED");
+bool persist_session(const std::string& webdav_pass) {
+    bool ok = session_store_save(webdav_pass);
+    printf("[session] persist session.bin: %s\n", ok ? "saved" : "FAILED");
     return ok;
-}
-
-WsVault* session_store_load_vault(std::string& pass_out, const uint8_t* local_keys,
-                                  size_t local_keys_len) {
-    pass_out.clear();
-    bool plain = false;
-    if (!ffi_keys_mode(local_keys, local_keys_len, &plain)) {
-        printf("[vault] session restore failed: local keys.json %s (%zu bytes)\n",
-               local_keys ? "unrecognized" : "missing", local_keys_len);
-        return nullptr;
-    }
-    printf("[vault] session restore (mode=%s) ...\n", keys_mode_name(plain));
-    uint8_t mdk[32];
-    size_t cap = sizeof(mdk);
-    if (!session_store_load(mdk, cap, pass_out)) {
-        secure_clear(mdk, 32);
-        printf("[vault] session restore failed: session.bin unreadable\n");
-        return nullptr;
-    }
-    WsVault* v = plain ? ws_vault_plain() : ws_vault_from_mdk(mdk, 32);
-    secure_clear(mdk, 32);
-    if (!v) {
-        printf("[vault] session restore failed: %s\n", ffi_err());
-        zeroize_string(pass_out);
-        return nullptr;
-    }
-    printf("[vault] session restore done (mode=%s)\n", keys_mode_name(plain));
-    return v;
 }

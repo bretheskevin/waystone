@@ -12,7 +12,6 @@
 #include <map>
 #include <set>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }
@@ -340,7 +339,7 @@ static std::vector<TitleInfo> collapse_by_unique_id(const std::vector<TitleInfo>
     return out;
 }
 
-std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav) {
+std::vector<TitleInfo> list_titles(const WebDavCfg& dav) {
     // Fetch homebrew ID list from Universal-DB once per process so we can
     // hide homebrew/utility apps (Anemone3DS, Checkpoint, FBI, …) from the
     // backup list. Fail-open: if the fetch and SD cache both fail the set is
@@ -350,7 +349,7 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav) {
     // -- Remote backup set (single PROPFIND on the 3ds/ collection) --
     // filter_active=true even when remote set is empty (404); false only on transport error.
     std::set<std::string> remote_games;
-    bool filter_active = vault && fetch_remote_game_set(vault, dav, "3ds", remote_games);
+    bool filter_active = fetch_remote_game_set(dav, "3ds", remote_games);
 
     std::vector<TitleInfo> sd_raw;
     std::vector<TitleInfo> nand_raw;
@@ -405,7 +404,7 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav) {
                     // Save-presence filter: show only titles with local save OR remote backup.
                     // Fail-open: if remote PROPFIND failed (filter_active==false), skip filter.
                     if (filter_active) {
-                        bool in_remote = is_in_remote_set(vault, info.name, remote_games);
+                        bool in_remote = is_in_remote_set(info.name, remote_games);
                         info.has_remote = in_remote;
 
                         if (!in_remote && !has_local_save(info)) {
@@ -466,7 +465,7 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav) {
                         bool in_remote = true; // fail-open when the remote set is unavailable
                         if (filter_active) {
                             std::string gname = default_title_name(tid);
-                            in_remote = is_in_remote_set(vault, gname, remote_games);
+                            in_remote = is_in_remote_set(gname, remote_games);
 
                             if (!has_twl_local && !in_remote) {
                                 printf("[titles] hiding %s (tid=0x%016llX) — no TWL save, no remote backup\n",
@@ -519,15 +518,11 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav) {
         int rom_hidden = 0, rom_kept = 0;
         for (size_t i = 0; i < roms.size(); i++) {
             TitleInfo& r = roms[i];
-            bool active = false;
-            if (vault) {
-                if (!rom_remote_ok.count(r.system))
-                    rom_remote_ok[r.system] =
-                        fetch_remote_game_set(vault, dav, r.system.c_str(), rom_remote[r.system]);
-                active = rom_remote_ok[r.system];
-            }
-            if (active) {
-                r.has_remote = is_key_in_remote_set(vault, r.rom_id, rom_remote[r.system]);
+            if (!rom_remote_ok.count(r.system))
+                rom_remote_ok[r.system] =
+                    fetch_remote_game_set(dav, r.system.c_str(), rom_remote[r.system]);
+            if (rom_remote_ok[r.system]) {
+                r.has_remote = is_key_in_remote_set(r.rom_id, rom_remote[r.system]);
                 if (!r.has_remote && r.save_paths.empty()) {
                     printf("[titles] hiding ROM %s — no local save, no remote backup\n",
                            r.rom_file_name.c_str());

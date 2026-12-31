@@ -58,7 +58,7 @@ static int nx_list_saves(void* ctx, const void* tp, LocalSaveSet& out) {
 
 // ROM saves that exist on the server but not on this SD yet (port of ctr_list_remote_only;
 // gated on SourceRom && has_remote).
-static int nx_list_remote_only(void*, const WsVault* vault, WebDavSession* dav, const void* tp,
+static int nx_list_remote_only(void*, WebDavSession* dav, const void* tp,
                                const std::vector<std::string>& local_gks,
                                std::vector<std::string>& out) {
     const TitleInfo& title = *static_cast<const TitleInfo*>(tp);
@@ -72,7 +72,7 @@ static int nx_list_remote_only(void*, const WsVault* vault, WebDavSession* dav, 
     std::string slots(slots_c);
     ws_string_free(slots_c);
 
-    std::string probe = sync_base_path(vault, rom_group_key(title.system, title.rom_id, "battery"));
+    std::string probe = sync_base_path(rom_group_key(title.system, title.rom_id, "battery"));
     if (probe.empty()) {
         printf("[sync] remote-only %s: sync_base_path failed\n", game_key.c_str());
         return -1;
@@ -102,7 +102,7 @@ static int nx_list_remote_only(void*, const WsVault* vault, WebDavSession* dav, 
         for (size_t i = 0; i < local_gks.size(); i++)
             if (local_gks[i] == gk) { local = true; break; }
         if (local) continue;
-        std::string base = sync_base_path(vault, gk);
+        std::string base = sync_base_path(gk);
         if (base.empty() || !remote_slots.count(base.substr(base.rfind('/') + 1))) continue;
         printf("[sync] remote-only %s: on server, not on SD -> restore candidate\n", gk.c_str());
         out.push_back(gk);

@@ -2,7 +2,6 @@
 #include "swkbd_util.h"
 #include "session_store.h"
 #include "keymap_switch.h"
-#include "keys_file.h"
 #include "unlock_activity.h"
 #include "worker_reaper.h"
 #include "pane_menu.h"
@@ -11,7 +10,6 @@
 #include <cstdio>
 
 extern "C" {
-struct Vault;
 #include "waystone.h"
 }
 
@@ -92,7 +90,7 @@ void SettingsPane::edit_user() {
 void SettingsPane::edit_password() {
     if (refuse_while_busy("password edit")) return;
     std::string val = swkbd_prompt("WebDAV Password", "", true);
-    if (update_webdav_pass(session_->vault, session_->dav.pass, val)) {
+    if (update_webdav_pass(session_->dav.pass, val)) {
         ws_toast("WebDAV password updated");
         refresh_labels();
     }
@@ -140,16 +138,8 @@ void SettingsPane::request_logout() {
 void SettingsPane::do_logout() {
     if (!logout_pending_) return;
     logout_pending_ = false;
-    printf("[vault] logout: clearing session + freeing vault\n");
-    session_drop_login(session_->vault, session_->dav.user, session_->dav.pass);
-    long klen = 0;
-    uint8_t* kbuf = read_keys_file(WS_KEYS_PATH, &klen);
-    if (!kbuf || klen <= 0) {
-        printf("[vault] logout: keys.json unreadable -- staying on Settings\n");
-        ws_toast("Logged out. Please restart the app.");
-        return;
-    }
-    // kbuf intentionally never freed: UnlockActivity borrows it for the app lifetime (3DS does the same).
-    printf("[ui] logout -> push UnlockActivity (activities below stay; not popped)\n");
-    brls::Application::pushActivity(new UnlockActivity(session_, kbuf, static_cast<size_t>(klen)));
+    printf("[session] logout: clearing session.bin + webdav creds\n");
+    session_drop_login(session_->dav.user, session_->dav.pass);
+    printf("[ui] logout -> push log-in screen (activities below stay; not popped)\n");
+    brls::Application::pushActivity(new UnlockActivity(session_));
 }

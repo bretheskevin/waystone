@@ -107,6 +107,13 @@ static void test_session_end_nullptr() {
     printf("test_session_end_nullptr PASSED\n");
 }
 
+static void test_check_login() {
+    assert(webdav_check_login(test_cfg()) == 0);
+    WebDavCfg down = { "http://localhost:1", "u", "p" };
+    assert(webdav_check_login(down) != 0);
+    printf("test_check_login PASSED\n");
+}
+
 int main() {
     curl_global_init(CURL_GLOBAL_DEFAULT);
     if (!server_reachable()) {
@@ -117,6 +124,7 @@ int main() {
     test_no_option_leak_after_mkcol_and_head();
     test_compat_one_shot();
     test_session_end_nullptr();
+    test_check_login();
     printf("ALL TESTS PASSED\n");
     return 0;
 }

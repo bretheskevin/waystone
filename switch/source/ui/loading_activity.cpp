@@ -6,7 +6,6 @@
 #include <cmath>
 
 extern "C" {
-struct Vault;
 #include "waystone.h"
 }
 
@@ -111,7 +110,7 @@ void LoadingActivity::on_worker_done() {
         push_dashboard_deferred();
     } else {
         if (on_failure_) {
-            printf("[ui] LoadingActivity failure (on_failure cb) -> UnlockActivity\n");
+            printf("[ui] LoadingActivity failure (on_failure cb) -> log-in screen\n");
             on_failure_(result_.error);
         } else {
             printf("[ui] LoadingActivity failure -> show_error_ui: %s\n", result_.error.c_str());
@@ -136,7 +135,21 @@ void LoadingActivity::show_error_ui(const std::string& error) {
 }
 
 void LoadingActivity::push_dashboard_deferred() {
-    auto* ctrl = new SyncController(session_->vault, session_->uid, session_->device_id,
+    auto* ctrl = new SyncController(session_->uid, session_->device_id,
                                     &session_->dav, std::move(result_.titles), &session_->config);
     brls::Application::pushActivity(new TitleListActivity(ctrl, session_));
+}
+
+std::vector<TitleInfo> load_titles_after_sign_in(Session* session) {
+    printf("[saves] listing titles after sign-in\n");
+    std::vector<TitleInfo> titles = list_titles(session->dav.as_cfg(), session->uid);
+    printf("[saves] %zu title(s) listed after sign-in\n", titles.size());
+    return titles;
+}
+
+void push_dashboard(Session* session) {
+    auto worker = [session]() -> LoadingActivity::LoadResult {
+        return {true, "", load_titles_after_sign_in(session)};
+    };
+    brls::Application::pushActivity(new LoadingActivity(session, worker));
 }

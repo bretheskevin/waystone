@@ -6,16 +6,12 @@
 # Outputs:
 #   out/setup-welcome.png  — SetupActivity step 0 (Welcome)
 #   out/setup-field.png    — SetupActivity step 1 (Server URL, pre-filled)
-#   out/creating-vault.png — SetupActivity step 3, "Creating vault…" progress state
-#   out/unlock.png         — UnlockActivity step 0 (Vault Passphrase)
-#   out/setup-plain.png         — SetupActivity vault step, new server (no encryption)
-#   out/setup-plain-encrypt.png — same after Y: passphrase + confirm fields
-#   out/setup-join-plain.png    — SetupActivity vault step, unencrypted server (join)
-#   out/unlock-plain.png        — UnlockActivity on an unencrypted server (WebDAV password only)
+#   out/setup-checking.png — SetupActivity login step, "Checking your login…" progress state
+#   out/unlock.png         — UnlockActivity: log in (WebDAV password only)
+#   out/setup-login-error.png   — SetupActivity login step after a refused login check
 #   out/unlock-forget.png       — UnlockActivity after X: "Forget this server?" confirm dialog
 #   out/unlock-update.png       — UnlockActivity after Select: stubbed v9.9.9 install dialog
 #   out/setup-prefilled.png     — SetupActivity login step pre-filled from config (after forget)
-#   out/recovery.png       — RecoveryKeyActivity (full-screen recovery key)
 #   out/no-internet.png    — NoInternetActivity (no connection screen)
 #   demo.png               — borealis demo (regression check, optional)
 set -euo pipefail
@@ -157,20 +153,16 @@ fi
 echo "=== Capturing wizard: setup-field (Server URL step) ==="
 capture "$WIZARD_OUT/setup-field.png" "$PREVIEW_DIR" "$WIZARD_BIN" setup-field
 
-echo "=== Capturing wizard: creating-vault (progress state) ==="
-capture "$WIZARD_OUT/creating-vault.png" "$PREVIEW_DIR" "$WIZARD_BIN" creating-vault
+echo "=== Capturing wizard: setup-checking (progress state) ==="
+capture "$WIZARD_OUT/setup-checking.png" "$PREVIEW_DIR" "$WIZARD_BIN" setup-checking
 
 echo "=== Capturing wizard: unlock ==="
 capture "$WIZARD_OUT/unlock.png" "$PREVIEW_DIR" "$WIZARD_BIN" unlock
 
-for mode in setup-plain setup-plain-encrypt setup-join-plain unlock-plain \
-            unlock-forget unlock-update setup-prefilled; do
+for mode in setup-login-error unlock-forget unlock-update setup-prefilled; do
     echo "=== Capturing wizard: $mode ==="
     capture "$WIZARD_OUT/$mode.png" "$PREVIEW_DIR" "$WIZARD_BIN" "$mode"
 done
-
-echo "=== Capturing wizard: recovery key ==="
-capture "$WIZARD_OUT/recovery.png" "$PREVIEW_DIR" "$WIZARD_BIN" recovery
 
 echo "=== Capturing wizard: no-internet ==="
 capture "$WIZARD_OUT/no-internet.png" "$PREVIEW_DIR" "$WIZARD_BIN" no-internet

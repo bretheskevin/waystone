@@ -25,9 +25,9 @@ int effective_policy(int cfg_policy, bool have_local_mtime) {
     return cfg_policy;
 }
 
-HeadsOutcome classify_heads(size_t json_hrefs, size_t decrypted, bool have_local) {
+HeadsOutcome classify_heads(size_t json_hrefs, size_t readable, bool have_local) {
     if (json_hrefs == 0) return have_local ? HeadsOutcome::Push : HeadsOutcome::InSync;
-    if (decrypted == 0) return HeadsOutcome::Failed;
+    if (readable == 0) return HeadsOutcome::Failed;
     return HeadsOutcome::Decide;
 }
 

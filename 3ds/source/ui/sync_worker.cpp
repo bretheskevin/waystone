@@ -5,15 +5,13 @@
 #include <cstring>
 
 extern "C" {
-struct Vault;
 #include "waystone.h"
 }
 #include "sync.h"
 
-SyncWorker::SyncWorker(WsVault* vault, const std::string& device_id,
+SyncWorker::SyncWorker(const std::string& device_id,
                        const WebDavCfg& dav, std::vector<TitleInfo> titles, const WaystoneShellConfig& config)
-    : vault_(vault),
-      device_id_(device_id),
+    : device_id_(device_id),
       dav_url_(dav.base_url),
       dav_user_(dav.user),
       dav_pass_(dav.pass),
@@ -180,7 +178,7 @@ void SyncWorker::worker() {
     int failed = 0;
     for (size_t i = 0; i < n; i++) {
         begin_title(i);
-        TitleTally t = sync_title(vault_, &titles_[i], titles_[i].name.c_str(), ctr_shell_ops(),
+        TitleTally t = sync_title(&titles_[i], titles_[i].name.c_str(), ctr_shell_ops(),
                                   cfg, sess, &prog);
         TitleState fs = final_title_state(t);
         if (fs == TitleState::Failed) failed++;

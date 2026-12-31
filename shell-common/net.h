@@ -51,6 +51,10 @@ int webdav_mkdir_p(const WebDavCfg& cfg, const char* path);
 int webdav_propfind(const WebDavCfg& cfg, const char* path,
                     std::vector<std::string>* out_hrefs);
 
+// Setup / log-in check (blocking): webdav_mkdir_p(cfg, "/") then a PROPFIND of the root.
+// 0 = the server accepts the login; else the failing call's code (HTTP status or -1). Logged [net].
+int webdav_check_login(const WebDavCfg& cfg);
+
 // ---- WebDAV session (connection reuse) ----
 
 // Opaque handle owning one reused CURL easy handle (+ copies of the cfg strings).
