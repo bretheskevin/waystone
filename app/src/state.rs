@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use waystone_desktop::SessionCreds;
+use waystone_desktop::actions::{HeldSession, drop_off_runtime};
 use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::keychain::{self, SecretStore};
+use waystone_desktop::sync_lock::{self, SyncLock};
 
 pub struct AppState {
     pub config: tokio::sync::Mutex<WaystoneConfig>,
@@ -38,39 +40,18 @@ fn art_key(target: &SyncTarget, group_key: &str) -> ArtKey {
     )
 }
 
-/// Drops session creds off the async runtime (see the module doc).
-pub fn drop_off_runtime(creds: SessionCreds) {
-    tauri::async_runtime::spawn_blocking(move || drop(creds));
+/// The claimed one-at-a-time slot (`AppState::claim_busy`) and the cross-process sync lock it
+/// holds (None when the lock file could not be used); dropping it frees both.
+pub struct BusyGuard {
+    busy: Arc<AtomicBool>,
+    lock: Option<SyncLock>,
 }
-
-/// A command's clone of the session; dropped on a blocking thread.
-#[derive(Clone)]
-pub struct HeldSession(Option<SessionCreds>);
-
-impl std::ops::Deref for HeldSession {
-    type Target = SessionCreds;
-    fn deref(&self) -> &SessionCreds {
-        // Only `drop` empties the option.
-        self.0
-            .as_ref()
-            .expect("HeldSession is filled until dropped")
-    }
-}
-
-impl Drop for HeldSession {
-    fn drop(&mut self) {
-        if let Some(creds) = self.0.take() {
-            drop_off_runtime(creds);
-        }
-    }
-}
-
-/// The claimed one-at-a-time slot (`AppState::claim_busy`); dropping it frees the slot.
-pub struct BusyGuard(Arc<AtomicBool>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        // The lock first: a claim made as soon as the slot is free must find the lock free too.
+        drop(self.lock.take());
+        self.busy.store(false, Ordering::SeqCst);
         log::info!("[sync] busy slot released");
     }
 }
@@ -92,15 +73,31 @@ impl AppState {
     }
 
     /// Syncs, conflict resolutions and restores write the same local saves and server heads, so
-    /// one runs at a time (the TUI blocked every action while one ran). None while one runs.
+    /// one runs at a time (the TUI blocked every action while one ran), in this process and
+    /// across Waystone processes (`waystone watch`, through the sync lock in the config folder).
+    /// None while one runs.
     pub fn claim_busy(&self) -> Option<BusyGuard> {
-        self.busy
+        if self
+            .busy
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .ok()
-            .map(|_| {
-                log::info!("[sync] busy slot claimed");
-                BusyGuard(Arc::clone(&self.busy))
-            })
+            .is_err()
+        {
+            log::info!("[sync] busy: a sync or restore is already running here");
+            return None;
+        }
+        let Some(lock) = sync_lock::claim(self.log_dir()) else {
+            self.busy.store(false, Ordering::SeqCst);
+            log::info!("[sync] busy: another Waystone process is syncing");
+            return None;
+        };
+        log::info!(
+            "[sync] busy slot claimed (sync lock held: {})",
+            lock.is_some()
+        );
+        Some(BusyGuard {
+            busy: Arc::clone(&self.busy),
+            lock,
+        })
     }
 
     pub fn is_busy(&self) -> bool {
@@ -124,11 +121,7 @@ impl AppState {
     }
 
     pub async fn held_session(&self) -> Option<HeldSession> {
-        self.session
-            .read()
-            .await
-            .clone()
-            .map(|c| HeldSession(Some(c)))
+        self.session.read().await.clone().map(HeldSession::new)
     }
 
     /// Swaps the session; the previous one is dropped on a blocking thread.
@@ -261,10 +254,12 @@ mod tests {
 
     #[test]
     fn one_busy_claim_at_a_time_until_it_is_dropped() {
+        // A real folder: a claim takes the sync lock next to the config.
+        let dir = tempfile::tempdir().unwrap();
         let state = AppState::new(
             WaystoneConfig::default(),
-            PathBuf::from("/c/config.json"),
-            Arc::new(OsKeychain),
+            dir.path().join("config.json"),
+            Arc::new(EmptyStore),
         );
         let first = state.claim_busy().expect("the slot starts free");
         assert!(state.is_busy());
@@ -274,6 +269,31 @@ mod tests {
         assert!(
             state.claim_busy().is_some(),
             "a dropped claim frees the slot"
+        );
+    }
+
+    #[test]
+    fn a_claim_waits_while_another_process_holds_the_sync_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(
+            WaystoneConfig::default(),
+            dir.path().join("config.json"),
+            Arc::new(EmptyStore),
+        );
+        let other = waystone_desktop::sync_lock::try_acquire(dir.path())
+            .unwrap()
+            .expect("the lock starts free");
+        assert!(state.claim_busy().is_none(), "the other process syncs");
+        assert!(!state.is_busy(), "a refused claim frees the slot");
+        drop(other);
+        let claim = state.claim_busy().expect("the lock was released");
+        assert!(state.is_busy());
+        drop(claim);
+        assert!(
+            waystone_desktop::sync_lock::try_acquire(dir.path())
+                .unwrap()
+                .is_some(),
+            "a dropped claim releases the sync lock"
         );
     }
 }

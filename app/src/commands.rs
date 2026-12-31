@@ -3,7 +3,7 @@
 
 use crate::error::CmdError;
 use crate::progress::TauriSink;
-use crate::state::{AppState, BusyGuard, HeldSession, drop_off_runtime};
+use crate::state::{AppState, BusyGuard};
 use crate::{auto_sync, background};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -13,14 +13,16 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
-use waystone_desktop::config::{SyncTarget, WaystoneConfig, validate_sync_target};
+use waystone_desktop::actions::{HeldSession, drop_off_runtime};
+use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{
     ConflictEntry, DetectedSource, FolderLayout, HistoryView, SetupOutcome, SnapshotView,
-    SourceCatalog, TargetInput, TargetScan, target_from_input,
+    SourceCatalog, TargetInput, TargetScan,
 };
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
+use waystone_desktop::sources::{SourceError, target_at, with_upserted_target, without_target};
 use waystone_desktop::sync_run::{RunMode, Selection};
 use waystone_desktop::{SessionCreds, actions, cli_session, keychain, vault_ops};
 use zeroize::Zeroize;
@@ -233,39 +235,6 @@ pub fn target_views(targets: &[SyncTarget]) -> Vec<TargetView> {
         .collect()
 }
 
-fn no_source(id: usize) -> CmdError {
-    CmdError::not_found(format!("No source #{id}."))
-}
-
-pub fn target_at(config: &WaystoneConfig, id: usize) -> Result<SyncTarget, CmdError> {
-    config.targets.get(id).cloned().ok_or_else(|| no_source(id))
-}
-
-/// The config with target `id` replaced by `input`, or `input` added when `id` is None.
-pub fn with_upserted_target(
-    config: &WaystoneConfig,
-    id: Option<usize>,
-    input: TargetInput,
-) -> CmdResult<WaystoneConfig> {
-    let existing = id.map(|i| target_at(config, i)).transpose()?;
-    let target = target_from_input(input, existing.as_ref());
-    validate_sync_target(&target).map_err(|e| CmdError::invalid(format!("{e:#}")))?;
-    let mut next = config.clone();
-    match id {
-        Some(i) => next.targets[i] = target,
-        None => next.targets.push(target),
-    }
-    Ok(next)
-}
-
-/// The config without target `id`.
-pub fn without_target(config: &WaystoneConfig, id: usize) -> CmdResult<WaystoneConfig> {
-    target_at(config, id)?;
-    let mut next = config.clone();
-    next.targets.remove(id);
-    Ok(next)
-}
-
 /// Saves `next` as the config and lists its targets.
 fn commit_targets(
     state: &AppState,
@@ -287,7 +256,7 @@ pub fn check_selection(selection: &Selection, targets: usize) -> Result<(), CmdE
     if id < targets {
         Ok(())
     } else {
-        Err(no_source(id))
+        Err(SourceError::NotFound(id).into())
     }
 }
 
@@ -1313,69 +1282,6 @@ mod tests {
         assert_eq!(cut.chars().count(), 2000);
     }
 
-    fn input(name: &str, path: &str) -> TargetInput {
-        serde_json::from_value(json!({
-            "name": name, "path": path, "adapter": "jksv", "system": "switch",
-            "preset": null, "saveDir": null
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn adding_a_source_at_a_configured_folder_keeps_what_the_form_sent() {
-        let config = WaystoneConfig {
-            targets: vec![SyncTarget::plain("Old", Path::new("/j"), "jksv", "switch")],
-            ..Default::default()
-        };
-        let next = with_upserted_target(&config, None, input("New", "/j")).unwrap();
-        let names: Vec<&str> = next.targets.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Old", "New"]);
-    }
-
-    #[test]
-    fn editing_replaces_the_target_in_place_and_rejects_unknown_ids() {
-        let config = WaystoneConfig {
-            targets: vec![
-                SyncTarget::plain("A", Path::new("/a"), "jksv", "switch"),
-                SyncTarget::plain("B", Path::new("/b"), "jksv", "switch"),
-            ],
-            ..Default::default()
-        };
-        let next = with_upserted_target(&config, Some(1), input("B2", "/b2")).unwrap();
-        assert_eq!(next.targets[1].name, "B2");
-        assert_eq!(next.targets[1].path, Path::new("/b2"));
-        assert_eq!(
-            with_upserted_target(&config, Some(2), input("C", "/c"))
-                .unwrap_err()
-                .code,
-            ErrorCode::NotFound
-        );
-        assert_eq!(
-            with_upserted_target(&config, None, input(" ", "/c"))
-                .unwrap_err()
-                .code,
-            ErrorCode::Invalid
-        );
-    }
-
-    #[test]
-    fn removing_a_target_shifts_the_later_ones() {
-        let config = WaystoneConfig {
-            targets: vec![
-                SyncTarget::plain("A", Path::new("/a"), "jksv", "switch"),
-                SyncTarget::plain("B", Path::new("/b"), "jksv", "switch"),
-            ],
-            ..Default::default()
-        };
-        let next = without_target(&config, 0).unwrap();
-        assert_eq!(next.targets.len(), 1);
-        assert_eq!(next.targets[0].name, "B");
-        assert_eq!(
-            without_target(&config, 2).unwrap_err().code,
-            ErrorCode::NotFound
-        );
-    }
-
     #[test]
     fn only_existing_folders_can_be_opened() {
         let dir = std::env::temp_dir();
@@ -1423,11 +1329,5 @@ mod tests {
         assert_eq!((next.device_id.as_str(), next.targets.len()), ("dev", 1));
         let anonymous = with_server(&config, "http://nas".into(), String::new());
         assert_eq!(anonymous.username, None);
-    }
-
-    #[test]
-    fn missing_target_id_is_not_found() {
-        let config = WaystoneConfig::default();
-        assert_eq!(target_at(&config, 0).unwrap_err().code, ErrorCode::NotFound);
     }
 }

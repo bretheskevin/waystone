@@ -36,6 +36,27 @@ impl SecretStore for OsKeychain {
     }
 }
 
+/// No keychain at all (`waystone watch --no-keychain`): a locked Secret Service could block on an
+/// unlock prompt nobody answers. Nothing is read or remembered.
+pub struct NoKeychain;
+
+impl SecretStore for NoKeychain {
+    fn get(&self, key: &str) -> Result<Option<String>> {
+        log::info!("[vault] keychain disabled: no '{key}' entry read");
+        Ok(None)
+    }
+
+    fn set(&self, key: &str, _value: &str) -> Result<()> {
+        log::info!("[vault] keychain disabled: '{key}' not written");
+        Err(anyhow::anyhow!("keychain disabled (--no-keychain)"))
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        log::info!("[vault] keychain disabled: '{key}' not deleted");
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 #[derive(Default)]
 pub struct MemoryStore(std::sync::Mutex<std::collections::HashMap<String, String>>);
@@ -239,6 +260,17 @@ mod tests {
         assert!(s.mdk().is_err());
         s.mdk_hex = Some("zz".into());
         assert!(s.mdk().is_err());
+    }
+
+    #[test]
+    fn no_keychain_never_has_a_session() {
+        assert!(load_session(&NoKeychain, "https://a").is_none());
+    }
+
+    #[test]
+    fn no_keychain_refuses_to_save_a_session() {
+        let err = save_session(&NoKeychain, &session("https://a")).unwrap_err();
+        assert_eq!(err.to_string(), "keychain disabled (--no-keychain)");
     }
 
     #[test]

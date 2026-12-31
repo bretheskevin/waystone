@@ -9,9 +9,9 @@
   subsystem; `main.rs` `attach_parent_console` attaches the parent console only when stdout has
   no handle, so piped output (`waystone.exe --version | ...`) still reaches the pipe.
 - **Gotcha:** the last `SessionCreds` / `BlockingWebDav` must be dropped on a blocking thread
-  (reqwest's blocking client panics when dropped inside the tokio runtime). In
-  `app/src/state.rs`: `AppState::replace_session` / `forget_session` drop the old session via
-  `drop_off_runtime`, and commands hold their clone in `HeldSession`, whose `Drop` does the same.
+  (reqwest's blocking client panics when dropped inside the tokio runtime): `desktop::actions`
+  `drop_off_runtime` / `HeldSession` (whose `Drop` does the same), shared by the app
+  (`AppState::replace_session` / `forget_session`, commands, auto sync) and `waystone watch`.
 - `app/tauri.conf.json` `version` must equal the repo-root `VERSION`: `app/build.rs` fails the
   build otherwise (and a unit test in `main.rs` checks it). Bump both on release.
 - Tauri CLI layout: `tauri.conf.json` sits directly in `app/` (no `src-tauri`); the CLI runs
@@ -53,6 +53,10 @@
   path does not change.
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
+  guard also holds the cross-process `desktop::sync_lock` (a claim fails while `waystone watch`
+  syncs; a lock-file I/O error only warns and the claim proceeds without it: `sync_lock::claim`,
+  shared by the GUI, watch and the writing CLI commands). `BusyGuard` closes the lock before it
+  frees the slot, else a claim in between finds the lock still held. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).
 - `sync_run::RunMode::AutoPush` (automatic sync) plans like `Sync` but never pulls (the user's
   choice: a running emulator could write its in-memory save over a pulled one): plain pulls are
@@ -64,8 +68,9 @@
 - PROPFIND hrefs are absolute paths (`/<base path>/…`): build child URLs from the collection path
   plus the href's last segment (`waystone_sync::orchestration::json_children`), never by joining
   the href to the server URL, which breaks on a server URL with a path.
-- Auto sync is an app-side service (`app/src/auto_sync.rs`), not the UI: a `notify` watcher on
-  each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
+- Auto sync is a service, not the UI: the engine in `desktop/src/auto_sync.rs`, which the GUI
+  runs through `app/src/auto_sync.rs` (`GuiHost`, `start`/`reconfigure`/`retry_now`): a
+  `notify` watcher on each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
   (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target of that folder:
   several sources may share one, nothing enforces unique paths) once quiet for 8 s; one full
   `RunMode::Sync` runs when the service starts. Event paths map back through `root_map`, which
@@ -81,3 +86,30 @@
   closing it hides to the tray only while auto sync is on (`main.rs` `on_window_event`).
   `commands::restore_into` (behind `AppState::restore_lock`) is the one keychain restore path;
   `forget_session` takes the same lock, so a logout never races a background restore.
+- The UI-agnostic auto sync engine lives in `desktop/src/auto_sync.rs` (`AutoSync::run` generic
+  over `AutoSyncHost`: the shell gives session, busy claim, sink, `finished`, `notice`); the
+  watcher callback holds a `Weak<AutoSync>` (no cycle). Shells update the watches through
+  `AutoSync::follow` (off the async workers); watch installs its first watches before its config
+  reloader starts, so a reload never loses to the older startup config. The host's `Session`
+  type is dropped inside the async runner, so it must drop `SessionCreds` off the runtime (GUI
+  and watch: `HeldSession`).
+  `desktop::sync_lock` is the cross-process sync lock (`<config dir>/sync.lock`, std
+  `File::try_lock`, flock on Linux: two opens in the same process also conflict), held per run
+  by every writing operation. `desktop::sources` holds the source list edits shared by the app
+  and `waystone source` (`add_source` auto-detects the adapter via `detect_folder_layout` and
+  stores absolute folders: the config is read by processes started in other folders).
+- `waystone watch` is `desktop/src/watch.rs` `CliHost` over the same engine (user's choices: it
+  ignores the config's `auto_sync`; never prompts). Its session comes from
+  `cli_session::open_headless`: keychain session, else env secrets (`secret_from`: `NAME` or
+  `NAME_FILE`; tests inject the env through `open_headless_with` and a local stub HTTP server);
+  `Ok(None)` = offline or `is_transient` (no answer, HTTP 408/429/5xx: matched on the WebDAV
+  error text, which carries no typed status), retried; `Err` = fatal, exit 1 (an unreadable or
+  empty `_FILE` too, where the other commands only warn about an unreadable WebDAV password
+  file). `--no-keychain` /
+  `WAYSTONE_NO_KEYCHAIN` swaps in `keychain::NoKeychain` (a locked Secret Service can block on
+  an unlock prompt). Its bool needs clap's `FalseyValueParser`: SetTrue's default parser
+  refuses `1`. A second `notify` watcher on the config dir reloads `config.json` (500 ms
+  debounce, `config_change`); another server/user drops the cached session. Its callback must
+  not log for other files: `waystone.log` lives in the same dir. The writing CLI commands
+  (`run_planned` unless dry run, history/snapshot restore) take `sync_lock` and refuse with
+  `AnotherSyncRunning` when it is held.

@@ -30,6 +30,45 @@ pub struct SessionCreds {
     pub blocking_dav: Arc<BlockingWebDav>,
 }
 
+/// Drops session creds on a blocking thread when called inside the async runtime (see
+/// `SessionCreds`); outside any runtime they are dropped here.
+pub fn drop_off_runtime(creds: SessionCreds) {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            handle.spawn_blocking(move || drop(creds));
+        }
+        Err(_) => drop(creds),
+    }
+}
+
+/// A clone of the session held by a command or an automatic run; dropped off the runtime.
+#[derive(Clone)]
+pub struct HeldSession(Option<SessionCreds>);
+
+impl HeldSession {
+    pub fn new(creds: SessionCreds) -> Self {
+        Self(Some(creds))
+    }
+}
+
+impl std::ops::Deref for HeldSession {
+    type Target = SessionCreds;
+    fn deref(&self) -> &SessionCreds {
+        // Only `drop` empties the option.
+        self.0
+            .as_ref()
+            .expect("HeldSession is filled until dropped")
+    }
+}
+
+impl Drop for HeldSession {
+    fn drop(&mut self) {
+        if let Some(creds) = self.0.take() {
+            drop_off_runtime(creds);
+        }
+    }
+}
+
 pub fn failed_summary(message: String) -> SyncSummary {
     SyncSummary {
         errors: 1,

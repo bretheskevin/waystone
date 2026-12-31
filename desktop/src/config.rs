@@ -6,6 +6,9 @@ use waystone_core::adapters::lichii::ADAPTER_ID as LICHII_ADAPTER;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::rom_flavor::SaveFlavor;
 
+/// The config file's name in `WaystoneConfig::config_dir`.
+pub const CONFIG_FILE_NAME: &str = "config.json";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct SyncTarget {
     pub name: String,
@@ -167,7 +170,7 @@ impl WaystoneConfig {
     }
 
     pub fn load() -> Result<Self> {
-        let path = Self::config_dir()?.join("config.json");
+        let path = Self::config_dir()?.join(CONFIG_FILE_NAME);
         if !path.exists() {
             return Ok(Self::default());
         }
@@ -179,7 +182,7 @@ impl WaystoneConfig {
     }
 
     pub fn save(&self) -> Result<()> {
-        self.save_to(&Self::config_dir()?.join("config.json"))
+        self.save_to(&Self::config_dir()?.join(CONFIG_FILE_NAME))
     }
 
     pub fn save_to(&self, path: &std::path::Path) -> Result<()> {

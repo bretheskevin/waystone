@@ -2,8 +2,8 @@
 
 use crate::config::SyncTarget;
 use crate::{
-    APP_TARGET, APP_VERSION, cli_session, config, helpers, keychain, logging, save_io, sync_run,
-    vault_ops, webdav,
+    APP_TARGET, APP_VERSION, cli_session, config, helpers, keychain, logging, save_io, sources,
+    sync_lock, sync_run, vault_ops, watch, webdav,
 };
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -41,7 +41,7 @@ enum Commands {
         /// WebDAV server URL
         #[arg(long)]
         server: String,
-        /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD or prompt)
+        /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD[_FILE] or prompt)
         #[arg(long)]
         username: Option<String>,
         /// Encrypt saves with a passphrase (prints a recovery key)
@@ -113,6 +113,53 @@ enum Commands {
     Snapshots {
         #[command(subcommand)]
         action: SnapshotCommands,
+    },
+    /// Sync automatically until stopped: a full sync at start, then push changed saves (never pulls)
+    Watch {
+        /// Never touch the OS keychain (secrets come from the environment only)
+        #[arg(
+            long,
+            env = "WAYSTONE_NO_KEYCHAIN",
+            value_parser = clap::builder::FalseyValueParser::new()
+        )]
+        no_keychain: bool,
+    },
+    /// Add, list or remove the save folders Waystone syncs
+    Source {
+        #[command(subcommand)]
+        action: SourceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum SourceCommands {
+    /// Add a save folder; its adapter and system are detected unless given
+    Add {
+        /// The folder holding the saves (e.g. the Lichii data folder)
+        #[arg(long)]
+        path: PathBuf,
+        /// Adapter override: jksv | mgba | rom_keyed | checkpoint | lichii
+        #[arg(long)]
+        adapter: Option<String>,
+        /// System override: switch | 3ds | nds | gba | gbc | gb | ...
+        #[arg(long)]
+        system: Option<String>,
+        /// Name shown in lists (default: the adapter's name)
+        #[arg(long)]
+        name: Option<String>,
+        /// ROM-keyed emulator preset
+        #[arg(long)]
+        preset: Option<String>,
+        /// Separate save folder (ROM-keyed presets that keep saves apart from ROMs)
+        #[arg(long)]
+        save_dir: Option<PathBuf>,
+    },
+    /// List the configured sources
+    List,
+    /// Remove a source by name or number (see `waystone source list`)
+    Remove {
+        /// The source's name or number
+        source: String,
     },
 }
 
@@ -280,6 +327,11 @@ pub fn format_plan_line(e: &PlanEntry, target_name: &str) -> String {
     )
 }
 
+/// The line a sync starts with (`SyncProgressSink::started`).
+pub fn started_line(total: usize) -> String {
+    format!("{total} item(s) to process")
+}
+
 pub fn progress_line(index: usize, total: usize, name: &str, phase: SyncPhase) -> String {
     format!(
         "[{}/{total}] {} {name}",
@@ -292,7 +344,7 @@ struct CliProgress;
 
 impl SyncProgressSink for CliProgress {
     fn started(&self, total: usize) {
-        println!("{total} item(s) to process");
+        println!("{}", started_line(total));
     }
 
     fn item(&self, index: usize, total: usize, save: &NormalizedSave, phase: SyncPhase) {
@@ -348,7 +400,10 @@ async fn run_adhoc(
 async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
     let mut cfg = config::WaystoneConfig::load()?;
     if cfg.targets.is_empty() {
-        anyhow::bail!("no targets configured -- add one in the Waystone app first");
+        anyhow::bail!(
+            "no sources configured -- add one with {} or in the Waystone app",
+            sources::ADD_SOURCE_HINT
+        );
     }
     let sel = match target_name {
         None => sync_run::Selection::All,
@@ -375,6 +430,12 @@ async fn run_planned(
 ) -> Result<()> {
     let session = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
     let backups_root = helpers::default_backups_root()?;
+    // Held until the run ends: the app or `waystone watch` must not write the same saves.
+    let _lock = if dry_run {
+        None
+    } else {
+        sync_lock_for_writing()?
+    };
     log::info!("[sync] cli run start: {sel:?} {mode:?} dry_run={dry_run}");
     let summary = tokio::task::spawn_blocking(move || -> Result<Option<SyncSummary>> {
         let dav: &dyn waystone_sync::WebDav = session.blocking.as_ref();
@@ -419,6 +480,74 @@ async fn run_planned(
     Ok(())
 }
 
+/// The shared sync lock for a writing command. Err(AnotherSyncRunning) when another Waystone
+/// process holds it; Ok(None) when it cannot be taken at all (warned, the command goes on).
+fn sync_lock_for_writing() -> Result<Option<sync_lock::SyncLock>> {
+    sync_lock::claim(&config::WaystoneConfig::config_dir()?).ok_or_else(|| {
+        log::warn!("[sync] another Waystone process is syncing; command refused");
+        sync_lock::AnotherSyncRunning.into()
+    })
+}
+
+/// `waystone source add|list|remove`: edits the sources in config.json.
+fn run_source(action: SourceCommands) -> Result<()> {
+    let cfg = config::WaystoneConfig::load()?;
+    match action {
+        SourceCommands::Add {
+            path,
+            adapter,
+            system,
+            name,
+            preset,
+            save_dir,
+        } => {
+            let add = sources::AddSource {
+                path,
+                adapter,
+                system,
+                name,
+                preset,
+                save_dir,
+            };
+            log::info!("[saves] cli source add {}", add.path.display());
+            let (next, id) = sources::add_source(&cfg, &add).inspect_err(|e| {
+                log::warn!("[saves] source add refused: {e}");
+            })?;
+            next.save().inspect_err(|e| {
+                log::warn!("[saves] saving config after source add failed: {e:#}");
+            })?;
+            log::info!("[saves] source added: #{id} {}", next.targets[id].name);
+            println!(
+                "Added source #{id}: {}",
+                sources::source_line(id, &next.targets[id])
+            );
+        }
+        SourceCommands::List => {
+            log::info!("[saves] cli source list: {} source(s)", cfg.targets.len());
+            if cfg.targets.is_empty() {
+                println!("No sources. Add one with {}.", sources::ADD_SOURCE_HINT);
+            }
+            for (id, t) in cfg.targets.iter().enumerate() {
+                println!("{}", sources::source_line(id, t));
+            }
+        }
+        SourceCommands::Remove { source } => {
+            log::info!("[saves] cli source remove {source:?}");
+            let id = sources::find_source(&cfg, &source).inspect_err(|e| {
+                log::warn!("[saves] source remove refused: {e}");
+            })?;
+            let name = cfg.targets[id].name.clone();
+            let next = sources::without_target(&cfg, id)?;
+            next.save().inspect_err(|e| {
+                log::warn!("[saves] saving config after source remove failed: {e:#}");
+            })?;
+            log::info!("[saves] source removed: #{id} {name}");
+            println!("Removed source #{id} \"{name}\"");
+        }
+    }
+    Ok(())
+}
+
 /// Parses `args` (program name first), runs the command and returns the process exit code:
 /// 0 ok (and `--help`/`--version`), 1 failure, 2 offline or a usage error.
 pub async fn run_from(args: Vec<OsString>) -> i32 {
@@ -456,7 +585,9 @@ fn exit_code_for(e: &anyhow::Error) -> i32 {
 }
 
 async fn run(cli: Cli) -> Result<()> {
-    match config::WaystoneConfig::config_dir().and_then(|d| logging::init(&d)) {
+    // watch logs to stdout too: its output is the service's journal.
+    let echo = matches!(cli.command, Commands::Watch { .. });
+    match config::WaystoneConfig::config_dir().and_then(|d| logging::init(&d, echo)) {
         Ok(p) => log::info!(
             "[app] waystone v{APP_VERSION} ({APP_TARGET}) cli start; log={}",
             p.display()
@@ -551,6 +682,10 @@ async fn run(cli: Cli) -> Result<()> {
         } => run_adhoc(dest, adapter, system, username, sync_run::RunMode::Pull).await,
 
         Commands::Sync { dry_run, target } => run_sync(dry_run, target).await,
+
+        Commands::Watch { no_keychain } => watch::run(no_keychain).await,
+
+        Commands::Source { action } => run_source(action),
 
         Commands::Logout => {
             keychain::clear_session(&keychain::OsKeychain)?;
@@ -654,6 +789,8 @@ async fn run(cli: Cli) -> Result<()> {
                         blocking: blocking_dav,
                     } = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
                     let safety_backup = cfg.safety_backup;
+                    // Held until the restore ends (see `run_planned`).
+                    let _lock = sync_lock_for_writing()?;
 
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         let saves = helpers::load_target_saves(&target)?;
@@ -732,6 +869,8 @@ async fn run(cli: Cli) -> Result<()> {
                 } => {
                     let safety_backup = cfg.safety_backup;
                     let target = cli_target(&cfg, &dest, &adapter, &system);
+                    // Held until the restore ends (see `run_planned`).
+                    let _lock = sync_lock_for_writing()?;
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         let saves = helpers::load_target_saves(&target)?;
                         if saves.is_empty() {
@@ -846,6 +985,75 @@ mod tests {
                 action: SnapshotCommands::Restore { .. }
             })
         ));
+    }
+
+    #[test]
+    fn watch_parses_with_and_without_the_keychain() {
+        assert!(matches!(
+            parse(&["watch"]),
+            Ok(Commands::Watch { no_keychain: false })
+        ));
+        assert!(matches!(
+            parse(&["watch", "--no-keychain"]),
+            Ok(Commands::Watch { no_keychain: true })
+        ));
+    }
+
+    #[test]
+    fn the_no_keychain_variable_is_read_as_a_boolean() {
+        use clap::CommandFactory;
+        let watch = Cli::command();
+        let watch = watch.find_subcommand("watch").unwrap();
+        let arg = watch
+            .get_arguments()
+            .find(|a| a.get_id() == "no_keychain")
+            .unwrap();
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("WAYSTONE_NO_KEYCHAIN"))
+        );
+        // The env value goes through the arg's value parser: fed here as an option's value.
+        let cmd = clap::Command::new("t").arg(arg.clone().action(clap::ArgAction::Set));
+        for (value, expected) in [("1", true), ("true", true), ("0", false), ("false", false)] {
+            let m = cmd
+                .clone()
+                .try_get_matches_from(["t", "--no-keychain", value])
+                .unwrap_or_else(|e| panic!("{value}: {e}"));
+            assert_eq!(m.get_one::<bool>("no_keychain"), Some(&expected), "{value}");
+        }
+    }
+
+    #[test]
+    fn source_subcommands_parse() {
+        match parse(&["source", "add", "--path", "/x"]) {
+            Ok(Commands::Source {
+                action: SourceCommands::Add { path, adapter, .. },
+            }) => {
+                assert_eq!(path, PathBuf::from("/x"));
+                assert_eq!(adapter, None);
+            }
+            _ => panic!("expected source add"),
+        }
+        match parse(&["source", "remove", "Lichii"]) {
+            Ok(Commands::Source {
+                action: SourceCommands::Remove { source },
+            }) => assert_eq!(source, "Lichii"),
+            _ => panic!("expected source remove"),
+        }
+        assert!(matches!(
+            parse(&["source", "list"]),
+            Ok(Commands::Source {
+                action: SourceCommands::List
+            })
+        ));
+    }
+
+    #[test]
+    fn another_sync_running_exits_one() {
+        assert_eq!(
+            exit_code_for(&crate::sync_lock::AnotherSyncRunning.into()),
+            1
+        );
     }
 
     #[test]
@@ -1089,6 +1297,11 @@ mod tests {
             format_plan_line(&e, "GBA"),
             "error    GBA \u{b7} Zelda / battery \u{2014} boom"
         );
+    }
+
+    #[test]
+    fn started_line_format() {
+        assert_eq!(started_line(3), "3 item(s) to process");
     }
 
     #[test]

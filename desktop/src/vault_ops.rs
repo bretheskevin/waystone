@@ -6,6 +6,11 @@ pub const VAULT_EXISTS: &str =
 
 pub const PASSPHRASE_REQUIRED: &str = "Passphrase is required.";
 
+/// Whether `e` (or one of its causes) is the "encrypted server, no passphrase given" refusal.
+pub fn is_passphrase_required(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.to_string() == PASSPHRASE_REQUIRED)
+}
+
 #[derive(Debug)]
 pub struct VaultExists;
 
@@ -141,6 +146,15 @@ mod tests {
     #[test]
     fn refusal_message_is_the_shared_constant() {
         assert_eq!(VaultExists.to_string(), VAULT_EXISTS);
+    }
+
+    #[test]
+    fn passphrase_required_is_found_under_any_context() {
+        let e = anyhow::anyhow!(PASSPHRASE_REQUIRED).context("unlocking the vault");
+        assert!(is_passphrase_required(&e));
+        assert!(!is_passphrase_required(&anyhow::anyhow!(
+            "GET /keys.json returned 401 Unauthorized"
+        )));
     }
 
     #[test]

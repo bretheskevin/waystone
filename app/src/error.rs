@@ -45,12 +45,12 @@ impl From<anyhow::Error> for CmdError {
     fn from(e: anyhow::Error) -> Self {
         use waystone_desktop::cli_session::Offline;
         use waystone_desktop::detect::NotAnEmulator;
-        use waystone_desktop::vault_ops::{PASSPHRASE_REQUIRED, VaultExists};
+        use waystone_desktop::vault_ops::{VaultExists, is_passphrase_required};
         let code = if e.downcast_ref::<NotAnEmulator>().is_some() {
             ErrorCode::Invalid
         } else if e.downcast_ref::<VaultExists>().is_some() {
             ErrorCode::VaultExists
-        } else if e.chain().any(|c| c.to_string() == PASSPHRASE_REQUIRED) {
+        } else if is_passphrase_required(&e) {
             ErrorCode::PassphraseRequired
         } else if e.downcast_ref::<Offline>().is_some() {
             ErrorCode::Offline
@@ -58,6 +58,17 @@ impl From<anyhow::Error> for CmdError {
             ErrorCode::Failed
         };
         Self::new(code, format!("{e:#}"))
+    }
+}
+
+impl From<waystone_desktop::sources::SourceError> for CmdError {
+    fn from(e: waystone_desktop::sources::SourceError) -> Self {
+        use waystone_desktop::sources::SourceError;
+        let message = e.to_string();
+        match e {
+            SourceError::NotFound(_) => Self::not_found(message),
+            SourceError::Invalid(_) => Self::invalid(message),
+        }
     }
 }
 
@@ -75,6 +86,7 @@ mod tests {
     use waystone_desktop::cli_session::Offline;
     use waystone_desktop::detect::NotAnEmulator;
     use waystone_desktop::net_status::NoInternetReason;
+    use waystone_desktop::sources::SourceError;
     use waystone_desktop::vault_ops::{PASSPHRASE_REQUIRED, VAULT_EXISTS, VaultExists};
 
     fn code_of(e: anyhow::Error) -> ErrorCode {
@@ -119,6 +131,18 @@ mod tests {
         let c = CmdError::from(e);
         assert_eq!(c.code, ErrorCode::Failed);
         assert_eq!(c.message, "fetching /keys.json: 401 Unauthorized");
+    }
+
+    #[test]
+    fn source_errors_map_to_not_found_and_invalid_with_their_message() {
+        assert_eq!(
+            CmdError::from(SourceError::NotFound(3)),
+            CmdError::not_found("No source #3.")
+        );
+        assert_eq!(
+            CmdError::from(SourceError::Invalid("Name it.".into())),
+            CmdError::invalid("Name it.")
+        );
     }
 
     #[test]

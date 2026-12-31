@@ -9,7 +9,7 @@ mod state;
 
 use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
-use waystone_desktop::config::WaystoneConfig;
+use waystone_desktop::config::{CONFIG_FILE_NAME, WaystoneConfig};
 use waystone_desktop::keychain::OsKeychain;
 use waystone_desktop::{APP_TARGET, APP_VERSION, logging};
 
@@ -165,7 +165,7 @@ fn run_gui(hidden: bool) {
             std::process::exit(1);
         }
     };
-    match logging::init(&config_dir) {
+    match logging::init(&config_dir, false) {
         Ok(p) => log::info!(
             "[app] waystone v{APP_VERSION} ({APP_TARGET}) gui start; log={}",
             p.display()
@@ -173,7 +173,7 @@ fn run_gui(hidden: bool) {
         Err(e) => eprintln!("warning: file logging disabled: {e:#}"),
     }
     log::info!("[app] gui start (hidden={hidden})");
-    let config_path = config_dir.join("config.json");
+    let config_path = config_dir.join(CONFIG_FILE_NAME);
     let config = load_config(&config_path);
     let start_at_login = config.start_at_login;
     let state = state::AppState::new(config, config_path, Arc::new(OsKeychain));
