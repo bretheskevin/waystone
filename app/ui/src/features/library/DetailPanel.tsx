@@ -64,7 +64,6 @@ export function DetailPanel({ row, target, onPrimary, onNavigate }: Props) {
           <Button
             size="lg"
             variant="outline"
-            className="bg-transparent"
             disabled={busy && action.kind !== "resolve"}
             onClick={() => onPrimary(row)}
           >
@@ -72,10 +71,10 @@ export function DetailPanel({ row, target, onPrimary, onNavigate }: Props) {
           </Button>
         )}
         <div className="flex gap-2">
-          <Button variant="outline" className="flex-1 bg-transparent" onClick={() => onNavigate(row, "history")}>
+          <Button variant="outline" className="flex-1" onClick={() => onNavigate(row, "history")}>
             History
           </Button>
-          <Button variant="outline" className="flex-1 bg-transparent" onClick={() => onNavigate(row, "snapshots")}>
+          <Button variant="outline" className="flex-1" onClick={() => onNavigate(row, "snapshots")}>
             Snapshots
           </Button>
         </div>

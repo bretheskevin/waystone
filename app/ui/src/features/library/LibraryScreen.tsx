@@ -17,7 +17,7 @@ import { DetailPanel } from "./DetailPanel";
 import { GameTile } from "./GameTile";
 import { primaryAction } from "./primaryAction";
 import { SourceFormDialog } from "./SourceFormDialog";
-import { SourceTabs } from "./SourceTabs";
+import { SourcesMenu } from "./SourcesMenu";
 import { SyncAllButton } from "./SyncAllButton";
 
 type Props = { onNavigate: (screen: Screen) => void };
@@ -36,21 +36,17 @@ export function LibraryScreen({ onNavigate }: Props) {
   const scans = useScans();
   const selected = useSelectedSave();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<number | "all">("all");
   const [form, setForm] = useState<{ open: boolean; target: Target | null }>({ open: false, target: null });
   const searchRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const allRows = useMemo(() => scanRows(scans.data), [scans.data]);
   const targetList = targets.data ?? [];
-  const activeFilter = filter !== "all" && targetList.some((t) => t.id === filter) ? filter : "all";
 
   const rows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
-    return allRows.filter(
-      (r) => (activeFilter === "all" || r.targetId === activeFilter) && (!q || r.name.toLocaleLowerCase().includes(q)),
-    );
-  }, [allRows, activeFilter, query]);
+    return q ? allRows.filter((r) => r.name.toLocaleLowerCase().includes(q)) : allRows;
+  }, [allRows, query]);
 
   // Nothing picked yet (or the pick was filtered out): the first visible tile acts as selected.
   const selectedRow = rows.find((r) => sameSave(r, selected)) ?? rows[0] ?? null;
@@ -93,7 +89,10 @@ export function LibraryScreen({ onNavigate }: Props) {
 
   const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (rows.length === 0) return;
-    const idx = Math.max(0, rows.findIndex((r) => sameSave(r, selectedRow)));
+    const idx = Math.max(
+      0,
+      rows.findIndex((r) => sameSave(r, selectedRow)),
+    );
     const cols = gridColumns(gridRef.current);
     const moves: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
     if (e.key in moves) {
@@ -107,12 +106,13 @@ export function LibraryScreen({ onNavigate }: Props) {
     }
   };
 
-  // Until the sources are known nothing is drawn: no skeleton, no source chips, no empty state.
+  // Until the sources are known nothing is drawn: no skeleton, no sources menu, no empty state.
   const sourcesKnown = targets.isSuccess;
   const noSources = sourcesKnown && targetList.length === 0;
   const loading = sourcesKnown && !noSources && scans.isPending;
+  const addSource = () => setForm({ open: true, target: null });
   const addSourceButton = (
-    <Button variant="outline" onClick={() => setForm({ open: true, target: null })}>
+    <Button variant="outline" onClick={addSource}>
       Add source
     </Button>
   );
@@ -143,12 +143,17 @@ export function LibraryScreen({ onNavigate }: Props) {
     if (rows.length === 0) {
       const q = query.trim();
       if (q) return <p className="text-muted-foreground">No games match “{q}”.</p>;
-      return <p className="text-muted-foreground">No saves found{activeFilter === "all" ? "" : " in this source"} yet.</p>;
+      return <p className="text-muted-foreground">No saves found yet.</p>;
     }
     return (
       <div ref={gridRef} onKeyDown={onGridKey} className={cn(TILE_GRID, "content-start")}>
         {rows.map((r) => (
-          <GameTile key={`${r.targetId}/${r.groupKey}`} row={r} selected={sameSave(r, selectedRow)} onSelect={() => select(r)} />
+          <GameTile
+            key={`${r.targetId}/${r.groupKey}`}
+            row={r}
+            selected={sameSave(r, selectedRow)}
+            onSelect={() => select(r)}
+          />
         ))}
       </div>
     );
@@ -170,19 +175,18 @@ export function LibraryScreen({ onNavigate }: Props) {
           />
         </label>
         <div className="flex-1" />
-        {addSourceButton}
+        {sourcesKnown && !noSources ? (
+          <SourcesMenu
+            targets={targetList}
+            rows={allRows}
+            onAdd={addSource}
+            onEdit={(t) => setForm({ open: true, target: t })}
+          />
+        ) : (
+          addSourceButton
+        )}
         <SyncAllButton disabled={noSources} />
       </PageHeader>
-
-      {sourcesKnown && !noSources && (
-        <SourceTabs
-          targets={targetList}
-          rows={allRows}
-          active={activeFilter}
-          onChange={setFilter}
-          onEdit={(t) => setForm({ open: true, target: t })}
-        />
-      )}
 
       <div className="flex min-h-0 flex-1">
         <section aria-label="Games" className="min-w-0 flex-1 overflow-y-auto px-6 py-6">

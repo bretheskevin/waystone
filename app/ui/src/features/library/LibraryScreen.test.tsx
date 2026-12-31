@@ -14,6 +14,15 @@ function renderLibrary() {
   return renderWithClient(<LibraryScreen onNavigate={() => {}} />);
 }
 
+// Through the keyboard: jsdom has no layout, so a pointer moving into a submenu closes it.
+async function chooseSourceAction(user: ReturnType<typeof userEvent.setup>, source: string, action: string) {
+  await user.click(await screen.findByRole("button", { name: "Sources" }));
+  (await screen.findByRole("menuitem", { name: new RegExp(`^${source}`) })).focus();
+  await user.keyboard("{ArrowRight}");
+  (await screen.findByRole("menuitem", { name: action })).focus();
+  await user.keyboard("{Enter}");
+}
+
 describe("LibraryScreen", () => {
   it("offers to push a save that is newer on this PC", async () => {
     const user = userEvent.setup();
@@ -127,8 +136,7 @@ describe("LibraryScreen", () => {
     mockApi.removeTarget.mockResolvedValue([target({ id: 0, name: "RetroArch" })]);
     renderLibrary();
 
-    await user.click(await screen.findByRole("button", { name: "Options for JKSV" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await chooseSourceAction(user, "JKSV", "Remove");
     await user.click(await screen.findByRole("button", { name: "Remove source" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Splatoon 3/ })).not.toBeInTheDocument());
 
@@ -153,8 +161,7 @@ describe("LibraryScreen", () => {
     mockApi.removeTarget.mockResolvedValue([target({ id: 0, name: "RetroArch" })]);
     renderLibrary();
 
-    await user.click(await screen.findByRole("button", { name: "Options for JKSV" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await chooseSourceAction(user, "JKSV", "Remove");
     await user.click(await screen.findByRole("button", { name: "Remove source" }));
     await waitFor(() => expect(mockApi.scanAll).toHaveBeenCalledTimes(2));
     // The first scan answers late, with the ids from before the removal.
@@ -192,27 +199,25 @@ describe("LibraryScreen", () => {
     mockApi.removeTarget.mockResolvedValue([target({ id: 0, name: "RetroArch" }), target({ id: 1, name: "mGBA" })]);
     renderLibrary();
 
-    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Rescan" }));
-    await user.click(await screen.findByRole("button", { name: "Options for JKSV" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await chooseSourceAction(user, "RetroArch", "Rescan");
+    await chooseSourceAction(user, "JKSV", "Remove");
     await user.click(await screen.findByRole("button", { name: "Remove source" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Options for JKSV" })).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Sources" }));
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: /^JKSV/ })).not.toBeInTheDocument());
+    await user.keyboard("{Escape}");
     // RetroArch's rescan answers late, under the id mGBA holds since the removal.
     answerRescan(scan([row({ targetId: 1, groupKey: "gba/GS", name: "Golden Sun" })]));
 
     await waitFor(() => expect(mockApi.scanAll).toHaveBeenCalledTimes(2));
-    await user.click(await screen.findByRole("tab", { name: /mGBA/ }));
     expect(await screen.findByRole("button", { name: /Metroid Fusion/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Golden Sun/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Golden Sun/ })).toHaveLength(1);
   });
 
   it("pushes one source from its menu", async () => {
     const user = userEvent.setup();
     renderLibrary();
 
-    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Push" }));
+    await chooseSourceAction(user, "RetroArch", "Push");
 
     expect(mockApi.startSync).toHaveBeenCalledWith({ kind: "target", id: 1 }, "push");
   });
@@ -222,8 +227,7 @@ describe("LibraryScreen", () => {
     mockApi.listTargets.mockResolvedValue([target({ preset: null, saveDir: null })]);
     renderLibrary();
 
-    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await chooseSourceAction(user, "RetroArch", "Edit");
     await user.click(await screen.findByRole("button", { name: "Save source" }));
 
     await waitFor(() =>
@@ -241,8 +245,7 @@ describe("LibraryScreen", () => {
     });
     renderLibrary();
 
-    await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await chooseSourceAction(user, "RetroArch", "Edit");
     await user.click(await screen.findByRole("combobox", { name: "Save layout" }));
     await user.click(await screen.findByRole("option", { name: "mGBA" }));
     expect(screen.getByRole("combobox", { name: "System" })).toHaveTextContent("Game Boy Advance");
