@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { catalog, detected, mockApi, resetApi, target } from "@/test/api-mock";
+import { catalog, detected, foundLayout, mockApi, resetApi, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
-import type { SourceCatalog } from "@/lib/types";
+import type { FolderLayout, SourceCatalog } from "@/lib/types";
 import { SourceFormDialog } from "./SourceFormDialog";
 
 vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule);
@@ -19,6 +19,13 @@ const melonDS = detected(
   { emulator: "melonds", emulatorLabel: "melonDS", origin: "default", originLabel: "Default location", configPath: null },
   { name: "melonDS", path: "/home/player/roms/nds", preset: "melonds", saveDir: null },
 );
+
+// Browses `folder`; `layout`: what reading it returns (unset: the mock as it stands).
+async function browseTo(dialog: HTMLElement, folder: string, layout?: FolderLayout) {
+  mockApi.pickFolder.mockResolvedValue(folder);
+  if (layout) mockApi.detectFolderLayout.mockResolvedValue(layout);
+  await userEvent.setup().click((await within(dialog).findAllByRole("button", { name: "Browse" }))[0]);
+}
 
 function renderAdd() {
   renderWithClient(<SourceFormDialog open target={null} onOpenChange={() => {}} />);
@@ -183,6 +190,180 @@ describe("SourceFormDialog", () => {
         expect.objectContaining({ preset: "melonds", saveDir: "/home/player/melon-saves" }),
       ),
     );
+  });
+
+  describe("folder layout", () => {
+    it("has no save layout to pick", async () => {
+      const dialog = await renderAdd();
+
+      await within(dialog).findByLabelText("Folder");
+      expect(within(dialog).queryByRole("combobox", { name: "Save layout" })).not.toBeInTheDocument();
+    });
+
+    it("says what a browsed folder holds and adds it with that layout", async () => {
+      const user = userEvent.setup();
+      const dialog = await renderAdd();
+      await user.type(await within(dialog).findByLabelText("Name"), "Switch");
+
+      await browseTo(dialog, "/media/sd/JKSV", foundLayout("jksv", ["switch"]));
+
+      expect(await within(dialog).findByText("JKSV saves for Switch")).toBeInTheDocument();
+      expect(mockApi.detectFolderLayout).toHaveBeenCalledWith("/media/sd/JKSV");
+      expect(within(dialog).queryByRole("combobox", { name: "System" })).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+      await waitFor(() =>
+        expect(mockApi.upsertTarget).toHaveBeenCalledWith(
+          null,
+          expect.objectContaining({ path: "/media/sd/JKSV", adapter: "jksv", system: "switch" }),
+        ),
+      );
+    });
+
+    it("narrows the system to those the folder can hold, best guess first", async () => {
+      const user = userEvent.setup();
+      const dialog = await renderAdd();
+
+      await browseTo(dialog, "/home/player/mgba", foundLayout("mgba", ["gba", "gbc", "gb"]));
+
+      const system = await within(dialog).findByRole("combobox", { name: "System" });
+      expect(system).toHaveTextContent("Game Boy Advance");
+      expect(within(dialog).getByText("mGBA saves")).toBeInTheDocument();
+      await user.click(system);
+      const options = await screen.findAllByRole("option");
+      expect(options.map((o) => o.textContent)).toEqual(["Game Boy Advance", "Game Boy Color", "Game Boy"]);
+    });
+
+    it("holds the submit while the folder is being read", async () => {
+      const dialog = await renderAdd();
+      mockApi.detectFolderLayout.mockReturnValue(new Promise<FolderLayout>(() => {}));
+
+      await browseTo(dialog, "/media/sd/JKSV");
+
+      expect(await within(dialog).findByText("Looking at this folder…")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
+    it("refuses an empty folder", async () => {
+      const dialog = await renderAdd();
+
+      await browseTo(dialog, "/media/sd", { kind: "empty" });
+
+      expect(
+        await within(dialog).findByText("No saves or ROMs found in this folder. Choose the folder that holds them."),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
+    it("refuses a folder that can't be opened", async () => {
+      const dialog = await renderAdd();
+
+      await browseTo(dialog, "/root/saves", { kind: "unreadable", error: "Permission denied" });
+
+      expect(await within(dialog).findByText("Waystone can't open this folder: Permission denied")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
+    it("refuses a folder that doesn't exist", async () => {
+      const dialog = await renderAdd();
+
+      await browseTo(dialog, "/gone", { kind: "missing" });
+
+      expect(await within(dialog).findByText("Waystone can't find this folder.")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
+    it("says when checking the folder failed", async () => {
+      const dialog = await renderAdd();
+      mockApi.detectFolderLayout.mockRejectedValue({ code: "failed", message: "task panicked" });
+
+      await browseTo(dialog, "/roms");
+
+      expect(await within(dialog).findByText("Checking this folder failed. task panicked")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
+    it("picks no emulator for a ROM folder whose saves sit beside the ROMs, unless the user chose one", async () => {
+      const user = userEvent.setup();
+      mockApi.detectSources.mockResolvedValue([detected()]);
+      const dialog = await renderAdd();
+      await user.click(await within(dialog).findByRole("button", { name: /RetroArch/ }));
+      const emulator = () => within(dialog).getByRole("combobox", { name: "Emulator" });
+      expect(emulator()).toHaveTextContent("RetroArch");
+
+      await browseTo(dialog, "/home/player/roms", foundLayout("rom_keyed", [], true));
+
+      expect(await within(dialog).findByText("ROM folder, saves next to the ROMs")).toBeInTheDocument();
+      expect(emulator()).toHaveTextContent("None, saves next to the ROMs");
+
+      await user.click(emulator());
+      await user.click(await screen.findByRole("option", { name: "RetroArch" }));
+      await browseTo(dialog, "/home/player/roms");
+
+      await waitFor(() => expect(mockApi.detectFolderLayout).toHaveBeenCalledTimes(2));
+      expect(await within(dialog).findByText("ROM folder, saves next to the ROMs")).toBeInTheDocument();
+      expect(emulator()).toHaveTextContent("RetroArch");
+    });
+
+    it("reads a folder browsed again, whose contents may have changed", async () => {
+      const dialog = await renderAdd();
+      await browseTo(dialog, "/media/sd/JKSV", { kind: "empty" });
+      expect(
+        await within(dialog).findByText("No saves or ROMs found in this folder. Choose the folder that holds them."),
+      ).toBeInTheDocument();
+
+      await browseTo(dialog, "/media/sd/JKSV", foundLayout("jksv", ["switch"]));
+
+      expect(await within(dialog).findByText("JKSV saves for Switch")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeEnabled();
+      expect(mockApi.detectFolderLayout).toHaveBeenCalledTimes(2);
+    });
+
+    it("looks at a typed folder once typing stops, not at each key", async () => {
+      const user = userEvent.setup();
+      mockApi.detectFolderLayout.mockResolvedValue(foundLayout("jksv", ["switch"]));
+      const dialog = await renderAdd();
+
+      await user.type(await within(dialog).findByLabelText("Folder"), "/sd/JKSV");
+
+      expect(await within(dialog).findByText("JKSV saves for Switch")).toBeInTheDocument();
+      expect(mockApi.detectFolderLayout).toHaveBeenCalledTimes(1);
+      expect(mockApi.detectFolderLayout).toHaveBeenCalledWith("/sd/JKSV");
+    });
+
+    it("says nothing about a cleared folder and holds the submit", async () => {
+      const user = userEvent.setup();
+      mockApi.detectFolderLayout.mockResolvedValue(foundLayout("jksv", ["switch"]));
+      const dialog = await renderAdd();
+      const folder = await within(dialog).findByLabelText("Folder");
+      await user.type(folder, "/sd/JKSV");
+      expect(await within(dialog).findByText("JKSV saves for Switch")).toBeInTheDocument();
+
+      await user.clear(folder);
+
+      expect(within(dialog).queryByText("JKSV saves for Switch")).not.toBeInTheDocument();
+      expect(within(dialog).queryByText("Looking at this folder…")).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
+    });
+
+    it("keeps an emulator proposal's layout, even on another of its ROM folders", async () => {
+      const user = userEvent.setup();
+      mockApi.detectSources.mockResolvedValue([detected({ romFolders: ["/home/player/roms", "/media/games/gba"] })]);
+      const dialog = await renderAdd();
+
+      await user.click(await within(dialog).findByRole("button", { name: /RetroArch/ }));
+      expect(within(dialog).getByText("ROM folder")).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "/media/games/gba" }));
+      await user.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+      await waitFor(() =>
+        expect(mockApi.upsertTarget).toHaveBeenCalledWith(
+          null,
+          expect.objectContaining({ adapter: "rom_keyed", preset: "retroarch", path: "/media/games/gba" }),
+        ),
+      );
+      expect(mockApi.detectFolderLayout).not.toHaveBeenCalled();
+    });
   });
 
   it("offers no detection when a source is edited", async () => {

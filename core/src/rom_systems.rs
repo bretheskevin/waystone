@@ -131,7 +131,7 @@ pub fn file_stem(file_name: &str) -> &str {
     }
 }
 
-fn extension(file_name: &str) -> Option<&str> {
+pub(crate) fn extension(file_name: &str) -> Option<&str> {
     match file_name.rfind('.') {
         Some(i) if i > 0 && i + 1 < file_name.len() => Some(&file_name[i + 1..]),
         _ => None,

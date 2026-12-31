@@ -44,9 +44,10 @@ export default async function scenario(rec, ctx) {
   await rec.caption('2 · Add a source', 'The folder where JKSV dumps the Switch saves, typed in');
   await rec.type({ label: 'Name' }, 'Switch (JKSV)');
   await rec.type({ label: 'Folder' }, folder, { delayMs: 20 });
-  const layout = await rec.text({ css: '[role=dialog] [role=combobox]' });
-  if (!layout.includes('JKSV (Switch)')) throw new FeatureMismatch(`save layout "${layout}", expected the default "JKSV (Switch)"`);
-  await rec.highlight({ css: '[role=dialog] [role=combobox]' }, 'neutral');
+  // The layout is read from the folder once typing stops: the hint under Folder names it.
+  await rec.waitFor({ text: 'JKSV saves for Switch' }, { timeout: 10000 })
+    .catch(() => { throw new FeatureMismatch('no "JKSV saves for Switch" hint under the folder'); });
+  await rec.highlight({ text: 'JKSV saves for Switch' }, 'neutral');
   await rec.scene('source-form', { minMs: 3500 });
   await rec.clearHighlights();
   await rec.click({ css: '[role=dialog] button[type=submit]' });

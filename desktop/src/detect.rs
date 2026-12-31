@@ -5,9 +5,11 @@
 
 use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
-use crate::model::{DetectedSource, TargetInput, target_from_input};
+use crate::model::{DetectedSource, FolderLayout, TargetInput, system_names, target_from_input};
 use anyhow::{Context, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::fs::ReadDir;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::lichii::LEGACY_ROOT as LICHII_LEGACY_ROOT;
 use waystone_core::emulators::{
@@ -15,6 +17,7 @@ use waystone_core::emulators::{
     dir_name, executable_candidates, file_name, install_candidates, lpl_content_paths,
     parse_melonds_ini, parse_melonds_toml, parse_mgba_config, recognize_executable, rom_folders,
 };
+use waystone_core::folder_detect::{MAX_DEPTH as FOLDER_MAX_DEPTH, detect_layout};
 use waystone_core::model::{RawFile, RawTree, SaveKind, SystemId};
 use waystone_core::retroarch::{DesktopDirs, SaveRoot, desktop_default_dirs, parse_desktop_layout};
 use waystone_core::rom_systems::rom_system_for_file;
@@ -198,6 +201,122 @@ fn detect_from_executable_in(
         config,
         notes,
     ))
+}
+
+/// What `path` holds, from a bounded walk of its names (nothing read).
+pub fn detect_folder_layout(path: &Path) -> FolderLayout {
+    let shown = path.display();
+    log::info!("[detect] folder layout {shown}: start");
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            log::info!("[detect] folder layout {shown}: missing (not a folder)");
+            return FolderLayout::Missing;
+        }
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            log::info!("[detect] folder layout {shown}: missing ({e})");
+            return FolderLayout::Missing;
+        }
+        Err(e) => {
+            log::warn!("[detect] folder layout {shown}: failed (err={e})");
+            return FolderLayout::Unreadable {
+                error: e.to_string(),
+            };
+        }
+    }
+    let listing = match FolderListing::walk(path) {
+        Ok(l) => l,
+        Err(e) => {
+            log::warn!("[detect] folder layout {shown}: failed (err={e})");
+            return FolderLayout::Unreadable {
+                error: e.to_string(),
+            };
+        }
+    };
+    let entries = listing.files.len() + listing.dirs.len();
+    match detect_layout(&listing.files, &listing.dirs) {
+        Some(g) => {
+            let systems = system_names(&g.systems);
+            log::info!(
+                "[detect] folder layout {shown}: detected adapter={} systems=[{}] beside_roms={} \
+                 (entries={entries}, capped={})",
+                g.adapter,
+                systems.join(","),
+                g.saves_beside_roms,
+                listing.capped
+            );
+            FolderLayout::Detected {
+                adapter: g.adapter.to_string(),
+                systems,
+                saves_beside_roms: g.saves_beside_roms,
+            }
+        }
+        None => {
+            log::info!(
+                "[detect] folder layout {shown}: empty (entries={entries}, capped={})",
+                listing.capped
+            );
+            FolderLayout::Empty
+        }
+    }
+}
+
+/// Most entries a folder-layout walk lists before it stops.
+const FOLDER_WALK_MAX_ENTRIES: usize = 20_000;
+
+/// Files and dirs under a folder, relative and `/`-separated, down to [`FOLDER_MAX_DEPTH`].
+#[derive(Default)]
+struct FolderListing {
+    files: Vec<String>,
+    dirs: Vec<String>,
+    capped: bool,
+}
+
+impl FolderListing {
+    /// Err only when `root` itself cannot be listed; a nested dir that fails is skipped. Symlinked
+    /// dirs are not followed. A dir is opened only when its turn comes, so one handle is open at a
+    /// time whatever the number of subdirs. Breadth first: a capped walk still has every shallow
+    /// level, where the layout rules look (`_nds/TWiLightMenu`, `nand/user/save`, title dirs).
+    fn walk(root: &Path) -> std::io::Result<Self> {
+        let mut out = Self::default();
+        let mut subdirs = VecDeque::new();
+        let mut next = Some((std::fs::read_dir(root)?, String::new(), 1));
+        while let Some((rd, prefix, depth)) = next.take() {
+            for entry in rd.flatten() {
+                if out.files.len() + out.dirs.len() >= FOLDER_WALK_MAX_ENTRIES {
+                    out.capped = true;
+                    return Ok(out);
+                }
+                let rel = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    if depth < FOLDER_MAX_DEPTH {
+                        subdirs.push_back((entry.path(), format!("{rel}/"), depth + 1));
+                    }
+                    out.dirs.push(rel);
+                } else if kind.is_file() || entry.path().is_file() {
+                    out.files.push(rel);
+                }
+            }
+            next = Self::open_next(&mut subdirs);
+        }
+        Ok(out)
+    }
+
+    /// The next of `subdirs` that opens; those that fail are logged and skipped.
+    fn open_next(
+        subdirs: &mut VecDeque<(PathBuf, String, usize)>,
+    ) -> Option<(ReadDir, String, usize)> {
+        while let Some((dir, prefix, depth)) = subdirs.pop_front() {
+            match std::fs::read_dir(&dir) {
+                Ok(rd) => return Some((rd, prefix, depth)),
+                Err(e) => log::warn!("[detect] list {} failed, skipped: {e}", dir.display()),
+            }
+        }
+        None
+    }
 }
 
 /// Names in `dir` (dirs suffixed `/`), plus the entries of its [`SIBLING_SUBDIRS`].
@@ -1503,5 +1622,136 @@ mod tests {
             SystemId::Gb
         );
         assert_eq!(mgba_system(&v(&["/r/a.gba", "/r/b.gbc"])), SystemId::Gba);
+    }
+
+    fn detected(adapter: &str, systems: &[&str], beside: bool) -> FolderLayout {
+        FolderLayout::Detected {
+            adapter: adapter.into(),
+            systems: systems.iter().map(|s| s.to_string()).collect(),
+            saves_beside_roms: beside,
+        }
+    }
+
+    #[test]
+    fn folder_layout_missing_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            detect_folder_layout(&tmp.path().join("nope")),
+            FolderLayout::Missing
+        );
+    }
+
+    #[test]
+    fn folder_layout_file_path_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("x.gba");
+        write(&f, b"rom");
+        assert_eq!(detect_folder_layout(&f), FolderLayout::Missing);
+    }
+
+    #[test]
+    fn folder_layout_empty_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(detect_folder_layout(tmp.path()), FolderLayout::Empty);
+    }
+
+    #[test]
+    fn folder_layout_jksv() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("Game/main/save.dat"), b"s");
+        assert_eq!(
+            detect_folder_layout(tmp.path()),
+            detected("jksv", &["switch"], false)
+        );
+    }
+
+    #[test]
+    fn folder_layout_lichii_from_empty_save_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("nand/user/save")).unwrap();
+        assert_eq!(
+            detect_folder_layout(tmp.path()),
+            detected("lichii", &["switch"], false)
+        );
+    }
+
+    #[test]
+    fn folder_layout_rom_folder_with_save_beside() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("Game.gba"), b"rom");
+        write(&tmp.path().join("Game.sav"), b"sav");
+        assert_eq!(
+            detect_folder_layout(tmp.path()),
+            detected("rom_keyed", &[], true)
+        );
+    }
+
+    #[test]
+    fn folder_layout_ignores_entries_deeper_than_max_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("a/b/c/d/e/x.gba"), b"rom");
+        assert_eq!(detect_folder_layout(tmp.path()), FolderLayout::Empty);
+    }
+
+    #[test]
+    fn folder_listing_walks_every_subdir() {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..300 {
+            write(&tmp.path().join(format!("Game {i}/main/save.dat")), b"s");
+        }
+        let listing = FolderListing::walk(tmp.path()).unwrap();
+        assert_eq!(listing.files.len(), 300);
+        assert_eq!(listing.dirs.len(), 600);
+        assert!(!listing.capped);
+    }
+
+    #[test]
+    fn folder_listing_lists_shallow_levels_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        for deep in ["a/b/c", "z/y/x"] {
+            std::fs::create_dir_all(tmp.path().join(deep)).unwrap();
+        }
+        let listing = FolderListing::walk(tmp.path()).unwrap();
+        let depths: Vec<usize> = listing.dirs.iter().map(|d| d.split('/').count()).collect();
+        assert!(depths.is_sorted(), "{:?}", listing.dirs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_layout_unlistable_folder_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads any folder: nothing to check there.
+        let listable = std::fs::read_dir(&locked).is_ok();
+        let found = detect_folder_layout(&locked);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !listable {
+            assert!(
+                matches!(found, FolderLayout::Unreadable { .. }),
+                "{found:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_layout_under_an_unsearchable_folder_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        std::fs::create_dir_all(locked.join("saves")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let searchable = std::fs::metadata(locked.join("saves")).is_ok();
+        let found = detect_folder_layout(&locked.join("saves"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !searchable {
+            assert!(
+                matches!(found, FolderLayout::Unreadable { .. }),
+                "{found:?}"
+            );
+        }
     }
 }

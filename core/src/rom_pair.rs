@@ -41,7 +41,7 @@ fn is_internal(path: &str) -> bool {
 }
 
 // TWiLight Menu++ hides dot entries (fileBrowse.cpp): AppleDouble `._*`, `.DS_Store`, `.Trashes/`.
-fn is_hidden(path: &str) -> bool {
+pub(crate) fn is_hidden(path: &str) -> bool {
     path.split('/').any(|c| c.starts_with('.'))
 }
 

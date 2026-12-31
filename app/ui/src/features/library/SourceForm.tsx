@@ -8,13 +8,16 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
+import { describeLayout, folderRefusal, seedSystems } from "@/lib/layouts";
 import { reportRejection } from "@/lib/notify";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
 import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
 import { DetectedNote } from "./DetectedNote";
-import { FolderField } from "./FolderField";
+import { FolderField, type FolderChange } from "./FolderField";
 import { RomFolderChoices } from "./RomFolderChoices";
+import { useFolderLayout } from "./useFolderLayout";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
@@ -33,23 +36,46 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const seed = initial?.target ?? target;
   const [name, setName] = useState(seed?.name ?? "");
   const [path, setPath] = useState(seed?.path ?? "");
-  const [adapter, setAdapter] = useState(seed?.adapter ?? catalog.adapters[0]?.id ?? "");
-  // A ROM folder has no system (""): switching it to a layout that needs one starts on the first.
-  const [system, setSystem] = useState(seed?.system || catalog.systems[0] || "");
-  const [preset, setPreset] = useState(seed?.preset ?? NO_PRESET);
+  const [system, setSystem] = useState(seed?.system ?? "");
+  // null until the user picks an emulator.
+  const [chosenPreset, setChosenPreset] = useState<string | null>(null);
   const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);
+  // The seed's layout holds until the user types or browses another folder.
+  const { check, found, changed, keepSeed } = useFolderLayout(path);
 
+  const adapter = found?.adapter ?? seed?.adapter ?? catalog.adapters[0]?.id ?? "";
   const info = catalog.adapters.find((a) => a.id === adapter);
+  const systems = found ? found.systems : seedSystems(info, seed?.system);
+  const effectiveSystem = systems.includes(system) ? system : (systems[0] ?? "");
+  const preset = chosenPreset ?? (found?.savesBesideRoms ? NO_PRESET : (seed?.preset ?? NO_PRESET));
   const usesPresets = !!info?.usesPresets;
   const presetInfo = usesPresets ? catalog.presets.find((p) => p.id === preset) : undefined;
-  const showSystem = !!info && info.needsSystem && !info.fixedSystem;
-  const adapterOptions = catalog.adapters.map((a) => ({ value: a.id, label: a.label }));
-  const systemOptions = catalog.systems.map((s) => ({ value: s, label: systemLabel(s) }));
+  const systemOptions = systems.map((s) => ({ value: s, label: systemLabel(s) }));
   const presetOptions = [
     { value: NO_PRESET, label: "None, saves next to the ROMs" },
     ...catalog.presets.map((p) => ({ value: p.id, label: p.label })),
   ];
+  const describe = (savesBesideRoms: boolean) =>
+    describeLayout(adapter, systems.length === 1 ? systems[0] : null, savesBesideRoms, info?.label);
+
+  const folderNote = (): { hint?: string; error?: string } => {
+    switch (check.state) {
+      case "seed":
+        return { hint: seed ? describe(preset === NO_PRESET) : undefined };
+      case "blank":
+        return {};
+      case "reading":
+        return { hint: "Looking at this folder…" };
+      case "failed":
+        return { error: `Checking this folder failed. ${errorMessage(check.error)}` };
+      case "refused":
+        return { error: folderRefusal(check.layout) };
+      case "detected":
+        return { hint: describe(check.layout.savesBesideRoms) };
+    }
+  };
+  const note = folderNote();
 
   const save = useMutation({
     mutationFn: (input: TargetInput) => api.upsertTarget(target?.id ?? null, input),
@@ -66,11 +92,21 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   });
 
   // An emulator saving next to its ROMs has the ROM folder as save folder: it moves along.
+  // It is one of the proposal's own folders: its layout holds.
   const pickRomFolder = (folder: string) => {
     logUi("info", "detect: picked another ROM folder");
     if (saveDir && saveDir === path) setSaveDir(folder);
     setPath(folder);
+    keepSeed();
   };
+
+  const changeFolder = (value: string, how: FolderChange) => {
+    setPath(value);
+    changed(value, how);
+  };
+
+  const folderReady = check.state === "seed" || check.state === "detected";
+  const blocked = !path.trim() || !folderReady;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -79,7 +115,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       name: name.trim(),
       path: path.trim(),
       adapter,
-      system: showSystem ? system : "",
+      system: effectiveSystem,
       preset: presetInfo?.id ?? null,
       saveDir: presetInfo ? saveDir.trim() || null : null,
     });
@@ -91,19 +127,23 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       <Field id={`${id}-name`} label="Name">
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
-      <FolderField id={`${id}-path`} label="Folder" value={path} onChange={setPath} />
+      <FolderField
+        id={`${id}-path`}
+        label="Folder"
+        value={path}
+        onChange={changeFolder}
+        hint={note.hint}
+        error={note.error}
+      />
       {initial && <RomFolderChoices folders={initial.romFolders} selected={path} onSelect={pickRomFolder} />}
-      <Field id={`${id}-adapter`} label="Save layout">
-        <OptionSelect id={`${id}-adapter`} value={adapter} onChange={setAdapter} options={adapterOptions} />
-      </Field>
-      {showSystem && (
+      {systems.length > 1 && (
         <Field id={`${id}-system`} label="System">
-          <OptionSelect id={`${id}-system`} value={system} onChange={setSystem} options={systemOptions} />
+          <OptionSelect id={`${id}-system`} value={effectiveSystem} onChange={setSystem} options={systemOptions} />
         </Field>
       )}
       {usesPresets && (
         <Field id={`${id}-preset`} label="Emulator">
-          <OptionSelect id={`${id}-preset`} value={preset} onChange={setPreset} options={presetOptions} />
+          <OptionSelect id={`${id}-preset`} value={preset} onChange={setChosenPreset} options={presetOptions} />
         </Field>
       )}
       {presetInfo && (
@@ -121,7 +161,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" disabled={blocked || save.isPending}>
           {target ? "Save source" : "Add source"}
         </Button>
       </DialogFooter>

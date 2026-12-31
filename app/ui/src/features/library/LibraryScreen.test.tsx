@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { catalog, detected, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
+import { catalog, detected, foundLayout, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import type { TargetScan } from "@/lib/types";
 import { LibraryScreen } from "./LibraryScreen";
@@ -246,24 +246,36 @@ describe("LibraryScreen", () => {
     );
   });
 
-  it("gives a ROM folder switched to a layout that needs a system the first system", async () => {
+  it("keeps an edited source's layout until another folder is typed, then reads that folder", async () => {
     const user = userEvent.setup();
     mockApi.listTargets.mockResolvedValue([target({ system: "", preset: null, saveDir: null })]);
     mockApi.sourceCatalog.mockResolvedValue({
       ...catalog,
-      adapters: [...catalog.adapters, { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false }],
-      systems: ["gba", "gb"],
+      adapters: [
+        ...catalog.adapters,
+        { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false, systems: ["gba", "gbc", "gb"] },
+      ],
     });
+    mockApi.detectFolderLayout.mockResolvedValue(foundLayout("mgba", ["gba", "gbc", "gb"]));
     renderLibrary();
 
     await chooseSourceAction(user, "RetroArch", "Edit");
-    await user.click(await screen.findByRole("combobox", { name: "Save layout" }));
-    await user.click(await screen.findByRole("option", { name: "mGBA" }));
-    expect(screen.getByRole("combobox", { name: "System" })).toHaveTextContent("Game Boy Advance");
-    await user.click(screen.getByRole("button", { name: "Save source" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("ROM folder, saves next to the ROMs")).toBeInTheDocument();
+    expect(mockApi.detectFolderLayout).not.toHaveBeenCalled();
 
+    const folder = within(dialog).getByLabelText("Folder");
+    await user.clear(folder);
+    await user.type(folder, "/home/player/mgba");
+    expect(await within(dialog).findByRole("combobox", { name: "System" })).toHaveTextContent("Game Boy Advance");
+    await user.click(within(dialog).getByRole("button", { name: "Save source" }));
+
+    expect(mockApi.detectFolderLayout).toHaveBeenCalledTimes(1);
     await waitFor(() =>
-      expect(mockApi.upsertTarget).toHaveBeenCalledWith(1, expect.objectContaining({ adapter: "mgba", system: "gba" })),
+      expect(mockApi.upsertTarget).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ path: "/home/player/mgba", adapter: "mgba", system: "gba" }),
+      ),
     );
   });
 
