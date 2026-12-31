@@ -1,6 +1,7 @@
 //! Waystone desktop: UI-agnostic sync actions, DTOs and the CLI, shared by the desktop shells.
 
 pub mod actions;
+pub mod auto_sync;
 pub mod cli;
 pub mod cli_session;
 pub mod config;
@@ -14,6 +15,8 @@ mod pipeline;
 pub mod presets;
 pub mod save_io;
 pub mod settings;
+pub mod sources;
+pub mod sync_lock;
 pub mod sync_run;
 pub mod vault_ops;
 pub mod webdav;

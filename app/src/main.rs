@@ -165,7 +165,7 @@ fn run_gui(hidden: bool) {
             std::process::exit(1);
         }
     };
-    match logging::init(&config_dir) {
+    match logging::init(&config_dir, false) {
         Ok(p) => log::info!(
             "[app] waystone v{APP_VERSION} ({APP_TARGET}) gui start; log={}",
             p.display()

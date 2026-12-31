@@ -55,7 +55,22 @@ impl RotatingFile {
     }
 }
 
-struct FileLogger(Mutex<RotatingFile>);
+struct FileLogger {
+    file: Mutex<RotatingFile>,
+    /// Also print each line to stdout (`waystone watch`, whose journal is its output).
+    echo: bool,
+}
+
+impl FileLogger {
+    fn emit(&self, line: &str, console: &mut dyn Write) {
+        if let Ok(mut f) = self.file.lock() {
+            let _ = f.write_line(line);
+        }
+        if self.echo {
+            let _ = writeln!(console, "{line}");
+        }
+    }
+}
 
 impl log::Log for FileLogger {
     fn enabled(&self, m: &log::Metadata) -> bool {
@@ -72,21 +87,23 @@ impl log::Log for FileLogger {
             r.level(),
             r.args()
         );
-        if let Ok(mut f) = self.0.lock() {
-            let _ = f.write_line(&line);
-        }
+        self.emit(&line, &mut std::io::stdout().lock());
     }
 
     fn flush(&self) {}
 }
 
-/// Installs the process logger writing `<dir>/waystone.log`; returns its path.
-pub fn init(dir: &Path) -> anyhow::Result<PathBuf> {
+/// Installs the process logger writing `<dir>/waystone.log` (and stdout too when `echo`);
+/// returns its path.
+pub fn init(dir: &Path, echo: bool) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(LOG_FILE_NAME);
     let file = RotatingFile::open(&path, LOG_MAX_BYTES)?;
-    log::set_logger(Box::leak(Box::new(FileLogger(Mutex::new(file)))))
-        .map_err(|e| anyhow::anyhow!("logger already installed: {e}"))?;
+    log::set_logger(Box::leak(Box::new(FileLogger {
+        file: Mutex::new(file),
+        echo,
+    })))
+    .map_err(|e| anyhow::anyhow!("logger already installed: {e}"))?;
     log::set_max_level(log::LevelFilter::Info);
     Ok(path)
 }
@@ -121,5 +138,37 @@ mod tests {
         f.write_line("next").unwrap();
         assert!(dir.path().join("waystone.log.old").exists());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "next\n");
+    }
+
+    fn logger(dir: &Path, echo: bool) -> FileLogger {
+        let file = RotatingFile::open(&dir.join(LOG_FILE_NAME), LOG_MAX_BYTES).unwrap();
+        FileLogger {
+            file: Mutex::new(file),
+            echo,
+        }
+    }
+
+    #[test]
+    fn echo_copies_each_line_to_the_console_as_well() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut console = Vec::new();
+        logger(dir.path(), true).emit("[sync] hello", &mut console);
+        assert_eq!(String::from_utf8(console).unwrap(), "[sync] hello\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(LOG_FILE_NAME)).unwrap(),
+            "[sync] hello\n"
+        );
+    }
+
+    #[test]
+    fn without_echo_lines_only_reach_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut console = Vec::new();
+        logger(dir.path(), false).emit("[sync] quiet", &mut console);
+        assert!(console.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(LOG_FILE_NAME)).unwrap(),
+            "[sync] quiet\n"
+        );
     }
 }

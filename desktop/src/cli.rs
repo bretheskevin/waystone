@@ -456,7 +456,7 @@ fn exit_code_for(e: &anyhow::Error) -> i32 {
 }
 
 async fn run(cli: Cli) -> Result<()> {
-    match config::WaystoneConfig::config_dir().and_then(|d| logging::init(&d)) {
+    match config::WaystoneConfig::config_dir().and_then(|d| logging::init(&d, false)) {
         Ok(p) => log::info!(
             "[app] waystone v{APP_VERSION} ({APP_TARGET}) cli start; log={}",
             p.display()

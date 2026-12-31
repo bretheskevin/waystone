@@ -81,3 +81,11 @@
   closing it hides to the tray only while auto sync is on (`main.rs` `on_window_event`).
   `commands::restore_into` (behind `AppState::restore_lock`) is the one keychain restore path;
   `forget_session` takes the same lock, so a logout never races a background restore.
+- The UI-agnostic auto sync engine lives in `desktop/src/auto_sync.rs` (`AutoSync::run` generic
+  over `AutoSyncHost`: the shell gives session, busy claim, sink, `finished`, `notice`); the
+  watcher callback holds a `Weak<AutoSync>` (no cycle). The host's `Session` type is dropped
+  inside the async runner, so it must drop `SessionCreds` off the runtime (GUI: `HeldSession`).
+  `desktop::sync_lock` is the cross-process sync lock (`<config dir>/sync.lock`, std
+  `File::try_lock`, flock on Linux: two opens in the same process also conflict), held per run
+  by every writing operation. `desktop::sources` holds the source list edits shared by the app
+  and `waystone source` (`add_source` auto-detects the adapter via `detect_folder_layout`).
