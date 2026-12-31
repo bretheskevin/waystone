@@ -57,7 +57,7 @@ impl From<hex::FromHexError> for CryptoError {
 }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), CryptoError> {
-    getrandom::getrandom(buf).map_err(|_| CryptoError::Rng)
+    getrandom::fill(buf).map_err(|_| CryptoError::Rng)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,22 +415,23 @@ impl Drop for Vault {
 
 #[cfg(any(feature = "switch", feature = "3ds"))]
 mod console_entropy {
-    use getrandom::register_custom_getrandom;
-
-    fn nx_entropy(buf: &mut [u8]) -> Result<(), getrandom::Error> {
+    // Called by getrandom's "custom" backend, selected per target in .cargo/config.toml.
+    #[unsafe(no_mangle)]
+    unsafe extern "Rust" fn __getrandom_v03_custom(
+        dest: *mut u8,
+        len: usize,
+    ) -> Result<(), getrandom::Error> {
         unsafe extern "C" {
             fn nx_getrandom(buf: *mut u8, len: usize);
         }
         // SAFETY: nx_getrandom is provided by the C++ libnx link step and
-        // writes exactly `len` random bytes to `buf`. The pointer and length
-        // come from a valid mutable slice.
+        // writes exactly `len` random bytes to `dest`. getrandom passes a
+        // pointer and length that come from a valid mutable slice.
         unsafe {
-            nx_getrandom(buf.as_mut_ptr(), buf.len());
+            nx_getrandom(dest, len);
         }
         Ok(())
     }
-
-    register_custom_getrandom!(nx_entropy);
 }
 
 #[cfg(test)]
