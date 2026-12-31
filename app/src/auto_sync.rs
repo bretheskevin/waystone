@@ -40,6 +40,10 @@ impl AutoSyncHost for GuiHost {
     /// The signed-in session, else the keychain's; None when signed out or offline (never fatal).
     async fn session(&self) -> anyhow::Result<Option<HeldSession>> {
         let state = self.state();
+        if state.config.lock().await.user.is_none() {
+            log::info!("[user] auto sync: no user picked yet; waiting");
+            return Ok(None);
+        }
         if let Some(held) = state.held_session().await {
             return Ok(Some(held));
         }

@@ -10,6 +10,9 @@ pub enum ErrorCode {
     Offline,
     Invalid,
     NotFound,
+    /// Signed in, but no user (save space) picked yet.
+    #[serde(rename = "no_user")]
+    NoUser,
     Failed,
 }
 
@@ -31,6 +34,13 @@ impl CmdError {
         Self::new(ErrorCode::Locked, "Sign in to Waystone first.")
     }
 
+    pub fn no_user() -> Self {
+        Self::new(
+            ErrorCode::NoUser,
+            waystone_desktop::config::NoUser.to_string(),
+        )
+    }
+
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Invalid, message)
     }
@@ -44,7 +54,9 @@ impl From<anyhow::Error> for CmdError {
     fn from(e: anyhow::Error) -> Self {
         use waystone_desktop::cli_session::Offline;
         use waystone_desktop::detect::NotAnEmulator;
-        let code = if e.downcast_ref::<NotAnEmulator>().is_some() {
+        let code = if waystone_desktop::config::is_no_user(&e) {
+            ErrorCode::NoUser
+        } else if e.downcast_ref::<NotAnEmulator>().is_some() {
             ErrorCode::Invalid
         } else if e.downcast_ref::<Offline>().is_some() {
             ErrorCode::Offline
@@ -106,6 +118,16 @@ mod tests {
         let c = CmdError::from(e);
         assert_eq!(c.code, ErrorCode::Failed);
         assert_eq!(c.message, "signing in to the server: 401 Unauthorized");
+    }
+
+    #[test]
+    fn no_user_maps_to_no_user_with_its_message() {
+        let e = anyhow::Error::from(waystone_desktop::config::NoUser).context("syncing");
+        let c = CmdError::from(e);
+        assert_eq!(c.code, ErrorCode::NoUser);
+        assert!(c.message.contains("pick a user first"), "{}", c.message);
+        assert_eq!(serde_json::to_value(c).unwrap()["code"], "no_user");
+        assert_eq!(CmdError::no_user().code, ErrorCode::NoUser);
     }
 
     #[test]

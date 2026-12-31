@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { appInfo, detected, mockApi, resetApi } from "@/test/api-mock";
+import { appInfo, detected, mockApi, resetApi, row, scan } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import App from "./App";
 
@@ -18,8 +18,11 @@ describe("first run", () => {
     await user.type(await screen.findByLabelText("Server URL"), "https://dav.example.test/waystone");
     await user.type(screen.getByLabelText("WebDAV username"), "player");
     await user.type(screen.getByLabelText("WebDAV password"), "secret");
-    mockApi.appInfo.mockResolvedValue(appInfo());
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: null }));
     await user.click(screen.getByRole("button", { name: "Connect" }));
+    await user.click(await screen.findByRole("radio", { name: "Kevin" }));
+    mockApi.appInfo.mockResolvedValue(appInfo());
+    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByRole("button", { name: /Pokémon Emerald/ })).toBeInTheDocument();
     expect(mockApi.setup).toHaveBeenCalledWith({
@@ -27,6 +30,41 @@ describe("first run", () => {
       username: "player",
       webdavPassword: "secret",
     });
+  });
+});
+
+describe("user", () => {
+  it("asks a signed-in session without a user who is playing before the library", async () => {
+    const user = userEvent.setup();
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: null }));
+    renderWithClient(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Who's playing?" })).toBeInTheDocument();
+    expect(mockApi.scanAll).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("New user"), "Eve");
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: { slug: "eve", name: "Eve" } }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByRole("button", { name: /Pokémon Emerald/ })).toBeInTheDocument();
+    expect(mockApi.chooseUser).toHaveBeenCalledWith("Eve");
+  });
+
+  it("changes the user from the settings and shows the new user's library", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<App />);
+    await screen.findByRole("button", { name: /Pokémon Emerald/ });
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Change user" }));
+    await user.click(await screen.findByRole("radio", { name: "Bob" }));
+    mockApi.scanAll.mockResolvedValue([scan([row({ name: "Kirby Squeak Squad", groupKey: "nds/KIRBY/battery" })])]);
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: { slug: "bob", name: "Bob" } }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(mockApi.chooseUser).toHaveBeenCalledWith("Bob"));
+    await user.click(screen.getByRole("button", { name: "Library" }));
+
+    expect(await screen.findByRole("button", { name: /Kirby Squeak Squad/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pokémon Emerald/ })).not.toBeInTheDocument();
   });
 });
 

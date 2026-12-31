@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
 import { errorMessage, toCommandError } from "@/lib/errors";
 import { NO_SIGN_IN_HINT } from "@/lib/hints";
+import { UserStep } from "./UserStep";
 
 type Props = {
   onDone: () => void;
@@ -19,6 +20,7 @@ export function SetupWizard({ onDone }: Props) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<"server" | "user">("server");
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -28,9 +30,9 @@ export function SetupWizard({ onDone }: Props) {
       await api.checkServerUrl(serverUrl);
       logUi("info", `setup submitted (credentials=${username.trim() !== ""})`);
       await api.setup({ serverUrl: serverUrl.trim(), username: username.trim(), webdavPassword: password });
-      logUi("info", "setup done, opening the library");
+      logUi("info", "setup done, asking who is playing");
       setPassword("");
-      onDone();
+      setStep("user");
     } catch (err) {
       const cmdErr = toCommandError(err);
       logUi("warn", `setup failed (code=${cmdErr.code})`);
@@ -39,6 +41,8 @@ export function SetupWizard({ onDone }: Props) {
       setBusy(false);
     }
   };
+
+  if (step === "user") return <UserStep onDone={onDone} />;
 
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto p-8">

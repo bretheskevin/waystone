@@ -153,12 +153,29 @@ pub struct TargetInput {
     pub system: String,
     pub preset: Option<String>,
     pub save_dir: Option<String>,
+    /// `lichii` only: the profile synced (raw uuid hex); None = the first used slot.
+    #[serde(default)]
+    pub profile: Option<String>,
+}
+
+/// A Lichii profile of `profiles.dat`, offered by the source form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LichiiProfileView {
+    /// Raw uuid hex (lowercase), what `TargetInput.profile` takes.
+    pub id: String,
+    pub name: String,
 }
 
 /// The target `input` describes; an edit keeps the per-target data the form does not show
 /// (`titles`).
 /// ROM-keyed adapters have no system (the form sends ""); an adapter tied to one system gets it.
 pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> SyncTarget {
+    let profile = if input.adapter == waystone_core::adapters::lichii::ADAPTER_ID {
+        helpers::non_empty(input.profile)
+    } else {
+        None
+    };
     let system = if helpers::is_rom_keyed(&input.adapter) {
         String::new()
     } else if let Some(fixed) = helpers::fixed_system(&input.adapter) {
@@ -174,6 +191,7 @@ pub fn target_from_input(input: TargetInput, existing: Option<&SyncTarget>) -> S
         save_dir: helpers::non_empty(input.save_dir).map(PathBuf::from),
         preset: helpers::non_empty(input.preset),
         titles: existing.map(|t| t.titles.clone()).unwrap_or_default(),
+        profile,
     }
 }
 
@@ -447,6 +465,7 @@ mod tests {
                 system: String::new(),
                 preset: Some("retroarch".into()),
                 save_dir: Some("/h/.config/retroarch/saves".into()),
+                profile: None,
             },
             rom_folders: vec!["/roms/gba".into()],
             save_count: Some(1),
@@ -467,7 +486,8 @@ mod tests {
                     "adapter": "rom_keyed",
                     "system": "",
                     "preset": "retroarch",
-                    "saveDir": "/h/.config/retroarch/saves"
+                    "saveDir": "/h/.config/retroarch/saves",
+                    "profile": null
                 },
                 "romFolders": ["/roms/gba"],
                 "saveCount": 1,
@@ -508,6 +528,43 @@ mod tests {
         let t = target_from_input(with_dir, None);
         assert_eq!(t.save_dir.as_deref(), Some(std::path::Path::new("/s")));
         assert_eq!(t.preset.as_deref(), Some("retroarch"));
+    }
+
+    #[test]
+    fn target_input_keeps_a_lichii_profile_and_drops_it_elsewhere() {
+        let lichii: TargetInput = serde_json::from_value(json!({
+            "name": "L", "path": "/l", "adapter": "lichii", "system": "switch",
+            "preset": null, "saveDir": null, "profile": "00112233445566778899aabbccddeeff"
+        }))
+        .unwrap();
+        assert_eq!(
+            target_from_input(lichii, None).profile.as_deref(),
+            Some("00112233445566778899aabbccddeeff")
+        );
+        let blank: TargetInput = serde_json::from_value(json!({
+            "name": "L", "path": "/l", "adapter": "lichii", "system": "switch",
+            "preset": null, "saveDir": null, "profile": ""
+        }))
+        .unwrap();
+        assert_eq!(target_from_input(blank, None).profile, None);
+        let other: TargetInput = serde_json::from_value(json!({
+            "name": "J", "path": "/j", "adapter": "jksv", "system": "switch",
+            "preset": null, "saveDir": null, "profile": "0011"
+        }))
+        .unwrap();
+        assert_eq!(target_from_input(other, None).profile, None);
+    }
+
+    #[test]
+    fn lichii_profile_view_serializes_camel_case() {
+        let v = LichiiProfileView {
+            id: "00ff".into(),
+            name: "Kevin".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(v).unwrap(),
+            json!({"id": "00ff", "name": "Kevin"})
+        );
     }
 
     #[test]

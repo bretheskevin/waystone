@@ -22,6 +22,9 @@ pub struct SyncTarget {
     /// `lichii` only: title id -> game name, overriding the Switch title index.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub titles: BTreeMap<String, String>,
+    /// `lichii` only: the profile synced (raw uuid hex); None = the first used slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 impl SyncTarget {
@@ -34,6 +37,7 @@ impl SyncTarget {
             save_dir: None,
             preset: None,
             titles: BTreeMap::new(),
+            profile: None,
         }
     }
 
@@ -101,6 +105,50 @@ pub fn validate_sync_target(t: &SyncTarget) -> Result<()> {
     Ok(())
 }
 
+/// The save space this install syncs: `users/<slug>/` on the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigUser {
+    pub slug: String,
+    pub name: String,
+}
+
+impl From<waystone_core::users::User> for ConfigUser {
+    fn from(u: waystone_core::users::User) -> Self {
+        Self {
+            slug: u.slug,
+            name: u.name,
+        }
+    }
+}
+
+/// Code of [`NoUser`], for shells that map errors to codes.
+pub const NO_USER: &str = "no_user";
+
+/// A sync was asked of a config with no user picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoUser;
+
+impl std::fmt::Display for NoUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("pick a user first: `waystone init --user <name>` or the app's setup")
+    }
+}
+
+impl std::error::Error for NoUser {}
+
+/// True when `e` (or its chain) is [`NoUser`].
+pub fn is_no_user(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<NoUser>().is_some())
+}
+
+/// The config's user, or [`NoUser`]: every sync runs in a user's save space.
+pub fn require_user(config: &WaystoneConfig) -> Result<&ConfigUser> {
+    config.user.as_ref().ok_or_else(|| {
+        log::warn!("[user] no user picked; sync refused");
+        anyhow::Error::from(NoUser)
+    })
+}
+
 fn default_true() -> bool {
     true
 }
@@ -112,6 +160,9 @@ pub struct WaystoneConfig {
     pub conflict_policy: ConflictPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// The save space this install syncs (one user per install).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<ConfigUser>,
     #[serde(default)]
     pub targets: Vec<SyncTarget>,
     #[serde(default = "default_true")]
@@ -131,6 +182,7 @@ impl Default for WaystoneConfig {
             server_url: String::new(),
             conflict_policy: ConflictPolicy::NewestWins,
             username: None,
+            user: None,
             targets: Vec::new(),
             safety_backup: true,
             auto_sync: true,
@@ -327,6 +379,7 @@ mod tests {
             server_url: "http://srv".into(),
             conflict_policy: waystone_core::conflict::ConflictPolicy::NewestWins,
             username: None,
+            user: None,
             targets: vec![SyncTarget::plain(
                 "My Switch",
                 std::path::Path::new("/saves"),
@@ -341,6 +394,59 @@ mod tests {
         let cfg2: WaystoneConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(cfg.targets.len(), cfg2.targets.len());
         assert_eq!(cfg.targets[0].name, cfg2.targets[0].name);
+    }
+
+    #[test]
+    fn config_without_user_omits_it_and_with_user_round_trips() {
+        let json =
+            r#"{"device_id":"dev","server_url":"http://srv","conflict_policy":"newest-wins"}"#;
+        let cfg: WaystoneConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.user, None);
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("\"user\""));
+        let with = WaystoneConfig {
+            user: Some(ConfigUser {
+                slug: "kevin".into(),
+                name: "Kevin".into(),
+            }),
+            ..cfg
+        };
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(
+            json.contains(r#""user":{"slug":"kevin","name":"Kevin"}"#),
+            "{json}"
+        );
+        let back: WaystoneConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.user, with.user);
+    }
+
+    #[test]
+    fn require_user_fails_with_no_user_code_without_one() {
+        let cfg = WaystoneConfig::default();
+        let err = require_user(&cfg).unwrap_err();
+        assert!(is_no_user(&err), "{err:#}");
+        assert!(err.to_string().contains("waystone init --user"), "{err}");
+        let cfg = WaystoneConfig {
+            user: Some(ConfigUser {
+                slug: "a".into(),
+                name: "A".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(require_user(&cfg).unwrap().slug, "a");
+    }
+
+    #[test]
+    fn target_profile_is_omitted_when_none_and_round_trips() {
+        let t = SyncTarget::plain("L", std::path::Path::new("/l"), "lichii", "switch");
+        assert_eq!(t.profile, None);
+        assert!(!serde_json::to_string(&t).unwrap().contains("profile"));
+        let with = SyncTarget {
+            profile: Some("00112233445566778899aabbccddeeff".into()),
+            ..t
+        };
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(json.contains(r#""profile":"00112233445566778899aabbccddeeff""#));
+        assert_eq!(serde_json::from_str::<SyncTarget>(&json).unwrap(), with);
     }
 
     #[test]
@@ -402,6 +508,7 @@ mod tests {
             server_url: "https://dav.example.com/waystone".into(),
             conflict_policy: waystone_core::conflict::ConflictPolicy::NewestWins,
             username: Some("alice".into()),
+            user: None,
             targets: vec![],
             safety_backup: true,
             auto_sync: true,
@@ -421,6 +528,7 @@ mod tests {
             server_url: "http://srv".into(),
             conflict_policy: waystone_core::conflict::ConflictPolicy::NewestWins,
             username: None,
+            user: None,
             targets: vec![],
             safety_backup: true,
             auto_sync: true,

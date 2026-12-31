@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Field } from "@/components/Field";
@@ -13,7 +13,7 @@ import { describeLayout, folderRefusal, seedSystems } from "@/lib/layouts";
 import { reportRejection } from "@/lib/notify";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
-import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
+import type { DetectedSource, LichiiProfile, SourceCatalog, Target, TargetInput } from "@/lib/types";
 import { DetectedNote } from "./DetectedNote";
 import { FolderField, type FolderChange } from "./FolderField";
 import { RomFolderChoices } from "./RomFolderChoices";
@@ -21,6 +21,18 @@ import { useFolderLayout } from "./useFolderLayout";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
+const LICHII = "lichii";
+
+async function lichiiProfiles(path: string): Promise<LichiiProfile[]> {
+  try {
+    const profiles = await api.lichiiProfiles(path);
+    logUi("info", `lichii profiles: ${profiles.length} found`);
+    return profiles;
+  } catch (err) {
+    logUi("warn", `lichii profiles: reading failed: ${errorMessage(err)}`);
+    throw err;
+  }
+}
 
 type Props = {
   catalog: SourceCatalog;
@@ -40,6 +52,8 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   // null until the user picks an emulator.
   const [chosenPreset, setChosenPreset] = useState<string | null>(null);
   const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
+  // null until the user picks a Lichii profile.
+  const [chosenProfile, setChosenProfile] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
   // The seed's layout holds until the user types or browses another folder.
   const { check, found, changed, keepSeed } = useFolderLayout(path);
@@ -77,6 +91,27 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   };
   const note = folderNote();
 
+  const folderReady = check.state === "seed" || check.state === "detected";
+  const folder = path.trim();
+  const isLichii = adapter === LICHII;
+  const profiles = useQuery({
+    queryKey: keys.lichiiProfiles(folder),
+    queryFn: () => lichiiProfiles(folder),
+    enabled: isLichii && folderReady && folder !== "",
+    staleTime: 0,
+  });
+  const profileList = isLichii ? (profiles.data ?? []) : [];
+  const wantedProfile = chosenProfile ?? seed?.profile ?? null;
+  // One profile needs no choice (null = the first one); unread profiles keep the stored choice.
+  const profile = !isLichii
+    ? null
+    : !profiles.data
+      ? (seed?.profile ?? null)
+      : profileList.length > 1
+        ? (profileList.find((p) => p.id === wantedProfile) ?? profileList[0]).id
+        : null;
+  const profileOptions = profileList.map((p) => ({ value: p.id, label: p.name }));
+
   const save = useMutation({
     mutationFn: (input: TargetInput) => api.upsertTarget(target?.id ?? null, input),
     onSuccess: (list) => {
@@ -105,7 +140,6 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     changed(value, how);
   };
 
-  const folderReady = check.state === "seed" || check.state === "detected";
   const blocked = !path.trim() || !folderReady;
 
   const submit = (e: FormEvent) => {
@@ -118,6 +152,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       system: effectiveSystem,
       preset: presetInfo?.id ?? null,
       saveDir: presetInfo ? saveDir.trim() || null : null,
+      profile,
     });
   };
 
@@ -139,6 +174,11 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       {systems.length > 1 && (
         <Field id={`${id}-system`} label="System">
           <OptionSelect id={`${id}-system`} value={effectiveSystem} onChange={setSystem} options={systemOptions} />
+        </Field>
+      )}
+      {profileList.length > 1 && profile && (
+        <Field id={`${id}-profile`} label="Profile" hint="The Lichii profile whose saves this source syncs.">
+          <OptionSelect id={`${id}-profile`} value={profile} onChange={setChosenProfile} options={profileOptions} />
         </Field>
       )}
       {usesPresets && (

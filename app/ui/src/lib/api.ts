@@ -7,6 +7,8 @@ import type {
   DetectedSource,
   FolderLayout,
   HistoryView,
+  LichiiProfile,
+  ListUsersArgs,
   LogLevel,
   ResolveArgs,
   SaveSettingsResult,
@@ -28,6 +30,7 @@ import type {
   TargetScan,
   UpdateInfo,
   UpdateProgress,
+  User,
 } from "./types";
 
 export type Unlisten = () => void;
@@ -137,6 +140,9 @@ export const api = {
   signIn: (args: SignInArgs) => call<void>("sign_in", args),
   checkServerUrl: (serverUrl: string) => call<void>("check_server_url", { serverUrl }),
   setup: (args: SetupArgs) => call<void>("setup", args),
+  listUsers: (args: ListUsersArgs = {}) => call<User[]>("list_users", args),
+  chooseUser: (name: string) => call<User>("choose_user", { name }),
+  lichiiProfiles: (path: string) => call<LichiiProfile[]>("lichii_profiles", { path }),
   listTargets: () => call<Target[]>("list_targets"),
   upsertTarget: (id: number | null, target: TargetInput) => call<Target[]>("upsert_target", { id, target }),
   removeTarget: (id: number) => call<Target[]>("remove_target", { id }),

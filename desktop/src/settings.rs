@@ -1,7 +1,7 @@
 //! Settings apply rules shared by every desktop shell: what a saved settings form changes in the
 //! config and what it does to the unlocked session.
 
-use crate::config::WaystoneConfig;
+use crate::config::{ConfigUser, WaystoneConfig};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
 use zeroize::{Zeroize, Zeroizing};
@@ -26,6 +26,8 @@ pub struct SettingsChange {
     pub safety_backup: bool,
     pub auto_sync: bool,
     pub start_at_login: bool,
+    /// The save space to switch to; None keeps the configured one.
+    pub user: Option<ConfigUser>,
 }
 
 impl std::fmt::Debug for SettingsChange {
@@ -41,6 +43,7 @@ impl std::fmt::Debug for SettingsChange {
             .field("safety_backup", &self.safety_backup)
             .field("auto_sync", &self.auto_sync)
             .field("start_at_login", &self.start_at_login)
+            .field("user", &self.user)
             .finish()
     }
 }
@@ -57,8 +60,9 @@ pub enum SettingsEffect {
     None,
     /// Forget the in-memory creds and the keychain session (`keychain::clear_session`).
     ClearSession,
-    /// Rebuild the WebDAV clients with this password (`actions::rebuild_creds`).
-    RebuildCreds(Zeroizing<String>),
+    /// Rebuild the WebDAV clients on the configured user's base URL: with this new password
+    /// (`actions::rebuild_creds`), or None to keep the session's (`actions::rebase_creds`).
+    RebuildCreds(Option<Zeroizing<String>>),
     /// A password was typed while locked: tell the user to unlock first.
     PasswordNotApplied,
 }
@@ -68,14 +72,15 @@ impl std::fmt::Debug for SettingsEffect {
         match self {
             Self::None => f.write_str("None"),
             Self::ClearSession => f.write_str("ClearSession"),
-            Self::RebuildCreds(_) => f.write_str("RebuildCreds(<redacted>)"),
+            Self::RebuildCreds(Some(_)) => f.write_str("RebuildCreds(<redacted>)"),
+            Self::RebuildCreds(None) => f.write_str("RebuildCreds(same password)"),
             Self::PasswordNotApplied => f.write_str("PasswordNotApplied"),
         }
     }
 }
 
 /// Applies `change` to `config` (the caller saves it). Precedence: server change > new password
-/// while unlocked > username change > new password while locked.
+/// while unlocked > username change > user change while unlocked > new password while locked.
 pub fn apply_settings(
     config: &mut WaystoneConfig,
     mut change: SettingsChange,
@@ -89,6 +94,13 @@ pub fn apply_settings(
     let password = Zeroizing::new(change.webdav_password.take().unwrap_or_default());
     let server_changed = change.server_url != config.server_url;
     let username_changed = username != config.username;
+    let user_changed = change
+        .user
+        .as_ref()
+        .is_some_and(|u| Some(u) != config.user.as_ref());
+    if let Some(user) = change.user.take() {
+        config.user = Some(user);
+    }
     config.server_url = std::mem::take(&mut change.server_url);
     config.username = username;
     config.conflict_policy = change.conflict_policy;
@@ -103,10 +115,16 @@ pub fn apply_settings(
         SettingsEffect::ClearSession
     } else if !password.is_empty() && unlocked {
         log::info!("[ui] settings: new WebDAV password; rebuilding clients");
-        SettingsEffect::RebuildCreds(password)
+        SettingsEffect::RebuildCreds(Some(password))
     } else if username_changed {
         log::info!("[ui] settings: username changed; session invalidated");
         SettingsEffect::ClearSession
+    } else if user_changed && unlocked {
+        log::info!(
+            "[user] settings: user changed to {:?}; rebuilding clients on its space",
+            config.user.as_ref().map(|u| &u.slug)
+        );
+        SettingsEffect::RebuildCreds(None)
     } else if !password.is_empty() {
         log::info!("[ui] settings: WebDAV password not applied while locked");
         SettingsEffect::PasswordNotApplied
@@ -126,6 +144,7 @@ pub fn apply_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ConfigUser;
 
     fn config() -> WaystoneConfig {
         WaystoneConfig {
@@ -133,6 +152,7 @@ mod tests {
             server_url: "https://srv".into(),
             conflict_policy: ConflictPolicy::NewestWins,
             username: Some("bob".into()),
+            user: None,
             targets: vec![],
             safety_backup: true,
             auto_sync: true,
@@ -149,6 +169,7 @@ mod tests {
             safety_backup: true,
             auto_sync: true,
             start_at_login: false,
+            user: None,
         }
     }
 
@@ -197,7 +218,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             effect,
-            SettingsEffect::RebuildCreds(Zeroizing::new("pw".into()))
+            SettingsEffect::RebuildCreds(Some(Zeroizing::new("pw".into())))
         );
         assert_eq!(cfg.username.as_deref(), Some("eve"));
     }
@@ -214,6 +235,45 @@ mod tests {
             apply_settings(&mut cfg, change("https://srv", Some(""), None), false).unwrap();
         assert_eq!(effect, SettingsEffect::ClearSession);
         assert_eq!(cfg.username, None, "an empty username means none");
+    }
+
+    #[test]
+    fn settings_user_change_rebuilds_creds_with_the_same_password() {
+        let mut cfg = config();
+        let mut c = change("https://srv", Some("bob"), None);
+        c.user = Some(ConfigUser {
+            slug: "eve".into(),
+            name: "Eve".into(),
+        });
+        let effect = apply_settings(&mut cfg, c, true).unwrap();
+        assert_eq!(effect, SettingsEffect::RebuildCreds(None));
+        assert_eq!(cfg.user.as_ref().map(|u| u.slug.as_str()), Some("eve"));
+    }
+
+    #[test]
+    fn settings_user_change_while_locked_has_no_session_effect() {
+        let mut cfg = config();
+        let mut c = change("https://srv", Some("bob"), None);
+        c.user = Some(ConfigUser {
+            slug: "eve".into(),
+            name: "Eve".into(),
+        });
+        let effect = apply_settings(&mut cfg, c, false).unwrap();
+        assert_eq!(effect, SettingsEffect::None);
+        assert_eq!(cfg.user.as_ref().map(|u| u.slug.as_str()), Some("eve"));
+    }
+
+    #[test]
+    fn settings_without_a_user_keep_the_configured_one() {
+        let mut cfg = config();
+        cfg.user = Some(ConfigUser {
+            slug: "bob".into(),
+            name: "Bob".into(),
+        });
+        let effect =
+            apply_settings(&mut cfg, change("https://srv", Some("bob"), None), true).unwrap();
+        assert_eq!(effect, SettingsEffect::None);
+        assert_eq!(cfg.user.as_ref().map(|u| u.slug.as_str()), Some("bob"));
     }
 
     #[test]
@@ -266,7 +326,7 @@ mod tests {
     fn debug_output_never_contains_the_password() {
         let c = change("https://srv", Some("bob"), Some("hunter2"));
         assert!(!format!("{c:?}").contains("hunter2"));
-        let e = SettingsEffect::RebuildCreds(Zeroizing::new("hunter2".into()));
+        let e = SettingsEffect::RebuildCreds(Some(Zeroizing::new("hunter2".into())));
         assert!(!format!("{e:?}").contains("hunter2"));
     }
 }

@@ -502,6 +502,7 @@ fn rom_keyed(name: String, path: String, preset: &str, save_dir: Option<String>)
         system: String::new(),
         preset: Some(preset.into()),
         save_dir,
+        profile: None,
     }
 }
 
@@ -513,6 +514,7 @@ fn mgba_target(name: String, path: String, system: SystemId) -> TargetInput {
         system: system.as_str().into(),
         preset: None,
         save_dir: None,
+        profile: None,
     }
 }
 
@@ -526,6 +528,7 @@ fn lichii_target(name: String, data_dir: String) -> TargetInput {
             .into(),
         preset: None,
         save_dir: None,
+        profile: None,
     }
 }
 
