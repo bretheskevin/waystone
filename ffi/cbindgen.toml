@@ -7,9 +7,6 @@ style = "both"
 [export]
 include = ["WsBuf"]
 
-[export.rename]
-"WsVault" = "WsVault"
-
 [fn]
 prefix = ""
 

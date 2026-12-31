@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{CryptoError, Vault};
 use crate::model::SystemId;
+use crate::path::path_segment;
 
 pub const VERSION: u32 = 1;
 const TITLES_DIR: &str = "_titles";
@@ -27,7 +27,6 @@ pub struct TitleConflict {
 
 #[derive(Debug)]
 pub enum TitleIndexError {
-    Crypto(CryptoError),
     Json(serde_json::Error),
     UnsupportedVersion(u32),
 }
@@ -35,7 +34,6 @@ pub enum TitleIndexError {
 impl core::fmt::Display for TitleIndexError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Crypto(e) => write!(f, "title index crypto error: {e}"),
             Self::Json(e) => write!(f, "title index json error: {e}"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported title index version {v}"),
         }
@@ -43,12 +41,6 @@ impl core::fmt::Display for TitleIndexError {
 }
 
 impl core::error::Error for TitleIndexError {}
-
-impl From<CryptoError> for TitleIndexError {
-    fn from(e: CryptoError) -> Self {
-        Self::Crypto(e)
-    }
-}
 
 impl From<serde_json::Error> for TitleIndexError {
     fn from(e: serde_json::Error) -> Self {
@@ -73,7 +65,6 @@ pub fn parse_title_lines(text: &str) -> BTreeMap<String, String> {
 }
 
 pub fn encode(
-    vault: &Vault,
     device_id: &str,
     titles: BTreeMap<String, String>,
 ) -> Result<Vec<u8>, TitleIndexError> {
@@ -82,29 +73,27 @@ pub fn encode(
         device_id: String::from(device_id),
         titles,
     };
-    let json = serde_json::to_vec(&index)?;
-    Ok(vault.encrypt_titles(&json)?)
+    Ok(serde_json::to_vec(&index)?)
 }
 
-pub fn decode(vault: &Vault, bytes: &[u8]) -> Result<TitleIndex, TitleIndexError> {
-    let json = vault.decrypt_titles(bytes)?;
-    let index: TitleIndex = serde_json::from_slice(&json)?;
+pub fn decode(bytes: &[u8]) -> Result<TitleIndex, TitleIndexError> {
+    let index: TitleIndex = serde_json::from_slice(bytes)?;
     if index.version != VERSION {
         return Err(TitleIndexError::UnsupportedVersion(index.version));
     }
     Ok(index)
 }
 
-pub fn index_dir(vault: &Vault, system: SystemId) -> String {
+pub fn index_dir(system: SystemId) -> String {
     format!(
         "{}/{}",
-        vault.path_segment(system.as_str()),
-        vault.path_segment(TITLES_DIR)
+        path_segment(system.as_str()),
+        path_segment(TITLES_DIR)
     )
 }
 
-pub fn index_path(vault: &Vault, system: SystemId, device_id: &str) -> String {
-    format!("{}/{}.json", index_dir(vault, system), device_id)
+pub fn index_path(system: SystemId, device_id: &str) -> String {
+    format!("{}/{}.json", index_dir(system), device_id)
 }
 
 pub fn merge(mut indexes: Vec<TitleIndex>) -> (BTreeMap<String, String>, Vec<TitleConflict>) {
@@ -145,10 +134,6 @@ mod tests {
         t
     }
 
-    fn encrypted_vault() -> Vault {
-        Vault::from_mdk([7u8; 32])
-    }
-
     #[test]
     fn parse_title_lines_keeps_valid_lines_only() {
         let text = "0100000000010000\tSuper Mario Odyssey\nzz\tx\n01006a800016e000\t  Smash  \n0100000000020000\t\n";
@@ -159,10 +144,9 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_round_trips_in_plain_vault() {
-        let vault = Vault::plain();
-        let bytes = encode(&vault, "dev1", sample_titles()).unwrap();
-        let index = decode(&vault, &bytes).unwrap();
+    fn encode_decode_round_trips() {
+        let bytes = encode("dev1", sample_titles()).unwrap();
+        let index = decode(&bytes).unwrap();
         assert_eq!(
             index,
             TitleIndex {
@@ -175,7 +159,7 @@ mod tests {
 
     #[test]
     fn plain_body_is_the_documented_json() {
-        let bytes = encode(&Vault::plain(), "dev1", sample_titles()).unwrap();
+        let bytes = encode("dev1", sample_titles()).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["version"], 1);
         assert_eq!(value["device_id"], "dev1");
@@ -183,53 +167,26 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_round_trips_in_encrypted_vault() {
-        let vault = encrypted_vault();
-        let bytes = encode(&vault, "dev1", sample_titles()).unwrap();
-        let plain = encode(&Vault::plain(), "dev1", sample_titles()).unwrap();
-        assert_ne!(bytes, plain);
-        let index = decode(&vault, &bytes).unwrap();
-        assert_eq!(index.titles, sample_titles());
-        assert_eq!(index.device_id, "dev1");
-    }
-
-    #[test]
-    fn decode_with_another_vault_fails() {
-        let bytes = encode(&encrypted_vault(), "dev1", sample_titles()).unwrap();
-        let other = Vault::from_mdk([9u8; 32]);
-        assert!(matches!(
-            decode(&other, &bytes),
-            Err(TitleIndexError::Crypto(_))
-        ));
+    fn decode_rejects_non_json() {
+        assert!(matches!(decode(b"not json"), Err(TitleIndexError::Json(_))));
     }
 
     #[test]
     fn decode_rejects_unknown_version() {
         let body = br#"{"version":2,"device_id":"dev1","titles":{}}"#;
         assert!(matches!(
-            decode(&Vault::plain(), body),
+            decode(body),
             Err(TitleIndexError::UnsupportedVersion(2))
         ));
     }
 
     #[test]
-    fn index_paths_in_plain_vault() {
-        let plain = Vault::plain();
-        assert_eq!(index_dir(&plain, SystemId::Switch), "switch/_titles");
+    fn index_paths() {
+        assert_eq!(index_dir(SystemId::Switch), "switch/_titles");
         assert_eq!(
-            index_path(&plain, SystemId::Switch, "dev1"),
+            index_path(SystemId::Switch, "dev1"),
             "switch/_titles/dev1.json"
         );
-    }
-
-    #[test]
-    fn index_paths_in_encrypted_vault_hide_names() {
-        let vault = encrypted_vault();
-        let path = index_path(&vault, SystemId::Switch, "dev1");
-        assert!(!path.contains("switch"));
-        assert!(!path.contains("_titles"));
-        assert!(path.ends_with("/dev1.json"));
-        assert!(path.starts_with(&index_dir(&vault, SystemId::Switch)));
     }
 
     fn index(device: &str, pairs: &[(&str, &str)]) -> TitleIndex {

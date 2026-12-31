@@ -5,7 +5,6 @@ use crate::orchestration::{
 use crate::{Result, SyncError, WebDav};
 use std::time::Instant;
 use waystone_core::conflict::{self, ConflictPolicy, ConflictWinner, DeviceHead, SyncDecision};
-use waystone_core::crypto::Vault;
 use waystone_core::model::NormalizedSave;
 use waystone_core::packaging;
 
@@ -164,14 +163,13 @@ fn effective_policy(policy: ConflictPolicy, local_mtime: &str, has_local: bool) 
 }
 
 pub fn plan_one(
-    vault: &Vault,
     save: &NormalizedSave,
     device_id: &str,
     policy: ConflictPolicy,
     dav: &dyn WebDav,
 ) -> PlanEntry {
     let t0 = Instant::now();
-    match try_plan_one(vault, save, device_id, policy, dav) {
+    match try_plan_one(save, device_id, policy, dav) {
         Ok(e) => {
             log::info!(
                 "[sync] plan {}: {:?} (decision={:?} remote_only={} local={:.12} own={:.12} head_mtime={}) in {} ms",
@@ -194,7 +192,6 @@ pub fn plan_one(
 }
 
 fn try_plan_one(
-    vault: &Vault,
     save: &NormalizedSave,
     device_id: &str,
     policy: ConflictPolicy,
@@ -207,7 +204,7 @@ fn try_plan_one(
         let (entry, _) = packaging::package(save);
         (Some(entry.content.hash), entry.mtime)
     };
-    let heads = read_remote_heads(vault, save, dav)?;
+    let heads = read_remote_heads(save, dav)?;
     let pol = effective_policy(policy, &local_mtime, local_hash.is_some());
     if pol != policy {
         log::info!(
@@ -261,7 +258,6 @@ fn try_plan_one(
 }
 
 pub fn plan(
-    vault: &Vault,
     saves: &[NormalizedSave],
     device_id: &str,
     policy: ConflictPolicy,
@@ -274,7 +270,7 @@ pub fn plan(
     );
     let entries: Vec<PlanEntry> = saves
         .iter()
-        .map(|s| plan_one(vault, s, device_id, policy, dav))
+        .map(|s| plan_one(s, device_id, policy, dav))
         .collect();
     log::info!(
         "[sync] plan done in {} ms: {}",
@@ -305,33 +301,31 @@ pub fn describe_actions(actions: &[PlanAction]) -> String {
 
 /// heads/<device_id>.json = {device_id, hash, mtime}; never a blob or history entry.
 pub fn write_own_head(
-    vault: &Vault,
     save: &NormalizedSave,
     device_id: &str,
     hash: &str,
     mtime: &str,
     dav: &dyn WebDav,
 ) -> Result<()> {
-    let heads = format!("{}/heads", remote_path(vault, save));
+    let heads = format!("{}/heads", remote_path(save));
     dav.mkdir_p(&heads)?;
     let head = DeviceHead {
         device_id: device_id.to_string(),
         hash: hash.to_string(),
         mtime: mtime.to_string(),
     };
-    let (_, encrypted) = encode_head(vault, &head)?;
-    dav.put(&format!("{heads}/{device_id}.json"), encrypted)?;
+    let body = encode_head(&head)?;
+    dav.put(&format!("{heads}/{device_id}.json"), body)?;
     log::info!("[sync] head {heads}/{device_id}.json -> hash={hash:.12} mtime={mtime}");
     Ok(())
 }
 
 fn fetch_files(
-    vault: &Vault,
     save: &NormalizedSave,
     hash: &str,
     dav: &dyn WebDav,
 ) -> Result<Vec<(String, Vec<u8>)>> {
-    let zip = fetch_blob(vault, save, hash, dav)?;
+    let zip = fetch_blob(save, hash, dav)?;
     let files = packaging::unzip(&zip)?;
     log::info!(
         "[sync] fetched {} blob {hash:.12}: {} file(s), {} bytes",
@@ -343,7 +337,6 @@ fn fetch_files(
 }
 
 fn update_base(
-    vault: &Vault,
     save: &NormalizedSave,
     device_id: &str,
     hash: &str,
@@ -351,7 +344,7 @@ fn update_base(
     dav: &dyn WebDav,
 ) {
     let mtime = mtime_or_now(head_mtime);
-    if let Err(e) = write_own_head(vault, save, device_id, hash, &mtime, dav) {
+    if let Err(e) = write_own_head(save, device_id, hash, &mtime, dav) {
         log::warn!(
             "[sync] base update failed for {} ({e}) -- healed by the next in-sync pass",
             save.group_key
@@ -361,18 +354,16 @@ fn update_base(
 
 /// History restore: write `hash` through `io` WITHOUT touching this device's head.
 pub fn restore_hash(
-    vault: &Vault,
     index: usize,
     save: &NormalizedSave,
     hash: &str,
     dav: &dyn WebDav,
     io: &dyn SaveIo,
 ) -> std::result::Result<bool, RestoreError> {
-    fetch_and_restore(vault, index, save, hash, dav, io, &|| {})
+    fetch_and_restore(index, save, hash, dav, io, &|| {})
 }
 
 fn fetch_and_restore(
-    vault: &Vault,
     index: usize,
     save: &NormalizedSave,
     hash: &str,
@@ -380,7 +371,7 @@ fn fetch_and_restore(
     io: &dyn SaveIo,
     before_write: &dyn Fn(),
 ) -> std::result::Result<bool, RestoreError> {
-    let result = fetch_files(vault, save, hash, dav)
+    let result = fetch_files(save, hash, dav)
         .map_err(RestoreError::Fetch)
         .and_then(|files| {
             before_write();
@@ -400,7 +391,6 @@ fn fetch_and_restore(
 /// Pull / keep-remote: restore `hash`, then write this device's head = {hash, head_mtime}.
 #[allow(clippy::too_many_arguments)]
 pub fn pull_hash(
-    vault: &Vault,
     index: usize,
     save: &NormalizedSave,
     hash: &str,
@@ -409,22 +399,11 @@ pub fn pull_hash(
     dav: &dyn WebDav,
     io: &dyn SaveIo,
 ) -> std::result::Result<bool, RestoreError> {
-    pull_with(
-        vault,
-        index,
-        save,
-        hash,
-        head_mtime,
-        device_id,
-        dav,
-        io,
-        &|| {},
-    )
+    pull_with(index, save, hash, head_mtime, device_id, dav, io, &|| {})
 }
 
 #[allow(clippy::too_many_arguments)]
 fn pull_with(
-    vault: &Vault,
     index: usize,
     save: &NormalizedSave,
     hash: &str,
@@ -434,16 +413,15 @@ fn pull_with(
     io: &dyn SaveIo,
     before_write: &dyn Fn(),
 ) -> std::result::Result<bool, RestoreError> {
-    let ok = fetch_and_restore(vault, index, save, hash, dav, io, before_write)?;
+    let ok = fetch_and_restore(index, save, hash, dav, io, before_write)?;
     if ok {
-        update_base(vault, save, device_id, hash, head_mtime, dav);
+        update_base(save, device_id, hash, head_mtime, dav);
     }
     Ok(ok)
 }
 
 /// Acts on a decided plan; never aborts — every failure lands in the summary.
 pub fn execute(
-    vault: &Vault,
     plan: &[PlanEntry],
     device_id: &str,
     dav: &dyn WebDav,
@@ -482,8 +460,7 @@ pub fn execute(
                         e.save.group_key,
                         e.own_head_hash.as_deref().unwrap_or("-")
                     );
-                    if let Err(err) =
-                        write_own_head(vault, &e.save, device_id, local, &e.head_mtime, dav)
+                    if let Err(err) = write_own_head(&e.save, device_id, local, &e.head_mtime, dav)
                     {
                         log::warn!(
                             "[sync] base repair failed for {} ({err}, non-fatal)",
@@ -505,7 +482,7 @@ pub fn execute(
             }
             PlanAction::Push => {
                 progress.item(index, total, &e.save, SyncPhase::Pushing);
-                match push_one(vault, &e.save, device_id, dav) {
+                match push_one(&e.save, device_id, dav) {
                     Ok(o) => {
                         log::info!("[sync] push {} -> {o:?}", e.save.group_key);
                         s.pushed += 1;
@@ -521,7 +498,6 @@ pub fn execute(
                 progress.item(index, total, &e.save, SyncPhase::Pulling);
                 let restoring = || progress.item(index, total, &e.save, SyncPhase::Restoring);
                 match pull_with(
-                    vault,
                     index,
                     &e.save,
                     hash,

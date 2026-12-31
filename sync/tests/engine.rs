@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use waystone_core::conflict::{ConflictPolicy, DeviceHead, SyncDecision};
-use waystone_core::crypto::Vault;
 use waystone_core::model::*;
+use waystone_core::path::path_segment;
 use waystone_sync::engine::{
     self, PlanAction, RestoreError, SaveIo, SyncPhase, SyncProgressSink, SyncSummary,
 };
@@ -11,10 +11,6 @@ use waystone_sync::testing::MemoryDav;
 use waystone_sync::{
     Result as SyncResult, SyncError, WebDav, orchestration::remote_path, push_one,
 };
-
-fn vault() -> Vault {
-    Vault::init("engine-tests").unwrap().0
-}
 
 fn save(key: &str, content: &str, mtime: &str) -> NormalizedSave {
     NormalizedSave {
@@ -137,31 +133,29 @@ impl SyncProgressSink for RecSink {
     }
 }
 
-fn decrypt_head(v: &Vault, dav: &MemoryDav, s: &NormalizedSave, device: &str) -> DeviceHead {
-    let path = format!("{}/heads/{device}.json", remote_path(v, s));
-    serde_json::from_slice(&v.decrypt_heads(&dav.read(&path).unwrap()).unwrap()).unwrap()
+fn read_head(dav: &MemoryDav, s: &NormalizedSave, device: &str) -> DeviceHead {
+    let path = format!("{}/heads/{device}.json", remote_path(s));
+    serde_json::from_slice(&dav.read(&path).unwrap()).unwrap()
 }
 
 #[test]
 fn plan_covers_push_insync_pull_conflict_and_error() {
-    let v = vault();
     let dav = MemoryDav::new();
     let synced = save("SYNCED", "same", T1);
-    push_one(&v, &synced, "dev1", &dav).unwrap();
+    push_one(&synced, "dev1", &dav).unwrap();
     let behind = save("BEHIND", "old", T1);
-    push_one(&v, &behind, "dev1", &dav).unwrap();
-    push_one(&v, &with_content(&behind, "new", T2), "dev2", &dav).unwrap();
+    push_one(&behind, "dev1", &dav).unwrap();
+    push_one(&with_content(&behind, "new", T2), "dev2", &dav).unwrap();
     let conflict = save("CONFLICT", "mine", T1);
-    push_one(&v, &with_content(&conflict, "theirs", T1), "dev2", &dav).unwrap();
+    push_one(&with_content(&conflict, "theirs", T1), "dev2", &dav).unwrap();
     let fresh = save("FRESH", "local only", T1);
     let broken = save("BROKEN", "x", T1);
     let failing = FailOn {
         inner: &dav,
-        needle: v.path_segment("BROKEN"),
+        needle: path_segment("BROKEN"),
     };
 
     let plan = engine::plan(
-        &v,
         &[fresh, synced, behind, conflict, broken],
         "dev1",
         ConflictPolicy::Prompt,
@@ -190,11 +184,10 @@ fn plan_covers_push_insync_pull_conflict_and_error() {
 
 #[test]
 fn newest_wins_conflict_with_newer_remote_pulls_merged_head() {
-    let v = vault();
     let dav = MemoryDav::new();
     let mine = save("G", "mine", T1);
-    push_one(&v, &with_content(&mine, "theirs", T2), "dev2", &dav).unwrap();
-    let e = engine::plan_one(&v, &mine, "dev1", ConflictPolicy::NewestWins, &dav);
+    push_one(&with_content(&mine, "theirs", T2), "dev2", &dav).unwrap();
+    let e = engine::plan_one(&mine, "dev1", ConflictPolicy::NewestWins, &dav);
     assert_eq!(e.action, PlanAction::Pull);
     assert_eq!(
         e.pull_hash,
@@ -207,25 +200,23 @@ fn newest_wins_conflict_with_newer_remote_pulls_merged_head() {
 
 #[test]
 fn newest_wins_with_unknown_local_mtime_is_treated_as_prompt() {
-    let v = vault();
     let dav = MemoryDav::new();
     let mine = save("G", "mine", "");
-    push_one(&v, &with_content(&mine, "theirs", T2), "dev2", &dav).unwrap();
-    let e = engine::plan_one(&v, &mine, "dev1", ConflictPolicy::NewestWins, &dav);
+    push_one(&with_content(&mine, "theirs", T2), "dev2", &dav).unwrap();
+    let e = engine::plan_one(&mine, "dev1", ConflictPolicy::NewestWins, &dav);
     assert_eq!(e.action, PlanAction::Conflict);
 }
 
 #[test]
 fn remote_only_save_plans_a_pull_and_is_never_force_pushed() {
-    let v = vault();
     let dav = MemoryDav::new();
     let s = save("ROM", "remote", T1);
-    push_one(&v, &s, "dev2", &dav).unwrap();
+    push_one(&s, "dev2", &dav).unwrap();
     let mut remote_only = s.clone();
     remote_only.files.clear();
     remote_only.mtime.clear();
     assert!(engine::is_remote_only(&remote_only));
-    let e = engine::plan_one(&v, &remote_only, "dev1", ConflictPolicy::Prompt, &dav);
+    let e = engine::plan_one(&remote_only, "dev1", ConflictPolicy::Prompt, &dav);
     assert_eq!(e.action, PlanAction::Pull);
     assert!(e.local_hash.is_none());
     assert!(engine::forced_push(remote_only).is_none());
@@ -234,13 +225,11 @@ fn remote_only_save_plans_a_pull_and_is_never_force_pushed() {
 
 #[test]
 fn pull_writes_own_head_and_never_a_blob_or_history() {
-    let v = vault();
     let dav = MemoryDav::new();
     let old = save("G", "old", T1);
-    push_one(&v, &old, "dev1", &dav).unwrap();
-    push_one(&v, &with_content(&old, "new", T2), "dev2", &dav).unwrap();
+    push_one(&old, "dev1", &dav).unwrap();
+    push_one(&with_content(&old, "new", T2), "dev2", &dav).unwrap();
     let plan = engine::plan(
-        &v,
         std::slice::from_ref(&old),
         "dev1",
         ConflictPolicy::Prompt,
@@ -255,7 +244,7 @@ fn pull_writes_own_head_and_never_a_blob_or_history() {
 
     let io = RecIo::default();
     let sink = RecSink::default();
-    let summary = engine::execute(&v, &plan, "dev1", &dav, &io, &sink);
+    let summary = engine::execute(&plan, "dev1", &dav, &io, &sink);
 
     assert_eq!(summary.pulled, 1);
     let after: Vec<String> = dav
@@ -264,7 +253,7 @@ fn pull_writes_own_head_and_never_a_blob_or_history() {
         .filter(|k| !k.ends_with("/heads/dev1.json"))
         .collect();
     assert_eq!(before, after, "a pull must not upload blobs or history");
-    let head = decrypt_head(&v, &dav, &old, "dev1");
+    let head = read_head(&dav, &old, "dev1");
     assert_eq!(head.hash, pulled);
     assert_eq!(head.mtime, T2);
     let restored = io.restored.lock().unwrap_or_else(PoisonError::into_inner);
@@ -273,7 +262,7 @@ fn pull_writes_own_head_and_never_a_blob_or_history() {
     now_local.files = files;
     now_local.mtime = T2.into();
     assert_eq!(
-        engine::plan_one(&v, &now_local, "dev1", ConflictPolicy::Prompt, &dav).action,
+        engine::plan_one(&now_local, "dev1", ConflictPolicy::Prompt, &dav).action,
         PlanAction::InSync
     );
     assert_eq!(
@@ -288,45 +277,35 @@ fn pull_writes_own_head_and_never_a_blob_or_history() {
 
 #[test]
 fn in_sync_with_missing_own_head_repairs_the_base() {
-    let v = vault();
     let dav = MemoryDav::new();
     let s = save("G", "same", T1);
-    push_one(&v, &s, "dev2", &dav).unwrap();
+    push_one(&s, "dev2", &dav).unwrap();
     let plan = engine::plan(
-        &v,
         std::slice::from_ref(&s),
         "dev1",
         ConflictPolicy::Prompt,
         &dav,
     );
     assert_eq!(plan[0].action, PlanAction::InSync);
-    let summary = engine::execute(
-        &v,
-        &plan,
-        "dev1",
-        &dav,
-        &RecIo::default(),
-        &RecSink::default(),
-    );
+    let summary = engine::execute(&plan, "dev1", &dav, &RecIo::default(), &RecSink::default());
     assert_eq!(summary.in_sync, 1);
     assert_eq!(
-        decrypt_head(&v, &dav, &s, "dev1").hash,
+        read_head(&dav, &s, "dev1").hash,
         plan[0].local_hash.clone().unwrap()
     );
 }
 
 #[test]
 fn failed_restore_is_counted_and_the_run_continues() {
-    let v = vault();
     let dav = MemoryDav::new();
     let old = save("G", "old", T1);
-    push_one(&v, &old, "dev1", &dav).unwrap();
-    push_one(&v, &with_content(&old, "new", T2), "dev2", &dav).unwrap();
+    push_one(&old, "dev1", &dav).unwrap();
+    push_one(&with_content(&old, "new", T2), "dev2", &dav).unwrap();
     let fresh = save("FRESH", "x", T1);
-    let plan = engine::plan(&v, &[old, fresh], "dev1", ConflictPolicy::Prompt, &dav);
+    let plan = engine::plan(&[old, fresh], "dev1", ConflictPolicy::Prompt, &dav);
     let io = RecIo::default();
     io.fail_first.store(true, Ordering::SeqCst);
-    let s = engine::execute(&v, &plan, "dev1", &dav, &io, &RecSink::default());
+    let s = engine::execute(&plan, "dev1", &dav, &io, &RecSink::default());
     assert_eq!((s.errors, s.pushed, s.pulled), (1, 1, 0));
     assert_eq!(s.error_messages, vec!["G: restore aborted".to_string()]);
 }
@@ -345,20 +324,19 @@ impl SaveIo for ErrIo {
 
 #[test]
 fn pull_hash_types_fetch_and_write_failures_and_keeps_the_base() {
-    let v = vault();
     let dav = MemoryDav::new();
     let s = save("G", "x", T1);
-    push_one(&v, &s, "dev2", &dav).unwrap();
-    let hash = decrypt_head(&v, &dav, &s, "dev2").hash;
+    push_one(&s, "dev2", &dav).unwrap();
+    let hash = read_head(&dav, &s, "dev2").hash;
 
-    let missing = engine::pull_hash(&v, 0, &s, "0000", T1, "dev1", &dav, &RecIo::default());
+    let missing = engine::pull_hash(0, &s, "0000", T1, "dev1", &dav, &RecIo::default());
     assert!(matches!(
         missing,
         Err(RestoreError::Fetch(SyncError::BlobNotFound(_)))
     ));
-    let write = engine::pull_hash(&v, 0, &s, &hash, T1, "dev1", &dav, &ErrIo);
+    let write = engine::pull_hash(0, &s, &hash, T1, "dev1", &dav, &ErrIo);
     assert!(matches!(write, Err(RestoreError::Write(ref m)) if m == "disk full"));
-    let own_head = format!("{}/heads/dev1.json", remote_path(&v, &s));
+    let own_head = format!("{}/heads/dev1.json", remote_path(&s));
     assert!(
         dav.read(&own_head).is_none(),
         "a failed pull must not write this device's head"
@@ -367,7 +345,6 @@ fn pull_hash_types_fetch_and_write_failures_and_keeps_the_base() {
 
 #[test]
 fn cancel_stops_before_the_next_item() {
-    let v = vault();
     let dav = MemoryDav::new();
     let plan: Vec<_> = ["A", "B", "C"]
         .iter()
@@ -377,19 +354,17 @@ fn cancel_stops_before_the_next_item() {
         cancel_after: Some(1),
         ..Default::default()
     };
-    let s = engine::execute(&v, &plan, "dev1", &dav, &RecIo::default(), &sink);
+    let s = engine::execute(&plan, "dev1", &dav, &RecIo::default(), &sink);
     assert!(s.cancelled);
     assert_eq!(s.pushed, 1);
 }
 
 #[test]
 fn execute_refuses_to_push_a_remote_only_save() {
-    let v = vault();
     let dav = MemoryDav::new();
     let mut entry = engine::forced_push(save("G", "x", T1)).unwrap();
     entry.save.files.clear();
     let s = engine::execute(
-        &v,
         &[entry],
         "dev1",
         &dav,
@@ -402,11 +377,10 @@ fn execute_refuses_to_push_a_remote_only_save() {
 
 #[test]
 fn push_with_unknown_mtime_stamps_now() {
-    let v = vault();
     let dav = MemoryDav::new();
     let s = save("G", "x", "");
-    push_one(&v, &s, "dev1", &dav).unwrap();
-    assert!(!decrypt_head(&v, &dav, &s, "dev1").mtime.is_empty());
+    push_one(&s, "dev1", &dav).unwrap();
+    assert!(!read_head(&dav, &s, "dev1").mtime.is_empty());
 }
 
 #[test]
@@ -437,7 +411,6 @@ fn headline_mirrors_shell_common() {
 
 #[test]
 fn remote_only_lists_server_slots_missing_locally() {
-    let v = vault();
     let dav = MemoryDav::new();
     let mk = |slot: &str| {
         let mut s = save("x", "rom-save", T1);
@@ -449,15 +422,15 @@ fn remote_only_lists_server_slots_missing_locally() {
         s.group_key = build_group_key(SystemId::Nds, "AMCE-1A2B", slot);
         s
     };
-    push_one(&v, &mk("battery"), "dev2", &dav).unwrap();
-    push_one(&v, &mk("slot-1"), "dev2", &dav).unwrap();
+    push_one(&mk("battery"), "dev2", &dav).unwrap();
+    push_one(&mk("slot-1"), "dev2", &dav).unwrap();
     let roms = [RomRef {
         system: SystemId::Nds,
         rom_id: "AMCE-1A2B".into(),
         display_name: "Mario Kart DS".into(),
     }];
     let local: std::collections::BTreeSet<String> = ["nds/AMCE-1A2B/battery".to_string()].into();
-    let found = remote_only_saves(&v, &roms, &local, &dav);
+    let found = remote_only_saves(&roms, &local, &dav);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].group_key, "nds/AMCE-1A2B/slot-1");
     assert!(found[0].files.is_empty());
@@ -466,7 +439,6 @@ fn remote_only_lists_server_slots_missing_locally() {
 
 #[test]
 fn remote_only_titles_lists_server_slots_missing_locally() {
-    let v = vault();
     let dav = MemoryDav::new();
     let mk = |key: &str, slot: &str| {
         let mut s = save(key, "native", T1);
@@ -474,9 +446,9 @@ fn remote_only_titles_lists_server_slots_missing_locally() {
         s.group_key = build_group_key(SystemId::Switch, key, slot);
         s
     };
-    push_one(&v, &mk("supermarioodyssey", "main"), "switch-1", &dav).unwrap();
-    push_one(&v, &mk("supermarioodyssey", "device"), "switch-1", &dav).unwrap();
-    push_one(&v, &mk("zelda", "main"), "switch-1", &dav).unwrap();
+    push_one(&mk("supermarioodyssey", "main"), "switch-1", &dav).unwrap();
+    push_one(&mk("supermarioodyssey", "device"), "switch-1", &dav).unwrap();
+    push_one(&mk("zelda", "main"), "switch-1", &dav).unwrap();
     let titles = [
         TitleRef {
             title_id: "0100000000010000".into(),
@@ -492,7 +464,7 @@ fn remote_only_titles_lists_server_slots_missing_locally() {
         },
     ];
     let local: std::collections::BTreeSet<String> = ["switch/zelda/main".to_string()].into();
-    let found = remote_only_titles(&v, &titles, &local, &dav);
+    let found = remote_only_titles(&titles, &local, &dav);
     let keys: Vec<&str> = found.iter().map(|s| s.group_key.as_str()).collect();
     assert_eq!(
         keys,
@@ -511,16 +483,14 @@ fn remote_only_titles_lists_server_slots_missing_locally() {
 }
 
 #[test]
-fn plan_and_execute_with_plain_vault() {
-    let v = Vault::plain();
+fn plan_and_execute_writes_readable_layout() {
     let dav = MemoryDav::new();
     let old = save("0100ABC000123000", "old", T1);
-    push_one(&v, &old, "dev1", &dav).unwrap();
-    push_one(&v, &with_content(&old, "new", T2), "dev2", &dav).unwrap();
+    push_one(&old, "dev1", &dav).unwrap();
+    push_one(&with_content(&old, "new", T2), "dev2", &dav).unwrap();
     let fresh = save("FRESH", "local", T1);
 
     let plan = engine::plan(
-        &v,
         &[old.clone(), fresh.clone()],
         "dev1",
         ConflictPolicy::Prompt,
@@ -531,7 +501,7 @@ fn plan_and_execute_with_plain_vault() {
 
     let io = RecIo::default();
     let sink = RecSink::default();
-    let summary = engine::execute(&v, &plan, "dev1", &dav, &io, &sink);
+    let summary = engine::execute(&plan, "dev1", &dav, &io, &sink);
     assert_eq!(summary.pulled, 1);
     assert_eq!(summary.pushed, 1);
     let restored = io.restored.lock().unwrap_or_else(PoisonError::into_inner);
@@ -539,7 +509,7 @@ fn plan_and_execute_with_plain_vault() {
         restored[0].2,
         vec![("save.dat".to_string(), b"new".to_vec())]
     );
-    assert_eq!(decrypt_head(&v, &dav, &old, "dev1").mtime, T2);
+    assert_eq!(read_head(&dav, &old, "dev1").mtime, T2);
     assert!(
         dav.keys()
             .iter()

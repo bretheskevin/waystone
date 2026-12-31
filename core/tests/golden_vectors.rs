@@ -2,9 +2,9 @@ use waystone_core::adapters::Adapter;
 use waystone_core::adapters::jksv::JksvAdapter;
 use waystone_core::adapters::mgba::MgbaAdapter;
 use waystone_core::adapters::rom_keyed::RomKeyedAdapter;
-use waystone_core::crypto::Vault;
 use waystone_core::model::*;
 use waystone_core::packaging::{canonical_zip, content_hash, package, unzip};
+use waystone_core::path::path_segment;
 
 /// Vector 1: single file, known content -> exact zip bytes -> exact hash
 #[test]
@@ -42,7 +42,7 @@ fn golden_multi_file_zip_order_independent() {
     assert_eq!(content_hash(&zip_a), content_hash(&zip_b));
 }
 
-/// Vector 3: full pipeline (adapter -> package -> encrypt -> decrypt -> unpackage)
+/// Vector 3: full pipeline (adapter -> package -> unpackage)
 #[test]
 fn golden_full_pipeline_round_trip() {
     let raw = RawTree {
@@ -60,37 +60,13 @@ fn golden_full_pipeline_round_trip() {
     assert!(!zip_bytes.is_empty());
     assert_eq!(entry.content.hash, content_hash(&zip_bytes));
 
-    let (vault, _recovery) = Vault::init("golden-test-passphrase").unwrap();
-    let encrypted = vault.encrypt_blob(&zip_bytes).unwrap();
-    assert_ne!(encrypted, zip_bytes);
-
-    let decrypted = vault.decrypt_blob(&encrypted).unwrap();
-    assert_eq!(decrypted, zip_bytes);
-
-    let restored_files = unzip(&decrypted).unwrap();
+    let restored_files = unzip(&zip_bytes).unwrap();
     assert_eq!(restored_files.len(), 1);
     assert_eq!(restored_files[0].0, "data.sav");
     assert_eq!(restored_files[0].1, vec![0xCA, 0xFE, 0xBA, 0xBE]);
 }
 
-/// Vector 4: HMAC blob names are deterministic with same vault
-#[test]
-fn golden_hmac_determinism() {
-    let (vault, _recovery) = Vault::init("determinism-test").unwrap();
-    let keys_json = vault.keys_json().unwrap();
-
-    let vault2 = Vault::unlock_with_passphrase("determinism-test", &keys_json).unwrap();
-
-    let name1 = vault.blob_name("abc123");
-    let name2 = vault2.blob_name("abc123");
-    assert_eq!(name1, name2);
-
-    let seg1 = vault.path_segment("switch");
-    let seg2 = vault2.path_segment("switch");
-    assert_eq!(seg1, seg2);
-}
-
-/// Vector 5: mgba adapter round-trip
+/// Vector 4: mgba adapter round-trip
 #[test]
 fn golden_mgba_round_trip() {
     let raw = RawTree {
@@ -114,7 +90,7 @@ fn golden_mgba_round_trip() {
     assert_eq!(entry.content.hash, entry2.content.hash);
 }
 
-/// Vector 6: rom_keyed adapter round-trip (battery + slot + DSiWare), ROM-identity keys
+/// Vector 5: rom_keyed adapter round-trip (battery + slot + DSiWare), ROM-identity keys
 #[test]
 fn golden_rom_keyed_round_trip() {
     let raw = RawTree {
@@ -162,13 +138,11 @@ fn golden_rom_keyed_round_trip() {
     assert_eq!(entry.content.hash, entry2.content.hash);
 }
 
-/// Vector: unencrypted-server marker and readable path-segment slug (cross-device contract)
+/// Vector: readable path-segment slug (cross-device contract)
 #[test]
-fn golden_plain_keys_json_and_path_segment() {
-    use waystone_core::crypto::PLAIN_KEYS_JSON;
-    assert_eq!(PLAIN_KEYS_JSON, br#"{"encryption":"none","version":1}"#);
+fn golden_path_segment() {
     assert_eq!(
-        Vault::plain().path_segment("Pokemon Emerald (U)"),
+        path_segment("Pokemon Emerald (U)"),
         "Pokemon_Emerald_U-3531057c"
     );
 }
