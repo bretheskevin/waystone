@@ -3,6 +3,7 @@
 #include <string>
 #include "net.h"
 #include "saves.h"
+#include "users.h"
 #include "wsconfig.h"
 #include "secure_clear.h"
 
@@ -25,8 +26,13 @@ struct OwnedWebDavCfg {
     OwnedWebDavCfg& operator=(OwnedWebDavCfg&&) = delete;
 };
 
+// dav.server_url is the SYNC base URL, <server>/users/<slug> (apply_session_user); the plain
+// config.server_url is the root, for the login check and the user list only (session_root_cfg).
 struct Session {
     AccountUid uid = {};
+    std::string account_name;  // nickname of uid ("" when unread)
+    // Waystone user of uid (accounts.tsv); dav.server_url is that user's space once it is set.
+    WsUser user;
     std::string device_id;
     OwnedWebDavCfg dav;
     WaystoneShellConfig config;

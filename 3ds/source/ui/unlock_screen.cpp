@@ -176,7 +176,6 @@ void UnlockScreen::poll() {
         return;
     }
 
-    session_->dav.server_url = session_->config.server_url;
     session_->dav.user       = session_->config.username;
     session_->dav.pass       = wizard_.value(FIELD_PASSWORD);
     persist_session(session_->dav.pass);

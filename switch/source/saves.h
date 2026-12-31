@@ -53,6 +53,18 @@ std::vector<uint8_t> extract_save_json(const TitleInfo& title, AccountUid uid,
 // Returns true on success, false on failure.
 bool get_active_account(AccountUid* out_uid);
 
+// A console account and its nickname ("" when the profile could not be read).
+struct SwitchAccount {
+    AccountUid uid;
+    std::string nickname;
+};
+
+// Every account of the console (accountListAllUsers), with nicknames. Empty on failure (logged).
+std::vector<SwitchAccount> list_accounts();
+
+// Nickname of one account (accountGetProfile + accountProfileGet), "" when unavailable.
+std::string account_nickname(AccountUid uid);
+
 // Get current UTC time as ISO 8601 string (e.g. "2026-09-02T15:30:00Z").
 std::string current_utc_time();
 

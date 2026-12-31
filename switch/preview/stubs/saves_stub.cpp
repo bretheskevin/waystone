@@ -38,3 +38,16 @@ int write_save_files(u64 /*title_id*/, AccountUid /*uid*/, SwitchSaveKind /*kind
 {
     return 0;
 }
+
+std::vector<SwitchAccount> list_accounts()
+{
+    SwitchAccount a;
+    a.uid = {};
+    a.nickname = "Preview";
+    return {a};
+}
+
+std::string account_nickname(AccountUid /*uid*/)
+{
+    return "Preview";
+}

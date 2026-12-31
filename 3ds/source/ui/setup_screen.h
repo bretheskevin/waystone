@@ -10,7 +10,8 @@
 #include <vector>
 
 // Welcome -> server URL -> WebDAV login. Finishing the login step checks the login on a worker
-// thread, then writes config.json + session.bin and loads the title list.
+// thread, then writes config.json + session.bin; the user step (UserPickerScreen) follows, then
+// the title list.
 class SetupScreen : public Screen {
 public:
     SetupScreen(Session* session);

@@ -1,6 +1,7 @@
 #include "loading_screen.h"
 #include "title_list_screen.h"
 #include "unlock_screen.h"
+#include "user_picker_screen.h"
 #include "app.h"
 #include "theme.h"
 #include "widgets.h"
@@ -44,12 +45,29 @@ void LoadingScreen::worker_entry(void* arg) {
             self->ctx_.done.store(true);
             return;
         }
-        self->session_->dav.server_url = self->session_->config.server_url;
         self->session_->dav.user       = self->session_->config.username;
         self->session_->dav.pass       = webdav_pass;
         zeroize_string(webdav_pass);
         printf("[session] auto log-in: session restored\n");
     }
+
+    Session* session = self->session_;
+    if (session->config.user_slug.empty()) {
+        printf("[session] no Waystone user chosen -> user picker\n");
+        self->ctx_.result.success    = true;
+        self->ctx_.result.needs_user = true;
+        self->ctx_.done.store(true);
+        return;
+    }
+    if (!apply_session_user(session)) {
+        self->ctx_.result.success = false;
+        self->ctx_.result.error   = "Could not build the address of your saves";
+        self->ctx_.done.store(true);
+        return;
+    }
+    if (!ensure_user_space(session_root_cfg(session), session->config.user_slug))
+        printf("[session] ensure_user_space users/%s failed (not fatal, sync creates it)\n",
+               session->config.user_slug.c_str());
 
     {
         WebDavCfg dav = self->session_->dav.as_cfg();
@@ -107,6 +125,12 @@ void LoadingScreen::on_done() {
         worker_thread_ = 0;
     }
 
+    if (ctx_.result.success && ctx_.result.needs_user) {
+        printf("[loading] no user -> UserPickerScreen\n");
+        // set_screen deletes 'this' — no member access after this point
+        App::instance().set_screen(new UserPickerScreen(session_, false));
+        return;
+    }
     if (ctx_.result.success) {
         // set_screen deletes 'this' — no member access after this point
         App::instance().set_screen(

@@ -34,6 +34,7 @@ extern "C" {
 
 static const char* const LOG_DIR  = "sdmc:/waystone";
 static const char* const LOG_PATH = "sdmc:/waystone/log.txt";
+static const char* const SESSION_EXPIRED = "session expired";
 
 // stdout/stderr go to nxlink when netloaded; otherwise to a size-capped file on
 // the SD card so crashes on real hardware leave a post-mortem behind.
@@ -139,20 +140,24 @@ int main(int argc, char* argv[])
                     std::string webdav_pass;
                     if (!session_store_load(webdav_pass)) {
                         printf("[session] auto log-in: session.bin unusable\n");
-                        return {false, "session expired", {}};
+                        return {false, SESSION_EXPIRED, {}};
                     }
                     printf("[session] auto log-in: session restored\n");
-                    session.dav.server_url = session.config.server_url;
                     session.dav.user       = session.config.username;
                     session.dav.pass       = std::move(webdav_pass);
                     zeroize_string(webdav_pass);
-                    return {true, "", load_titles_after_sign_in(&session)};
+                    return open_user_session(&session);
                 };
 
                 // on_failure runs from RefreshPump::run() on the render thread.
                 // pushActivity is safe; popActivity is NOT (UAF).
-                auto on_failure = [&session](const std::string&) {
-                    session_store_clear();
+                auto on_failure = [&session](const std::string& error) {
+                    if (error == SESSION_EXPIRED) {
+                        session_store_clear();
+                    } else {
+                        printf("[session] auto log-in: user space unavailable (%s), session.bin kept\n",
+                               error.c_str());
+                    }
                     brls::Application::pushActivity(new UnlockActivity(&session));
                 };
 

@@ -2,6 +2,7 @@
 #include "loading_activity.h"
 #include "session_store.h"
 #include "setup_activity.h"
+#include "user_session.h"
 #include "keymap_switch.h"
 #include "kit/confirm_dialog.h"
 #include "kit/overlay.h"
@@ -79,6 +80,7 @@ void UnlockActivity::run_forget() {
     printf("[ui] login: forgetting server (device=%s)\n", session_->device_id.c_str());
     bool ok = forget_server_login(session_->config, session_->config_path.c_str(),
                                   session_->dav.user, session_->dav.pass);
+    forget_account_users();
     zeroize_secrets();
     printf("[ui] login: forget %s -> SetupActivity (pushed, login stays below)\n",
            ok ? "done" : "partially FAILED");
@@ -93,12 +95,11 @@ void UnlockActivity::do_login() {
     auto worker = [session, pwd = std::move(password_copy)]() mutable
         -> LoadingActivity::LoadResult {
         printf("[session] log in start\n");
-        session->dav.server_url = session->config.server_url;
         session->dav.user       = session->config.username;
         session->dav.pass       = std::move(pwd);
         zeroize_string(pwd);
 
-        int rc = webdav_check_login(session->dav.as_cfg());
+        int rc = webdav_check_login(session_root_cfg(session));
         if (rc != 0) {
             printf("[session] log in failed (rc=%d)\n", rc);
             zeroize_string(session->dav.pass);
@@ -106,7 +107,7 @@ void UnlockActivity::do_login() {
         }
         printf("[session] log in ok\n");
         persist_session(session->dav.pass);
-        return {true, "", load_titles_after_sign_in(session)};
+        return open_user_session(session);
     };
 
     zeroize_string(values_[FIELD_PASSWORD]);

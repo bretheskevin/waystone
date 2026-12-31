@@ -220,6 +220,8 @@ OBJS+=( $(cxx "$SHELL_COMMON/sync_summary.cpp"    sc_sync_summary) )
 OBJS+=( $(cxx "$SHELL_COMMON/rom_parse.cpp"       sc_rom_parse) )
 # Update status/dialog text + check outcome (UpdateFlow); HTTP stubbed in stubs/updater_net_stub.cpp.
 OBJS+=( $(cxx "$SHELL_COMMON/updater.cpp"         sc_updater) )
+# Switch account -> Waystone user map (accounts.tsv); users.h itself is stubbed in stubs/users_stub.cpp.
+OBJS+=( $(cxx "$SHELL_COMMON/account_map.cpp"     sc_account_map) )
 
 # ---------------------------------------------------------------------------
 # Preview stubs (replace Switch-only or complex real implementations)

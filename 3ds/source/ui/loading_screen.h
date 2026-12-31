@@ -11,7 +11,8 @@ struct LoadResult {
     bool                   success;
     std::string            error;
     std::vector<TitleInfo> titles;
-    LoadResult() : success(false) {}
+    bool                   needs_user;  // success, but no Waystone user chosen yet -> picker
+    LoadResult() : success(false), needs_user(false) {}
 };
 
 // Worker-visible shared state (value member — no heap alloc).

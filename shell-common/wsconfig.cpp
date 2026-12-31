@@ -65,6 +65,8 @@ WaystoneShellConfig wsconfig_load(const char* path) {
 
     cfg.server_url = json_unescape(json_get_string(buf.c_str(), "server_url"));
     cfg.username   = json_unescape(json_get_string(buf.c_str(), "username"));
+    cfg.user_slug  = json_unescape(json_get_string(buf.c_str(), "user_slug"));
+    cfg.user_name  = json_unescape(json_get_string(buf.c_str(), "user_name"));
 
     std::string policy_str = json_get_string(buf.c_str(), "conflict_policy");
     if (policy_str == "prompt")
@@ -92,7 +94,9 @@ bool wsconfig_save(const WaystoneShellConfig& cfg, const char* path) {
         "  \"server_url\": \"" + json_escape(cfg.server_url) + "\",\n"
         "  \"username\": \"" + json_escape(cfg.username) + "\",\n"
         "  \"conflict_policy\": \"" + policy_val + "\",\n"
-        "  \"safety_backup\": \"" + backup_val + "\"\n"
+        "  \"safety_backup\": \"" + backup_val + "\",\n"
+        "  \"user_slug\": \"" + json_escape(cfg.user_slug) + "\",\n"
+        "  \"user_name\": \"" + json_escape(cfg.user_name) + "\"\n"
         "}";
 
     FILE* f = fopen(path, "wb");

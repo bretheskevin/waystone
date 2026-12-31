@@ -2,6 +2,7 @@
 #include "sync_controller.h"
 #include "title_list_activity.h"
 #include "keymap_switch.h"
+#include "user_session.h"
 #include <cstdio>
 #include <cmath>
 
@@ -105,7 +106,10 @@ void LoadingActivity::on_worker_done() {
     // pushActivity is safe (adds on top, does not destroy us).
     // Pump cleanup happens in ~LoadingActivity().
 
-    if (result_.success) {
+    if (result_.success && result_.needs_user) {
+        printf("[ui] LoadingActivity success, account has no user -> user picker\n");
+        push_user_picker(session_, result_.users, false);
+    } else if (result_.success) {
         printf("[ui] LoadingActivity success -> push_dashboard\n");
         push_dashboard_deferred();
     } else {
@@ -147,9 +151,35 @@ std::vector<TitleInfo> load_titles_after_sign_in(Session* session) {
     return titles;
 }
 
+LoadingActivity::LoadResult open_user_session(Session* session) {
+    LoadingActivity::LoadResult r;
+    session->account_name = account_nickname(session->uid);
+    const WebDavCfg root = session_root_cfg(session);
+    WsUser user;
+    if (!lookup_account_user(session->uid, &user)) {
+        printf("[session] no Waystone user for this account -> listing users for the picker\n");
+        if (!list_users(root, &r.users)) {
+            printf("[session] user list FAILED\n");
+            r.error = "Could not list the Waystone users on the server";
+            return r;
+        }
+        r.success    = true;
+        r.needs_user = true;
+        return r;
+    }
+    apply_session_user(session, user);
+    if (session->dav.server_url.empty()) {
+        r.error = "Could not build the address of your saves";
+        return r;
+    }
+    if (!ensure_user_space(root, user.slug))
+        printf("[session] ensure_user_space users/%s failed (not fatal, sync creates it)\n", user.slug.c_str());
+    r.titles  = load_titles_after_sign_in(session);
+    r.success = true;
+    return r;
+}
+
 void push_dashboard(Session* session) {
-    auto worker = [session]() -> LoadingActivity::LoadResult {
-        return {true, "", load_titles_after_sign_in(session)};
-    };
+    auto worker = [session]() { return open_user_session(session); };
     brls::Application::pushActivity(new LoadingActivity(session, worker));
 }
