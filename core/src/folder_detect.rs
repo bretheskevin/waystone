@@ -7,7 +7,7 @@ use crate::adapters::checkpoint::CheckpointAdapter;
 use crate::adapters::lichii::SAVE_ROOT as LICHII_SAVE_ROOT;
 use crate::adapters::mgba::MgbaAdapter;
 use crate::model::SystemId;
-use crate::rom_pair::pair_roms;
+use crate::rom_pair::{is_hidden, pair_roms};
 use crate::rom_systems::{GLOBAL_SAVE_DIR, base_name, parent_dir, rom_system_for_file};
 use crate::title_index::is_title_id;
 
@@ -30,10 +30,6 @@ pub fn adapter_systems(adapter: &str) -> Vec<SystemId> {
         "mgba" => vec![SystemId::Gba, SystemId::Gbc, SystemId::Gb],
         _ => Vec::new(),
     }
-}
-
-fn is_hidden(path: &str) -> bool {
-    path.split('/').any(|c| c.starts_with('.'))
 }
 
 fn visible(paths: &[String]) -> Vec<&str> {

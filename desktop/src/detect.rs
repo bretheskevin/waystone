@@ -5,7 +5,7 @@
 
 use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
-use crate::model::{DetectedSource, FolderLayout, TargetInput, target_from_input};
+use crate::model::{DetectedSource, FolderLayout, TargetInput, system_names, target_from_input};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::fs::ReadDir;
@@ -236,7 +236,7 @@ pub fn detect_folder_layout(path: &Path) -> FolderLayout {
     let entries = listing.files.len() + listing.dirs.len();
     match detect_layout(&listing.files, &listing.dirs) {
         Some(g) => {
-            let systems: Vec<String> = g.systems.iter().map(|s| s.as_str().to_string()).collect();
+            let systems = system_names(&g.systems);
             log::info!(
                 "[detect] folder layout {shown}: detected adapter={} systems=[{}] beside_roms={} \
                  (entries={entries}, capped={})",
@@ -1618,10 +1618,6 @@ mod tests {
         assert_eq!(mgba_system(&v(&["/r/a.gba", "/r/b.gbc"])), SystemId::Gba);
     }
 
-    fn layout(path: &Path) -> FolderLayout {
-        detect_folder_layout(path)
-    }
-
     fn detected(adapter: &str, systems: &[&str], beside: bool) -> FolderLayout {
         FolderLayout::Detected {
             adapter: adapter.into(),
@@ -1633,7 +1629,10 @@ mod tests {
     #[test]
     fn folder_layout_missing_path() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(layout(&tmp.path().join("nope")), FolderLayout::Missing);
+        assert_eq!(
+            detect_folder_layout(&tmp.path().join("nope")),
+            FolderLayout::Missing
+        );
     }
 
     #[test]
@@ -1641,27 +1640,33 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("x.gba");
         write(&f, b"rom");
-        assert_eq!(layout(&f), FolderLayout::Missing);
+        assert_eq!(detect_folder_layout(&f), FolderLayout::Missing);
     }
 
     #[test]
     fn folder_layout_empty_dir() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(layout(tmp.path()), FolderLayout::Empty);
+        assert_eq!(detect_folder_layout(tmp.path()), FolderLayout::Empty);
     }
 
     #[test]
     fn folder_layout_jksv() {
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("Game/main/save.dat"), b"s");
-        assert_eq!(layout(tmp.path()), detected("jksv", &["switch"], false));
+        assert_eq!(
+            detect_folder_layout(tmp.path()),
+            detected("jksv", &["switch"], false)
+        );
     }
 
     #[test]
     fn folder_layout_lichii_from_empty_save_root() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("nand/user/save")).unwrap();
-        assert_eq!(layout(tmp.path()), detected("lichii", &["switch"], false));
+        assert_eq!(
+            detect_folder_layout(tmp.path()),
+            detected("lichii", &["switch"], false)
+        );
     }
 
     #[test]
@@ -1669,14 +1674,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("Game.gba"), b"rom");
         write(&tmp.path().join("Game.sav"), b"sav");
-        assert_eq!(layout(tmp.path()), detected("rom_keyed", &[], true));
+        assert_eq!(
+            detect_folder_layout(tmp.path()),
+            detected("rom_keyed", &[], true)
+        );
     }
 
     #[test]
     fn folder_layout_ignores_entries_deeper_than_max_depth() {
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("a/b/c/d/e/x.gba"), b"rom");
-        assert_eq!(layout(tmp.path()), FolderLayout::Empty);
+        assert_eq!(detect_folder_layout(tmp.path()), FolderLayout::Empty);
     }
 
     #[test]
@@ -1701,7 +1709,7 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         // root reads any folder: nothing to check there.
         let listable = std::fs::read_dir(&locked).is_ok();
-        let found = layout(&locked);
+        let found = detect_folder_layout(&locked);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         if !listable {
             assert!(
@@ -1720,7 +1728,7 @@ mod tests {
         std::fs::create_dir_all(locked.join("saves")).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let searchable = std::fs::metadata(locked.join("saves")).is_ok();
-        let found = layout(&locked.join("saves"));
+        let found = detect_folder_layout(&locked.join("saves"));
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         if !searchable {
             assert!(

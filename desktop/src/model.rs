@@ -1,11 +1,12 @@
 //! Serializable views the GUI renders (camelCase JSON); built by `crate::actions`.
 
-use crate::config::{KNOWN_ADAPTERS, KNOWN_SYSTEMS, SyncTarget};
+use crate::config::{KNOWN_ADAPTERS, SyncTarget};
 use crate::helpers;
 use crate::presets::PRESETS;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use waystone_core::folder_detect;
+use waystone_core::model::SystemId;
 use zeroize::Zeroize;
 
 /// Sync state of one save or target, as `{"kind": ..., "message"?: ...}`.
@@ -163,12 +164,11 @@ pub struct PresetInfo {
     pub needs_save_dir: bool,
 }
 
-/// What the "add source" form offers: adapters, systems and emulator presets.
+/// What the "add source" form offers: adapters and emulator presets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCatalog {
     pub adapters: Vec<AdapterInfo>,
-    pub systems: Vec<String>,
     pub presets: Vec<PresetInfo>,
 }
 
@@ -239,6 +239,11 @@ pub fn adapter_label(id: &str) -> &str {
     }
 }
 
+/// `systems` by the names the config and the UI use.
+pub fn system_names(systems: &[SystemId]) -> Vec<String> {
+    systems.iter().map(|s| s.as_str().to_string()).collect()
+}
+
 pub fn source_catalog() -> SourceCatalog {
     SourceCatalog {
         adapters: KNOWN_ADAPTERS
@@ -249,13 +254,9 @@ pub fn source_catalog() -> SourceCatalog {
                 needs_system: !helpers::is_rom_keyed(id),
                 fixed_system: helpers::fixed_system(id).map(str::to_string),
                 uses_presets: helpers::uses_presets(id),
-                systems: folder_detect::adapter_systems(id)
-                    .iter()
-                    .map(|s| s.as_str().to_string())
-                    .collect(),
+                systems: system_names(&folder_detect::adapter_systems(id)),
             })
             .collect(),
-        systems: KNOWN_SYSTEMS.iter().map(|s| s.to_string()).collect(),
         presets: PRESETS
             .iter()
             .map(|p| PresetInfo {
@@ -391,14 +392,12 @@ mod tests {
     }
 
     #[test]
-    fn source_catalog_lists_every_known_adapter_system_and_preset() {
+    fn source_catalog_lists_every_known_adapter_and_preset() {
         let cat = source_catalog();
         let ids: Vec<&str> = cat.adapters.iter().map(|a| a.id.as_str()).collect();
         for known in crate::config::KNOWN_ADAPTERS {
             assert!(ids.contains(known), "missing adapter {known}");
         }
-        let systems: Vec<&str> = cat.systems.iter().map(String::as_str).collect();
-        assert_eq!(systems, crate::config::KNOWN_SYSTEMS);
         let presets: Vec<&str> = cat.presets.iter().map(|p| p.id.as_str()).collect();
         for p in crate::presets::PRESETS {
             assert!(presets.contains(&p.id), "missing preset {}", p.id);

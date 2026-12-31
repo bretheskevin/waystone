@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { catalog, detected, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
+import { catalog, detected, foundLayout, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import type { TargetScan } from "@/lib/types";
 import { LibraryScreen } from "./LibraryScreen";
@@ -227,14 +227,8 @@ describe("LibraryScreen", () => {
         ...catalog.adapters,
         { id: "mgba", label: "mGBA", needsSystem: true, fixedSystem: null, usesPresets: false, systems: ["gba", "gbc", "gb"] },
       ],
-      systems: ["gba", "gbc", "gb"],
     });
-    mockApi.detectFolderLayout.mockResolvedValue({
-      kind: "detected",
-      adapter: "mgba",
-      systems: ["gba", "gbc", "gb"],
-      savesBesideRoms: false,
-    });
+    mockApi.detectFolderLayout.mockResolvedValue(foundLayout("mgba", ["gba", "gbc", "gb"]));
     renderLibrary();
 
     await user.click(await screen.findByRole("button", { name: "Options for RetroArch" }));

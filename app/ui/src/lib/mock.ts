@@ -79,7 +79,6 @@ const CATALOG: SourceCatalog = {
     { id: "checkpoint", label: "Checkpoint (3DS)", needsSystem: true, fixedSystem: null, usesPresets: false, systems: ["3ds", "switch"] },
     { id: "lichii", label: "Lichii (Switch emulator)", needsSystem: true, fixedSystem: "switch", usesPresets: false, systems: ["switch"] },
   ],
-  systems: ["switch", "3ds", "nds", "gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp"],
   presets: [
     { id: "retroarch", label: "RetroArch", needsSaveDir: true },
     { id: "melonds", label: "melonDS", needsSaveDir: false },

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
@@ -30,8 +30,6 @@ type Props = {
   onDone: () => void;
 };
 
-const muted = (text: string) => <span className="text-caption text-muted-foreground">{text}</span>;
-
 export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const qc = useQueryClient();
   const id = useId();
@@ -50,8 +48,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const info = catalog.adapters.find((a) => a.id === adapter);
   const systems = found ? found.systems : seedSystems(info, seed?.system);
   const effectiveSystem = systems.includes(system) ? system : (systems[0] ?? "");
-  const preset =
-    !presetTouched && found?.adapter === "rom_keyed" && found.savesBesideRoms ? NO_PRESET : chosenPreset;
+  const preset = !presetTouched && found?.savesBesideRoms ? NO_PRESET : chosenPreset;
   const usesPresets = !!info?.usesPresets;
   const presetInfo = usesPresets ? catalog.presets.find((p) => p.id === preset) : undefined;
   const systemOptions = systems.map((s) => ({ value: s, label: systemLabel(s) }));
@@ -60,23 +57,25 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     ...catalog.presets.map((p) => ({ value: p.id, label: p.label })),
   ];
   const describe = (savesBesideRoms: boolean) =>
-    muted(describeLayout(adapter, systems.length === 1 ? systems[0] : null, savesBesideRoms, info?.label));
+    describeLayout(adapter, systems.length === 1 ? systems[0] : null, savesBesideRoms, info?.label);
 
-  const folderHint = (): ReactNode => {
+  const folderNote = (): { hint?: string; error?: string } => {
     switch (check.state) {
       case "seed":
-        return seed ? describe(preset === NO_PRESET) : null;
+        return { hint: seed ? describe(preset === NO_PRESET) : undefined };
       case "blank":
-        return null;
+        return {};
       case "reading":
-        return muted("Looking at this folder…");
+        return { hint: "Looking at this folder…" };
       case "failed":
-        return <FormError message={`Checking this folder failed. ${errorMessage(check.error)}`} />;
-      case "read":
-        if (check.layout.kind !== "detected") return <FormError message={folderRefusal(check.layout)} />;
-        return describe(check.layout.savesBesideRoms);
+        return { error: `Checking this folder failed. ${errorMessage(check.error)}` };
+      case "refused":
+        return { error: folderRefusal(check.layout) };
+      case "detected":
+        return { hint: describe(check.layout.savesBesideRoms) };
     }
   };
+  const note = folderNote();
 
   const save = useMutation({
     mutationFn: (input: TargetInput) => api.upsertTarget(target?.id ?? null, input),
@@ -111,7 +110,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     setChosenPreset(value);
   };
 
-  const folderReady = check.state === "seed" || (check.state === "read" && check.layout.kind === "detected");
+  const folderReady = check.state === "seed" || check.state === "detected";
   const blocked = !path.trim() || !folderReady;
 
   const submit = (e: FormEvent) => {
@@ -133,7 +132,14 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       <Field id={`${id}-name`} label="Name">
         <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
-      <FolderField id={`${id}-path`} label="Folder" value={path} onChange={changeFolder} hint={folderHint()} />
+      <FolderField
+        id={`${id}-path`}
+        label="Folder"
+        value={path}
+        onChange={changeFolder}
+        hint={note.hint}
+        error={note.error}
+      />
       {initial && <RomFolderChoices folders={initial.romFolders} selected={path} onSelect={pickRomFolder} />}
       {systems.length > 1 && (
         <Field id={`${id}-system`} label="System">

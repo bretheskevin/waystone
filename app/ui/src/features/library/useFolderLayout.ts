@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { keys } from "@/lib/queries";
-import type { FolderLayout } from "@/lib/types";
+import type { DetectedLayout, FolderLayout, FolderRefusal } from "@/lib/types";
 import { useDebounced } from "@/lib/useDebounced";
 import type { FolderChange } from "./FolderField";
 
@@ -11,13 +11,14 @@ import type { FolderChange } from "./FolderField";
 const TYPING_PAUSE_MS = 300;
 
 // Where reading the source folder stands. "seed": the user has not changed the folder, the
-// stored or proposed layout holds.
-export type FolderCheck =
+// stored or proposed layout holds. "refused": the folder is empty, missing or unreadable.
+type FolderCheck =
   | { state: "seed" }
   | { state: "blank" }
   | { state: "reading" }
   | { state: "failed"; error: unknown }
-  | { state: "read"; layout: FolderLayout };
+  | { state: "refused"; layout: FolderRefusal }
+  | { state: "detected"; layout: DetectedLayout };
 
 async function detectFolderLayout(path: string): Promise<FolderLayout> {
   try {
@@ -55,9 +56,11 @@ export function useFolderLayout(path: string) {
   const check = ((): FolderCheck => {
     if (!detecting) return { state: "seed" };
     if (folder === "") return { state: "blank" };
-    if (settled && query.isError) return { state: "failed", error: query.error };
-    if (settled && query.data) return { state: "read", layout: query.data };
-    return { state: "reading" };
+    if (!settled) return { state: "reading" };
+    if (query.isError) return { state: "failed", error: query.error };
+    const layout = query.data;
+    if (!layout) return { state: "reading" };
+    return layout.kind === "detected" ? { state: "detected", layout } : { state: "refused", layout };
   })();
   const latest = detecting ? query.data : undefined;
   const found = latest?.kind === "detected" ? latest : undefined;

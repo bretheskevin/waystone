@@ -1,5 +1,13 @@
 import { systemShort } from "./systems";
-import type { AdapterInfo, FolderLayout } from "./types";
+import type { AdapterInfo, FolderRefusal } from "./types";
+
+// The tools that write these layouts' saves, by adapter id.
+const SAVE_TOOLS: Record<string, string | undefined> = {
+  jksv: "JKSV",
+  lichii: "Lichii",
+  checkpoint: "Checkpoint",
+  mgba: "mGBA",
+};
 
 // A save layout in plain words, shown under a source's folder. `system` is null while the folder
 // could hold several; an adapter this table doesn't know shows `label` (its catalog label).
@@ -9,16 +17,9 @@ export function describeLayout(
   savesBesideRoms = false,
   label?: string,
 ): string {
-  const forSystem = system ? ` for ${systemShort(system)}` : "";
+  const tool = SAVE_TOOLS[adapter];
+  if (tool) return system ? `${tool} saves for ${systemShort(system)}` : `${tool} saves`;
   switch (adapter) {
-    case "jksv":
-      return "JKSV saves for Switch";
-    case "lichii":
-      return "Lichii saves for Switch";
-    case "checkpoint":
-      return `Checkpoint saves${forSystem}`;
-    case "mgba":
-      return `mGBA saves${forSystem}`;
     case "twilight":
       return "TWiLight Menu++ SD card: ROMs and their saves";
     case "rom_keyed":
@@ -29,7 +30,7 @@ export function describeLayout(
 }
 
 // Why the source form refuses a folder it read.
-export function folderRefusal(layout: Exclude<FolderLayout, { kind: "detected" }>): string {
+export function folderRefusal(layout: FolderRefusal): string {
   switch (layout.kind) {
     case "empty":
       return "No saves or ROMs found in this folder. Choose the folder that holds them.";

@@ -7,6 +7,10 @@ describe("describeLayout", () => {
     expect(describeLayout("jksv", "switch")).toBe("JKSV saves for Switch");
   });
 
+  it("names JKSV saves without a system when it is not settled", () => {
+    expect(describeLayout("jksv", null)).toBe("JKSV saves");
+  });
+
   it("names Checkpoint saves for the settled system", () => {
     expect(describeLayout("checkpoint", "3ds")).toBe("Checkpoint saves for 3DS");
     expect(describeLayout("checkpoint", "switch")).toBe("Checkpoint saves for Switch");

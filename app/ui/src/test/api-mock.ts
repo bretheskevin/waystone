@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type {
   AppInfo,
+  DetectedLayout,
   DetectedSource,
   FolderLayout,
   SaveRow,
@@ -77,11 +78,18 @@ export const scan = (rows: SaveRow[], over: Partial<TargetScan> = {}): TargetSca
   ...over,
 });
 
+// What `detect_folder_layout` returns for a folder it recognized.
+export const foundLayout = (adapter: string, systems: string[], savesBesideRoms = false): DetectedLayout => ({
+  kind: "detected",
+  adapter,
+  systems,
+  savesBesideRoms,
+});
+
 export const catalog: SourceCatalog = {
   adapters: [
     { id: "rom_keyed", label: "Emulator saves next to ROMs", needsSystem: false, fixedSystem: null, usesPresets: true, systems: [] },
   ],
-  systems: ["gba"],
   presets: [{ id: "retroarch", label: "RetroArch", needsSaveDir: true }],
 };
 
@@ -129,9 +137,7 @@ export function makeApi() {
     detectSources: vi.fn().mockResolvedValue([] as DetectedSource[]),
     pickEmulatorApp: vi.fn().mockResolvedValue(null as string | null),
     detectFromExecutable: vi.fn().mockResolvedValue(detected()),
-    detectFolderLayout: vi
-      .fn()
-      .mockResolvedValue({ kind: "detected", adapter: "rom_keyed", systems: [], savesBesideRoms: false } as FolderLayout),
+    detectFolderLayout: vi.fn().mockResolvedValue(foundLayout("rom_keyed", []) as FolderLayout),
     logUi: vi.fn().mockResolvedValue(undefined),
     listen: vi.fn().mockResolvedValue(() => {}),
     checkUpdate: vi.fn().mockResolvedValue({ available: false, currentVersion: "0.8.0" }),

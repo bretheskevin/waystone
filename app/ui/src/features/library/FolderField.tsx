@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
@@ -12,12 +12,13 @@ type Props = {
   label: string;
   value: string;
   onChange: (v: string, how: FolderChange) => void;
-  // Shown under the input (what the folder holds, or why it is refused).
-  hint?: ReactNode;
+  // Under the input: what the folder holds (muted), or why it is refused.
+  hint?: string;
+  error?: string;
 };
 
 // A folder path, typed or picked with the system folder dialog.
-export function FolderField({ id, label, value, onChange, hint }: Props) {
+export function FolderField({ id, label, value, onChange, hint, error }: Props) {
   const pick = async () => {
     try {
       const path = await api.pickFolder();
@@ -27,7 +28,7 @@ export function FolderField({ id, label, value, onChange, hint }: Props) {
     }
   };
   return (
-    <Field id={id} label={label}>
+    <Field id={id} label={label} hint={hint}>
       <div className="flex gap-2">
         <Input
           id={id}
@@ -39,7 +40,7 @@ export function FolderField({ id, label, value, onChange, hint }: Props) {
           Browse
         </Button>
       </div>
-      {hint}
+      <FormError message={error ?? null} />
     </Field>
   );
 }
