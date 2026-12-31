@@ -68,7 +68,7 @@ Refused, with the line to write:
 - The self-update flow (Settings, update section): `Pas de vidéo : the updater needs a signed
   release on GitHub; the debug build has no update feed to reach` (UNVERIFIED: a local
   `latest.json` served next to dufs might work; not tried).
-- Native dialogs (the folder picker behind **Browse**, the recovery-key **Save to file** dialog):
+- Native dialogs (the folder picker behind **Browse**):
   not drivable through WebDriver; film the typed path instead (the Folder fields accept typing) and
   say so in the caption.
 
@@ -141,8 +141,8 @@ fake devices).
 
 - Window 1280x800 (`app/tauri.conf.json`), maximized by openbox in the 1280x800 screen: its title
   bar ("Waystone") takes ~22 px at the top, the webview gets the rest.
-- Screens: Setup (`features/setup/SetupWizard.tsx`: "Connect your server" → "Encryption" →
-  "You're connected" or "Save your recovery key"), Unlock, then the main layout with a left nav
+- Screens: Setup (`features/setup/SetupWizard.tsx`: one step, "Connect your server", button
+  **Connect**), Sign in (`features/signin/SignInScreen.tsx`, WebDAV password only), then the main layout with a left nav
   (Library, Conflicts, History, Snapshots, Settings) and the sync strip at the bottom.
 - Library (`features/library/`): header "Add source", **Sync all** split button (menu: Sync all,
   Push all, Pull all); source chips; the grid of `[data-tile]` buttons (name span, status span); the

@@ -22,7 +22,7 @@
 | Conflict policy | Configurable; default **newest-wins + archive loser** |
 | Game matching | Strong IDs auto-group; **filename-only matches confirmed once** |
 | Save states | **Backed up per-device, never cross-shared** |
-| Encryption | **Optional, per server**, chosen at setup: unencrypted (default) or client-side E2EE (passphrase + recovery key) |
+| Encryption | **None**: saves are stored as plain zips; confidentiality relies on the WebDAV login + HTTPS |
 | Design language | Premium, **native to each platform**, one shared design system |
 | Desktop form | Tauri app: GUI + CLI in one `waystone` binary (`app/`), over the UI-agnostic `desktop` library |
 
@@ -36,7 +36,6 @@
                  │  • normalized model (SaveId, SaveEntry…) │
                  │  • canonical deterministic ZIP           │
                  │  • sha256 content hashing                │
-                 │  • E2EE (Argon2id + XChaCha20-Poly1305)  │
                  │  • conflict / heads three-way algebra    │
                  │  • adapter FORMAT logic (parse/emit)     │
                  │  exposed: C ABI (cbindgen) + UniFFI      │
@@ -64,7 +63,7 @@
         └────────────────────────────────────┘
 ```
 
-**Principle:** the correctness-critical logic (packaging, hashing, encryption,
+**Principle:** the correctness-critical logic (packaging, hashing, path slugs,
 conflict) is written **once** in Rust and must behave byte-identically on every
 platform. It does **no I/O** — bytes in, decisions out — so it compiles cleanly
 to every target (no networking / no_std headaches). Everything with I/O
@@ -74,8 +73,7 @@ The FFI boundary passes **byte buffers and decisions**, never sockets or handles
 
 **FFI crate (`ffi/`):** `waystone-ffi` wraps `core` in a stable C ABI surface.
 Every correctness-critical function is exposed as `extern "C"`, with JSON
-strings for structured data, `{ptr,len}` byte buffers for binary, and an opaque
-`WsVault*` handle. A cbindgen-generated header (`ffi/include/waystone.h`) is
+strings for structured data and `{ptr,len}` byte buffers for binary. A cbindgen-generated header (`ffi/include/waystone.h`) is
 committed and tested for freshness. The Switch and 3DS C++ shells link against
 this staticlib.
 
@@ -84,7 +82,7 @@ orchestration layer consumed by **both** `desktop` and `mobile` (single source
 of truth — DRY). It defines a synchronous `WebDav` trait
 (`get`/`put`/`exists`/`propfind`/`mkdir_p`) and provides the top-level
 orchestration functions (`push_one`, `pull_one`, `read_remote_heads`,
-`fetch_blob`) on top of `core`'s crypto/packaging/conflict logic. `desktop`
+`fetch_blob`) on top of `core`'s packaging/conflict logic. `desktop`
 implements this trait via `BlockingWebDav` (reqwest blocking); async callers
 wrap it in `tokio::task::spawn_blocking`. Tested with an in-memory mock
 (5 round-trip and conflict tests).
@@ -99,7 +97,7 @@ through the Tauri updater (signed bundles listed in the release's `latest.json`)
 
 **Mobile crate (`mobile/`):** `waystone-mobile` is the Android UniFFI 0.32
 (proc-macro) binding foundation. It exposes a vertical slice to Kotlin: a
-`Vault` object, records, a `SyncDecision` enum, `WaystoneError`, a foreign
+records, a `SyncDecision` enum, `WaystoneError`, a foreign
 `WebDav` trait (Kotlin implements it via OkHttp, bridged to
 `waystone_sync::WebDav` by a `WebDavBridge` newtype), and free functions
 `jksv_normalize`/`push_one`/`pull_one`. Committed generated Kotlin bindings are
@@ -169,46 +167,19 @@ Weak matches across devices are grouped only after a **one-time user confirmatio
 
 ---
 
-## 5. Encryption (optional, per server)
+## 5. Server data format (no encryption)
 
-The mode is chosen once at server setup and recorded in `/keys.json`; every device
-reads it (`core::crypto::keys_mode`) and opens a `Vault` in that mode
-(`Vault::open`), so sync code is mode-agnostic.
-
-**Unencrypted (default).** `/keys.json` = `{"encryption":"none","version":1}`.
-Devices need only the WebDAV login; confidentiality relies on the WebDAV
-credentials + HTTPS. The server layout is human-readable: blobs are the plain
-canonical zip (`blobs/<sha256>.zip`), heads/history are plain JSON, and path
-segments go through a readable slug rule (`path_segment`, cross-device contract):
+Saves are stored as they are: confidentiality relies on the WebDAV credentials + HTTPS
+(an optional client-side encryption mode existed before the first deployment and was
+removed). There is no `keys.json`: a device needs only the WebDAV login. The layout is
+human-readable: blobs are the plain canonical zip (`blobs/<sha256>.zip`), heads/history are
+plain JSON, and path segments go through a readable slug rule
+(`core::path::path_segment`, FFI `ws_path_segment`, cross-device contract):
 
 - a name that is non-empty, at most 64 bytes, not `.`/`..`, and only `[A-Za-z0-9._-]` is kept as is;
 - otherwise: each other char → `_`, collapse `_` runs, trim `_`/`.` at both ends,
   truncate to 64 chars (empty → `x`), then append `-<first 8 hex of sha256(name)>`
   (e.g. `Pokemon Emerald (U)` → `Pokemon_Emerald_U-3531057c`).
-
-**Encrypted (zero-knowledge, unchanged).** `/keys.json` holds the wrapped MDK.
-Key hierarchy (all client-side; server never sees a key or plaintext):
-
-```
-passphrase ──Argon2id(salt)──► KEK_pass ─┐
-                                          ├─ wrap ─► stored on server (keys.json)
-recovery-key (one-time, shown at setup) ─► KEK_rec ┘
-                                          │
-      random 256-bit Master Data Key (MDK) ◄── unwrap with either KEK
-                                          │
-   • blob encryption:  XChaCha20-Poly1305(MDK-derived subkey)
-   • blob name:        HMAC(MDK, plaintext_hash)   ← dedup w/o content correlation
-   • path segments:    HMAC(MDK, system|game|slot) ← server sees opaque dirs only
-   • heads.json body:  encrypted with MDK
-```
-
-- **Recovery key** avoids "one forgotten passphrase = total loss" while staying
-  zero-knowledge. New-device enrollment: enter passphrase **or** recovery key →
-  unwrap MDK.
-- Crypto crates are `no_std + alloc` compatible (`argon2`, `chacha20poly1305`,
-  `sha2`, `hmac`) so encryption lives in the pure core.
-- **Consequence (accepted, encrypted mode only):** because metadata is obfuscated, saves are NOT plain
-  inspectable/rclone-able zips on the server — this is the cost of "most private".
 
 ---
 
@@ -218,18 +189,13 @@ Race-safety by data model (no server logic, no shared-file writes):
 
 ```
 webdav:/waystone/
-  keys.json                         # mode marker (plain) or wrapped MDK + salts (encrypted)
-  devices.json                      # deviceId registry (append-only per device)
-  <sys>/<game>/<slot>/              # plain: path_segment slugs; encrypted: HMAC hex
+  <sys>/<game>/<slot>/              # path_segment slugs
     heads/<deviceId>.json           # each device writes ONLY its own file
-    blobs/<sha256>.zip              # plain; encrypted: <hmac(sha256)>.bin
+    blobs/<sha256>.zip              # canonical zip, content-addressed
     history/<ts>-<deviceId>.json     # append-only pointers
-  <sys>/_titles/<deviceId>.json     # title id -> game name, one per device, sealed like heads
+  <sys>/_titles/<deviceId>.json     # title id -> game name, one per device, plain JSON
                                     # (written by the Switch app, read by `lichii` targets)
 ```
-
-Heads/history are plain JSON in the unencrypted mode and encrypted with the MDK
-otherwise.
 
 Every mutable pointer is **per-device** (`heads/<deviceId>.json`); blobs and
 history are **immutable/append-only**. No two clients ever write the same path →
@@ -247,7 +213,7 @@ merged = fold(all heads/<deviceId>.json)  → current head + set of device heads
 base   = heads/<thisDevice>.json           # what this device last agreed to
 
 local == head        → in sync            (write base = local)
-local == base        → remote advanced    → PULL head → decrypt → write() to device
+local == base        → remote advanced    → PULL head → unzip → write() to device
 head  == base        → local advanced     → PUSH local blob, update this device head
 else                 → CONFLICT (both moved since base)
                         default policy: newest mtime wins as head,
@@ -331,11 +297,11 @@ source consumed/ported by each shell.
 ## 10. Phased roadmap
 
 **Milestone 1 — buildable & testable on desktop NOW (no console toolchains/hardware):**
-- Cargo workspace scaffold; `core` crate with model, canonical zip, sha256, E2EE,
+- Cargo workspace scaffold; `core` crate with model, canonical zip, sha256,
   conflict/heads, jksv + mgba format adapters — with unit tests + **golden test
   vectors** (input → exact zip bytes → exact hash) that all shells must later pass.
 - `desktop` CLI shell (since split into the `desktop` library and the Tauri `app`): WebDAV client, exercises the full pipeline end-to-end
-  (extract-format → zip → encrypt → hash → push/pull → conflict → decrypt →
+  (extract-format → zip → hash → push/pull → conflict → unzip →
   restore) and acts as a "second device" to validate sync.
 - `deploy/`: `dufs` + `docker-compose.yml` for Dokploy; setup README.
 - Repo hygiene: `README`, `LICENSE` (GPL-3.0), `CONTRIBUTING`, `ARCHITECTURE.md`,
@@ -370,7 +336,6 @@ the moment they land.
 - **ctru-rs / cargo-3ds**, **aarch64-switch-rs / cargo-nx** — console Rust (if any
   shell code goes Rust); **libnx / libctru** (devkitPro) for the C++ shells.
 - **UniFFI** — Rust↔Kotlin bindings for Android.
-- **age/rage**, `argon2`, `chacha20poly1305` — E2EE reference.
 - **borealis** — Switch homebrew UI library.
 
 ---

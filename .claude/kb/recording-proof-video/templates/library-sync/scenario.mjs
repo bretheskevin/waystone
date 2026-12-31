@@ -1,5 +1,5 @@
 // library-sync: the GUI's core flow on a fresh PC. First-run setup against the run's WebDAV server
-// (unencrypted), a JKSV source added by typing its folder, the library grid with "Push needed",
+// (one step: URL + login), a JKSV source added by typing its folder, the library grid with "Push needed",
 // Sync all with the progress strip and the result toast, then every tile "In sync".
 // Run: scripts/record.sh <worktree> templates/library-sync/scenario.mjs <out-dir> "<badge>"
 // Labels are copied from app/ui/src (SetupWizard.tsx, LibraryScreen.tsx, SourceFormDialog.tsx,
@@ -21,19 +21,7 @@ export default async function scenario(rec, ctx) {
   await rec.highlight({ text: 'Leave it empty if your server needs no sign-in.' }, 'neutral');
   await rec.scene('setup-filled', { minMs: 4500 });
   await rec.clearHighlights();
-  await rec.click({ button: 'Continue' });
-
-  // Step 2: encryption, left off
-  await rec.waitFor({ text: 'Step 2 of 3' });
-  await rec.caption('1 · First run', 'Encryption stays off for this demo server');
-  await rec.scene('setup-encryption', { minMs: 3500 });
-  await rec.click({ button: 'Set up' });
-  await rec.wait(() => rec.waitFor({ text: "You're connected" }, { timeout: 30000 }));
-  const joined = await rec.text({ text: 'Server set up without encryption.' }).catch(() => null);
-  if (!joined) throw new FeatureMismatch('setup result: "Server set up without encryption." not shown');
-  await rec.caption('1 · First run', 'The empty server is now set up for this PC');
-  await rec.scene('setup-done', { minMs: 3500 });
-  await rec.click({ button: 'Continue' });
+  await rec.click({ button: 'Connect' });
 
   // 2 · Add a source: the folder is typed (the native picker behind Browse can't be driven here)
   await rec.waitFor({ text: 'Add a folder of saves to start syncing.' }, { timeout: 20000 });

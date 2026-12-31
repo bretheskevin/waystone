@@ -30,8 +30,8 @@ WAYSTONE_AUTH='user:password@/:rw' WAYSTONE_DOMAIN=saves.example.com docker comp
 
 > **Security:** Omitting `WAYSTONE_AUTH` leaves the server **world-writable** (anonymous mode).
 > This is fine for local development but **must not** be used in production.
-> Data on the server is E2EE (the server never sees plaintext), but without auth anyone can
-> write, delete, or bloat the store.
+> Without auth anyone can read, write, delete, or bloat the store: saves are stored as plain
+> zips and JSON.
 
 The Waystone client uses `https://<domain>` as the WebDAV URL, with the username and password
 from `WAYSTONE_AUTH` (the part before `@`).
@@ -48,7 +48,7 @@ This means there is no separate "auth mode" toggle -- the presence of a credenti
 ## Data
 
 Save data is stored in the `waystone-data` Docker volume.
-All data on the server is encrypted (E2EE); the server never sees plaintext.
+Saves are stored as plain zips and JSON: protect the server with `WAYSTONE_AUTH` and HTTPS.
 
 ## Backup
 
