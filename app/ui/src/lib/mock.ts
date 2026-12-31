@@ -158,7 +158,7 @@ export function createMockBackend() {
     username: "player" as string | null,
     targets: seedTargets(),
     rows: seedRows(),
-    settings: { conflictPolicy: "prompt", safetyBackup: true },
+    settings: { conflictPolicy: "prompt", safetyBackup: true, autoSync: true, startAtLogin: false },
     syncTimer: 0 as number | ReturnType<typeof setTimeout>,
     cancelled: false,
   };
@@ -218,6 +218,7 @@ export function createMockBackend() {
           headline: state.cancelled
             ? "Sync cancelled."
             : `Pushed ${pushed}, pulled ${pulled}, ${countOf(conflictCount, "conflict")}.`,
+          auto: false,
         });
         return;
       }
@@ -340,6 +341,8 @@ export function createMockBackend() {
       username: state.username,
       conflictPolicy: state.settings.conflictPolicy,
       safetyBackup: state.settings.safetyBackup,
+      autoSync: state.settings.autoSync,
+      startAtLogin: state.settings.startAtLogin,
       conflictPolicies: [
         { id: "prompt", label: "Ask me" },
         { id: "newestWins", label: "Newest save wins (older one kept in history)" },
@@ -349,7 +352,12 @@ export function createMockBackend() {
       const urlChanged = a.serverUrl !== state.serverUrl;
       state.serverUrl = String(a.serverUrl);
       state.username = (a.username as string | null) ?? null;
-      state.settings = { conflictPolicy: String(a.conflictPolicy), safetyBackup: Boolean(a.safetyBackup) };
+      state.settings = {
+        conflictPolicy: String(a.conflictPolicy),
+        safetyBackup: Boolean(a.safetyBackup),
+        autoSync: Boolean(a.autoSync),
+        startAtLogin: Boolean(a.startAtLogin),
+      };
       if (urlChanged) state.unlocked = false;
       return { effect: urlChanged ? "clearSession" : a.webdavPassword ? "rebuildCreds" : "none" };
     },

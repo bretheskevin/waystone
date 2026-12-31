@@ -4,6 +4,7 @@
 use crate::error::CmdError;
 use crate::progress::TauriSink;
 use crate::state::{AppState, BusyGuard, HeldSession, drop_off_runtime};
+use crate::{auto_sync, background};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -141,6 +142,8 @@ pub struct SettingsView {
     pub username: Option<String>,
     pub conflict_policy: &'static str,
     pub safety_backup: bool,
+    pub auto_sync: bool,
+    pub start_at_login: bool,
     pub conflict_policies: Vec<PolicyOption>,
 }
 
@@ -294,6 +297,8 @@ pub fn settings_view(config: &WaystoneConfig) -> SettingsView {
         username: config.username.clone(),
         conflict_policy: policy_id(config.conflict_policy),
         safety_backup: config.safety_backup,
+        auto_sync: config.auto_sync,
+        start_at_login: config.start_at_login,
         conflict_policies: POLICIES
             .iter()
             .map(|(_, id, label)| PolicyOption { id, label })
@@ -394,33 +399,40 @@ pub async fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
 #[tauri::command]
 pub async fn session_restore(state: State<'_, AppState>) -> CmdResult<SessionState> {
     log::info!("[ui] cmd session_restore");
-    let result = async {
-        if state.session.read().await.is_some() {
-            return Ok(SessionState::UNLOCKED);
-        }
-        let config = state.config.lock().await.clone();
-        if config.server_url.is_empty() {
-            return Ok(SessionState::locked(None));
-        }
-        let restored = actions::restore_session(
-            state.store.as_ref(),
-            &config.server_url,
-            config.username.clone(),
-        )
-        .await;
-        if let Some(creds) = restored {
-            state.replace_session(Some(creds)).await;
-            return Ok(SessionState::UNLOCKED);
-        }
-        let offline = actions::offline_reason(config.server_url.clone())
-            .await
-            .map(offline_info);
-        Ok(SessionState::locked(offline))
-    }
-    .await;
+    let result = restore_into(&state).await;
     done("session_restore", result, |s| {
         format!("unlocked={}, offline={}", s.unlocked, s.offline.is_some())
     })
+}
+
+/// Restores the keychain session into `state` when there is none yet. The window's
+/// `session_restore` and the auto sync service both call it; `restore_lock` makes the second
+/// caller wait and then find the session the first one restored.
+pub async fn restore_into(state: &AppState) -> CmdResult<SessionState> {
+    let _restoring = state.restore_lock.lock().await;
+    if state.session.read().await.is_some() {
+        log::info!("[vault] session restore: already unlocked");
+        return Ok(SessionState::UNLOCKED);
+    }
+    let config = state.config.lock().await.clone();
+    if config.server_url.is_empty() {
+        log::info!("[vault] session restore: no server configured");
+        return Ok(SessionState::locked(None));
+    }
+    let restored = actions::restore_session(
+        state.store.as_ref(),
+        &config.server_url,
+        config.username.clone(),
+    )
+    .await;
+    if let Some(creds) = restored {
+        state.replace_session(Some(creds)).await;
+        return Ok(SessionState::UNLOCKED);
+    }
+    let offline = actions::offline_reason(config.server_url.clone())
+        .await
+        .map(offline_info);
+    Ok(SessionState::locked(offline))
 }
 
 /// The WebDAV username and the password known without asking (`known_webdav_identity`), for the
@@ -494,6 +506,7 @@ async fn probe_encrypted(
 
 #[tauri::command]
 pub async fn unlock(
+    app: AppHandle,
     state: State<'_, AppState>,
     secret: Option<String>,
     webdav_password: Option<String>,
@@ -521,6 +534,9 @@ pub async fn unlock(
         Ok(())
     }
     .await;
+    if result.is_ok() {
+        auto_sync::retry_now(&app);
+    }
     done("unlock", result, ok_unit)
 }
 
@@ -537,6 +553,7 @@ fn server_url_rule(server_url: &str) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn setup(
+    app: AppHandle,
     state: State<'_, AppState>,
     server_url: String,
     username: String,
@@ -581,6 +598,9 @@ pub async fn setup(
         Ok(outcome)
     }
     .await;
+    // The server (and so the session the service can use) may have changed, even on a refusal
+    // that kept the server (`keeps_server`).
+    auto_sync::reconfigure(&app).await;
     done("setup", result, |o| {
         format!("encrypted={}, joined={}", o.encrypted, o.joined)
     })
@@ -630,6 +650,7 @@ pub async fn list_targets(state: State<'_, AppState>) -> CmdResult<Vec<TargetVie
 
 #[tauri::command]
 pub async fn upsert_target(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: Option<usize>,
     target: TargetInput,
@@ -647,11 +668,18 @@ pub async fn upsert_target(
         commit_targets(&state, &mut config, next)
     }
     .await;
+    if result.is_ok() {
+        auto_sync::reconfigure(&app).await;
+    }
     done("upsert_target", result, |v| format!("targets={}", v.len()))
 }
 
 #[tauri::command]
-pub async fn remove_target(state: State<'_, AppState>, id: usize) -> CmdResult<Vec<TargetView>> {
+pub async fn remove_target(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: usize,
+) -> CmdResult<Vec<TargetView>> {
     log::info!("[ui] cmd remove_target id={id}");
     let result = async {
         let mut config = state.config.lock().await;
@@ -659,6 +687,9 @@ pub async fn remove_target(state: State<'_, AppState>, id: usize) -> CmdResult<V
         commit_targets(&state, &mut config, next)
     }
     .await;
+    if result.is_ok() {
+        auto_sync::reconfigure(&app).await;
+    }
     done("remove_target", result, |v| format!("targets={}", v.len()))
 }
 
@@ -753,20 +784,14 @@ pub async fn start_sync(
         let selection = selection_of(selection);
         check_selection(&selection, config.targets.len())?;
         let busy = claim_busy(&state)?;
-        state.sync_cancel.store(false, Ordering::SeqCst);
-        let sink = Arc::new(TauriSink {
-            app,
-            cancel: Arc::clone(&state.sync_cancel),
-        });
+        let sink = TauriSink::for_run(app, &state.sync_cancel, false);
         let mode = run_mode_of(mode);
         // run_sync drops its clone on a blocking thread; `creds` drops through HeldSession.
         let creds = SessionCreds::clone(&creds);
         tauri::async_runtime::spawn(async move {
             let targets = config.targets.clone();
-            let dyn_sink: Arc<dyn waystone_sync::engine::SyncProgressSink + Send + Sync> =
-                sink.clone();
             let summary =
-                actions::run_sync(selection, mode, targets, config, creds, dyn_sink).await;
+                actions::run_sync(selection, mode, targets, config, creds, sink.clone()).await;
             log::info!("[sync] gui run finished: {}", summary.headline());
             // Freed before `finished`: the window may start the next sync as soon as it hears it.
             drop(busy);
@@ -912,23 +937,30 @@ pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<SettingsView>
     let view = settings_view(&*state.config.lock().await);
     done("get_settings", Ok(view), |v| {
         format!(
-            "policy={}, safety_backup={}",
-            v.conflict_policy, v.safety_backup
+            "policy={}, safety_backup={}, auto_sync={}, start_at_login={}",
+            v.conflict_policy, v.safety_backup, v.auto_sync, v.start_at_login
         )
     })
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri maps each setting to a top-level command argument"
+)]
 pub async fn save_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     server_url: String,
     username: Option<String>,
     mut webdav_password: Option<String>,
     conflict_policy: String,
     safety_backup: bool,
+    auto_sync: bool,
+    start_at_login: bool,
 ) -> CmdResult<SettingsResult> {
     log::info!(
-        "[ui] cmd save_settings server={} user={username:?} password={} policy={conflict_policy} safety_backup={safety_backup}",
+        "[ui] cmd save_settings server={} user={username:?} password={} policy={conflict_policy} safety_backup={safety_backup} auto_sync={auto_sync} start_at_login={start_at_login}",
         redact_userinfo(&server_url),
         webdav_password.is_some()
     );
@@ -946,6 +978,8 @@ pub async fn save_settings(
             webdav_password,
             conflict_policy,
             safety_backup,
+            auto_sync,
+            start_at_login,
         };
         let unlocked = state.session.read().await.is_some();
         let (effect, config) = {
@@ -957,6 +991,7 @@ pub async fn save_settings(
             *config = next.clone();
             (effect, next)
         };
+        background::apply_login_item(&app, config.start_at_login);
         let id = effect_id(&effect);
         match effect {
             SettingsEffect::ClearSession => state.forget_session().await,
@@ -977,6 +1012,8 @@ pub async fn save_settings(
         Ok(SettingsResult { effect: id })
     }
     .await;
+    // Also after a failed credentials rebuild: the config was saved by then.
+    auto_sync::reconfigure(&app).await;
     done("save_settings", result, |r| format!("effect={}", r.effect))
 }
 
@@ -1197,6 +1234,8 @@ mod tests {
             username: Some("kev".into()),
             conflict_policy: ConflictPolicy::Prompt,
             safety_backup: false,
+            auto_sync: false,
+            start_at_login: true,
             ..Default::default()
         };
         assert_eq!(
@@ -1206,6 +1245,8 @@ mod tests {
                 "username": "kev",
                 "conflictPolicy": "prompt",
                 "safetyBackup": false,
+                "autoSync": false,
+                "startAtLogin": true,
                 "conflictPolicies": [
                     {"id": "newestWins", "label": "Newest save wins (older one kept in history)"},
                     {"id": "prompt", "label": "Ask me"}

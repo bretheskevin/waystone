@@ -4,10 +4,9 @@ import { toast } from "sonner";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { OptionSelect } from "@/components/OptionSelect";
+import { SwitchField } from "@/components/SwitchField";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { api, logUi } from "@/lib/api";
 import { NO_SIGN_IN_HINT } from "@/lib/hints";
 import { reportRejection } from "@/lib/notify";
@@ -28,6 +27,8 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
   const [password, setPassword] = useState("");
   const [policy, setPolicy] = useState(settings.conflictPolicy);
   const [safety, setSafety] = useState(settings.safetyBackup);
+  const [autoSync, setAutoSync] = useState(settings.autoSync);
+  const [startAtLogin, setStartAtLogin] = useState(settings.startAtLogin);
   const [invalid, setInvalid] = useState<string | null>(null);
 
   const save = useMutation({
@@ -38,6 +39,8 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
         webdavPassword: password || null,
         conflictPolicy: policy,
         safetyBackup: safety,
+        autoSync,
+        startAtLogin,
       }),
     onSuccess: ({ effect }) => {
       logUi("info", `settings saved (effect=${effect})`);
@@ -97,13 +100,27 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
           className="w-[280px]"
         />
       </Field>
-      <div className="flex items-start gap-3">
-        <Switch id={`${id}-safety`} checked={safety} onCheckedChange={setSafety} className="mt-0.5" />
-        <div className="flex flex-col gap-1">
-          <Label htmlFor={`${id}-safety`}>Keep a snapshot before replacing a save</Label>
-          <span className="text-caption text-muted-foreground">Snapshots stay on this PC and can be restored later.</span>
-        </div>
-      </div>
+      <SwitchField
+        id={`${id}-auto`}
+        label="Sync automatically"
+        hint="Uploads a save a few seconds after a game writes it, and syncs everything when Waystone starts. With this on, closing the window keeps Waystone running in the tray."
+        checked={autoSync}
+        onCheckedChange={setAutoSync}
+      />
+      <SwitchField
+        id={`${id}-login`}
+        label="Start at login"
+        hint="Waystone starts hidden in the tray when you log in to this computer."
+        checked={startAtLogin}
+        onCheckedChange={setStartAtLogin}
+      />
+      <SwitchField
+        id={`${id}-safety`}
+        label="Keep a snapshot before replacing a save"
+        hint="Snapshots stay on this PC and can be restored later."
+        checked={safety}
+        onCheckedChange={setSafety}
+      />
       <FormError message={invalid} />
       <div>
         <Button type="submit" disabled={save.isPending}>

@@ -1,22 +1,43 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auto_sync;
+mod background;
 mod commands;
 mod error;
 mod progress;
 mod state;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 use waystone_desktop::config::WaystoneConfig;
 use waystone_desktop::keychain::OsKeychain;
 use waystone_desktop::{APP_TARGET, APP_VERSION, logging};
 
+/// The login item starts the app with this flag: the window stays hidden, auto sync runs.
+pub const BACKGROUND_FLAG: &str = "--background";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Gui { hidden: bool },
+    Cli,
+}
+
+/// The window without arguments or with the login item's flag alone; anything else is the CLI.
+fn launch_of<S: AsRef<OsStr>>(args: &[S]) -> Launch {
+    match args {
+        [] | [_] => Launch::Gui { hidden: false },
+        [_, flag] if flag.as_ref() == BACKGROUND_FLAG => Launch::Gui { hidden: true },
+        _ => Launch::Cli,
+    }
+}
+
 fn main() {
     let args: Vec<OsString> = std::env::args_os().collect();
-    if args.len() > 1 {
-        std::process::exit(run_cli(args));
+    // Before the CLI dispatch: the login item's `--background` starts the GUI, not the CLI.
+    match launch_of(&args) {
+        Launch::Cli => std::process::exit(run_cli(args)),
+        Launch::Gui { hidden } => run_gui(hidden),
     }
-    run_gui();
 }
 
 /// With arguments the binary is the CLI (`waystone_desktop::cli`), which sets up its own logging.
@@ -100,7 +121,43 @@ fn set_aside(config_path: &std::path::Path) -> Option<std::path::PathBuf> {
     }
 }
 
-fn run_gui() {
+/// Tray, login item, auto sync, then the window (hidden on a login start). None is fatal.
+fn setup_background(app: &tauri::App, hidden: bool, start_at_login: bool) {
+    match background::install_tray(app) {
+        Ok(()) => log::info!("[ui] tray icon installed"),
+        Err(e) => log::warn!("[ui] tray icon failed: {e}"),
+    }
+    let handle = app.handle().clone();
+    background::apply_login_item(&handle, start_at_login);
+    auto_sync::start(handle.clone());
+    if hidden {
+        log::info!("[ui] started hidden: window stays in the tray");
+    } else {
+        background::show_main(&handle, "start");
+    }
+}
+
+/// Closing the main window hides it to the tray while auto sync runs; otherwise the app quits.
+fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use tauri::Manager;
+    let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    if window.label() != background::MAIN_WINDOW {
+        return;
+    }
+    if window.state::<state::AppState>().auto_sync_on() {
+        api.prevent_close();
+        match window.hide() {
+            Ok(()) => log::info!("[ui] window close -> hidden to tray"),
+            Err(e) => log::warn!("[ui] window close: hiding failed: {e}"),
+        }
+    } else {
+        log::info!("[ui] window close -> quitting (auto sync off)");
+    }
+}
+
+fn run_gui(hidden: bool) {
     let config_dir = match WaystoneConfig::config_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -115,16 +172,37 @@ fn run_gui() {
         ),
         Err(e) => eprintln!("warning: file logging disabled: {e:#}"),
     }
+    log::info!("[app] gui start (hidden={hidden})");
     let config_path = config_dir.join("config.json");
     let config = load_config(&config_path);
+    let start_at_login = config.start_at_login;
     let state = state::AppState::new(config, config_path, Arc::new(OsKeychain));
 
     let result = tauri::Builder::default()
+        // First: a second launch hands its arguments to this instance and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if launch_of(&argv) == (Launch::Gui { hidden: true }) {
+                log::info!("[app] second instance started in the background: window left as is");
+            } else {
+                log::info!("[app] second instance started: showing the window");
+                background::show_main(app, "second instance");
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![BACKGROUND_FLAG]),
+        ))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .setup(move |app| {
+            setup_background(app, hidden, start_at_login);
+            Ok(())
+        })
+        .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::session_restore,
@@ -172,6 +250,49 @@ fn run_gui() {
 
 #[cfg(test)]
 mod tests {
+    use super::{BACKGROUND_FLAG, Launch, launch_of};
+    use std::ffi::OsString;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn no_argument_starts_the_window() {
+        assert_eq!(
+            launch_of(&args(&["waystone"])),
+            Launch::Gui { hidden: false }
+        );
+        assert_eq!(launch_of::<OsString>(&[]), Launch::Gui { hidden: false });
+        assert_eq!(
+            launch_of(&["waystone".to_string()]),
+            Launch::Gui { hidden: false },
+            "a second instance's arguments come as strings"
+        );
+    }
+
+    #[test]
+    fn the_background_flag_alone_starts_hidden() {
+        assert_eq!(
+            launch_of(&args(&["waystone", BACKGROUND_FLAG])),
+            Launch::Gui { hidden: true }
+        );
+    }
+
+    #[test]
+    fn any_other_argument_is_the_cli() {
+        assert_eq!(launch_of(&args(&["waystone", "sync"])), Launch::Cli);
+        assert_eq!(launch_of(&args(&["waystone", "--version"])), Launch::Cli);
+        assert_eq!(
+            launch_of(&args(&["waystone", BACKGROUND_FLAG, "sync"])),
+            Launch::Cli
+        );
+        assert_eq!(
+            launch_of(&args(&["waystone", "sync", BACKGROUND_FLAG])),
+            Launch::Cli
+        );
+    }
+
     #[test]
     fn an_unreadable_config_is_set_aside_with_its_content() {
         let dir = std::env::temp_dir().join(format!("waystone-aside-{}", std::process::id()));

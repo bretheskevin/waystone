@@ -6,7 +6,7 @@ use waystone_core::adapters::lichii::ADAPTER_ID as LICHII_ADAPTER;
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::rom_flavor::SaveFlavor;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct SyncTarget {
     pub name: String,
     pub path: PathBuf,
@@ -113,6 +113,12 @@ pub struct WaystoneConfig {
     pub targets: Vec<SyncTarget>,
     #[serde(default = "default_true")]
     pub safety_backup: bool,
+    /// Push a changed save automatically (the app's background watcher).
+    #[serde(default = "default_true")]
+    pub auto_sync: bool,
+    /// Start at login, hidden in the tray.
+    #[serde(default)]
+    pub start_at_login: bool,
 }
 
 impl Default for WaystoneConfig {
@@ -124,6 +130,8 @@ impl Default for WaystoneConfig {
             username: None,
             targets: Vec::new(),
             safety_backup: true,
+            auto_sync: true,
+            start_at_login: false,
         }
     }
 }
@@ -323,6 +331,8 @@ mod tests {
                 "switch",
             )],
             safety_backup: true,
+            auto_sync: true,
+            start_at_login: false,
         };
         let json = serde_json::to_string_pretty(&cfg).unwrap();
         let cfg2: WaystoneConfig = serde_json::from_str(&json).unwrap();
@@ -369,6 +379,17 @@ mod tests {
         );
         assert!(cfg.username.is_none());
         assert!(cfg.safety_backup);
+        assert!(cfg.auto_sync, "auto sync is on by default");
+        assert!(!cfg.start_at_login, "start at login is opt-in");
+    }
+
+    #[test]
+    fn config_without_background_keys_turns_auto_sync_on_and_login_off() {
+        let json =
+            r#"{"device_id":"dev","server_url":"http://srv","conflict_policy":"newest-wins"}"#;
+        let cfg: WaystoneConfig = serde_json::from_str(json).unwrap();
+        assert!(cfg.auto_sync);
+        assert!(!cfg.start_at_login);
     }
 
     #[test]
@@ -380,6 +401,8 @@ mod tests {
             username: Some("alice".into()),
             targets: vec![],
             safety_backup: true,
+            auto_sync: true,
+            start_at_login: false,
         };
         let json = serde_json::to_string_pretty(&cfg).unwrap();
         let cfg2: WaystoneConfig = serde_json::from_str(&json).unwrap();
@@ -397,6 +420,8 @@ mod tests {
             username: None,
             targets: vec![],
             safety_backup: true,
+            auto_sync: true,
+            start_at_login: false,
         };
         let json = serde_json::to_string_pretty(&cfg).unwrap();
         assert!(!json.contains("username"));

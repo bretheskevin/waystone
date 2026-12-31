@@ -3,8 +3,9 @@
 - `desktop/` (`waystone-desktop`) is a UI-agnostic **library**: `actions` return values (DTOs in
   `model`, camelCase serde), `settings::apply_settings` is pure (caller saves the config). The GUI
   owns transient UI state (queued conflict resolutions, offline banners, selection).
-- `app/` (`waystone-app`) is the only binary, `waystone`: the Tauri GUI without arguments, the CLI
-  (`waystone_desktop::cli::run_from`) with any argument. Release builds use the Windows GUI
+- `app/` (`waystone-app`) is the only binary, `waystone`: the Tauri GUI without arguments (or with
+  exactly `--background`, the login item's flag: started hidden, `main.rs` `launch_of`), the CLI
+  (`waystone_desktop::cli::run_from`) with any other argument. Release builds use the Windows GUI
   subsystem; `main.rs` `attach_parent_console` attaches the parent console only when stdout has
   no handle, so piped output (`waystone.exe --version | ...`) still reaches the pipe.
 - **Gotcha:** the last `SessionCreds` / `BlockingWebDav` must be dropped on a blocking thread
@@ -53,8 +54,30 @@
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).
+- `sync_run::RunMode::AutoPush` (automatic sync) plans like `Sync` but never pulls (the user's
+  choice: a running emulator could write its in-memory save over a pulled one): plain pulls are
+  dropped (left for a manual sync), a conflict the server won under NewestWins becomes
+  `PlanAction::Conflict` (counted, skipped). `RunMode::Push` is a forced push (ignores the server
+  head), so never use it for automatic pushes.
 - An unreadable `config.json` is renamed `config.json.unreadable-<unix secs>` before the GUI starts
   from defaults (`app/src/main.rs` `set_aside`), else the first save would overwrite the sources.
 - PROPFIND hrefs are absolute paths (`/<base path>/…`): build child URLs from the collection path
   plus the href's last segment (`waystone_sync::orchestration::json_children`), never by joining
   the href to the server URL, which breaks on a server URL with a path.
+- Auto sync is an app-side service (`app/src/auto_sync.rs`), not the UI: a `notify` watcher on
+  each target's `path`/`save_dir` feeds a pure `Scheduler` keyed by the target's **folder**
+  (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target of that folder:
+  several sources may share one, nothing enforces unique paths) once quiet for 8 s; one full
+  `RunMode::Sync` runs when the service starts. Event paths map back through `root_map`, which
+  also holds each root's canonical path (macOS FSEvents reports symlink-resolved paths), to
+  **every** target folder whose root holds them (`folders_of`: source trees are read
+  recursively, so nested sources may all hold the changed save). It shares
+  the busy slot (retries after 5 s) and backs off 30 s doubling to 10 min when locked/offline; the
+  slot is freed before a batch's last `sync://finished`, including a cancelled or offline early
+  end. Any command that saves the sources or server must call `auto_sync::reconfigure` (it
+  rebuilds the watches off the async workers, one call at a time, and lifts the backoff); `unlock`
+  calls `auto_sync::retry_now`. `sync://finished` carries `auto: true` for its runs. The window
+  starts invisible (`tauri.conf.json` `visible: false`) and `setup` shows it unless hidden;
+  closing it hides to the tray only while auto sync is on (`main.rs` `on_window_event`).
+  `commands::restore_into` (behind `AppState::restore_lock`) is the one keychain restore path;
+  `forget_session` takes the same lock, so a logout never races a background restore.

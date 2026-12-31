@@ -18,7 +18,11 @@ pub struct AppState {
     pub session: tokio::sync::RwLock<Option<SessionCreds>>,
     pub store: Arc<dyn SecretStore>,
     pub sync_cancel: Arc<AtomicBool>,
+    /// Held while a keychain session is restored or forgotten, so the auto sync service and the
+    /// window's `session_restore` never restore at the same time, nor over a logout.
+    pub restore_lock: tokio::sync::Mutex<()>,
     busy: Arc<AtomicBool>,
+    auto_sync: AtomicBool,
     art_cache: Mutex<HashMap<ArtKey, Option<String>>>,
 }
 
@@ -73,13 +77,16 @@ impl Drop for BusyGuard {
 
 impl AppState {
     pub fn new(config: WaystoneConfig, config_path: PathBuf, store: Arc<dyn SecretStore>) -> Self {
+        let auto_sync = config.auto_sync;
         Self {
             config: tokio::sync::Mutex::new(config),
             config_path,
             session: tokio::sync::RwLock::new(None),
             store,
             sync_cancel: Arc::new(AtomicBool::new(false)),
+            restore_lock: tokio::sync::Mutex::new(()),
             busy: Arc::new(AtomicBool::new(false)),
+            auto_sync: AtomicBool::new(auto_sync),
             art_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -98,6 +105,18 @@ impl AppState {
 
     pub fn is_busy(&self) -> bool {
         self.busy.load(Ordering::SeqCst)
+    }
+
+    pub fn auto_sync_on(&self) -> bool {
+        self.auto_sync.load(Ordering::SeqCst)
+    }
+
+    pub fn set_auto_sync(&self, on: bool) {
+        let was = self.auto_sync.swap(on, Ordering::SeqCst);
+        log::info!(
+            "[sync] auto sync {} (was {was})",
+            if on { "on" } else { "off" }
+        );
     }
 
     pub fn log_dir(&self) -> &Path {
@@ -126,8 +145,10 @@ impl AppState {
         }
     }
 
-    /// Clears the keychain session and drops the in-memory one.
+    /// Clears the keychain session and drops the in-memory one. Waits for a restore in progress
+    /// (`restore_lock`), which would otherwise bring the forgotten session back once it ends.
     pub async fn forget_session(&self) {
+        let _restoring = self.restore_lock.lock().await;
         if let Err(e) = keychain::clear_session(self.store.as_ref()) {
             log::warn!("[vault] clearing the keychain session failed: {e:#}");
         }
@@ -170,6 +191,39 @@ mod tests {
     use super::*;
     use waystone_desktop::keychain::OsKeychain;
 
+    /// A keychain holding nothing, so a test never touches the OS one.
+    struct EmptyStore;
+
+    impl SecretStore for EmptyStore {
+        fn get(&self, _key: &str) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+        fn set(&self, _key: &str, _value: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn delete(&self, _key: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn forgetting_the_session_waits_for_a_restore_in_progress() {
+        let state = Arc::new(AppState::new(
+            WaystoneConfig::default(),
+            PathBuf::from("/c/config.json"),
+            Arc::new(EmptyStore),
+        ));
+        let restoring = state.restore_lock.lock().await;
+        let forgetting = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move { state.forget_session().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!forgetting.is_finished(), "waits until the restore ends");
+        drop(restoring);
+        forgetting.await.unwrap();
+    }
+
     #[test]
     fn art_is_cached_per_target_folder_not_per_target_id() {
         let state = AppState::new(
@@ -185,6 +239,24 @@ mod tests {
             Some(Some("data:a".into()))
         );
         assert_eq!(state.cached_art(&other, "nds/A/battery"), None);
+    }
+
+    #[test]
+    fn auto_sync_starts_from_the_config_and_can_be_switched() {
+        let off = WaystoneConfig {
+            auto_sync: false,
+            ..Default::default()
+        };
+        let state = AppState::new(off, PathBuf::from("/c/config.json"), Arc::new(OsKeychain));
+        assert!(!state.auto_sync_on());
+        state.set_auto_sync(true);
+        assert!(state.auto_sync_on());
+        let on = AppState::new(
+            WaystoneConfig::default(),
+            PathBuf::from("/c/config.json"),
+            Arc::new(OsKeychain),
+        );
+        assert!(on.auto_sync_on(), "on by default");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::lichii_games;
-use waystone_core::conflict::ConflictPolicy;
+use waystone_core::conflict::{ConflictPolicy, ConflictWinner, SyncDecision};
 use waystone_core::crypto::Vault;
 use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_sync::WebDav;
@@ -45,11 +45,14 @@ pub enum RunMode {
     Sync,
     Push,
     Pull,
+    /// Automatic push: plans like `Sync` (policy-respecting) but never pulls.
+    AutoPush,
 }
 
-/// Remote-only ROM slots can only be pulled, so a forced push never probes for them.
+/// Remote-only ROM slots can only be pulled, so neither a forced nor an automatic push probes
+/// for them.
 fn wants_remote_only(mode: RunMode) -> bool {
-    mode != RunMode::Push
+    !matches!(mode, RunMode::Push | RunMode::AutoPush)
 }
 
 #[derive(Debug, Default)]
@@ -260,12 +263,57 @@ pub fn plan_run(
                 .unzip();
             (o, e)
         }
+        RunMode::AutoPush => {
+            auto_push_entries(owners, engine::plan(vault, &saves, device_id, policy, dav))
+        }
     };
     PlannedRun {
         entries,
         owners,
         scan_errors,
     }
+}
+
+/// Keeps what an automatic push may do: a running emulator could write its in-memory save over
+/// a pulled one, so pulls are dropped (left for a manual sync), and a conflict the server won
+/// under the policy is kept as an unresolved conflict (counted, skipped by `engine::execute`).
+fn auto_push_entries(owners: Vec<usize>, entries: Vec<PlanEntry>) -> (Vec<usize>, Vec<PlanEntry>) {
+    let total = entries.len();
+    let (owners, entries): (Vec<usize>, Vec<PlanEntry>) = owners
+        .into_iter()
+        .zip(entries)
+        .filter_map(|(owner, mut e)| {
+            if e.action != engine::PlanAction::Pull {
+                return Some((owner, e));
+            }
+            if matches!(
+                e.decision,
+                Some(SyncDecision::ConflictResolved {
+                    winner: ConflictWinner::Remote,
+                    ..
+                })
+            ) {
+                log::info!(
+                    "[sync] {}: server save is newer -- not pulled automatically",
+                    e.save.group_key
+                );
+                e.action = engine::PlanAction::Conflict;
+                Some((owner, e))
+            } else {
+                log::info!(
+                    "[sync] {}: server has a newer save -- left for a manual sync",
+                    e.save.group_key
+                );
+                None
+            }
+        })
+        .unzip();
+    log::info!(
+        "[sync] auto-push plan: kept {} of {total} ({})",
+        entries.len(),
+        engine::describe(&entries)
+    );
+    (owners, entries)
 }
 
 /// Merges the Switch title index into the `cache` file (server names win); a failed or empty
@@ -489,6 +537,44 @@ mod tests {
             mtime: String::new(),
             files: vec![("battery".into(), b"x".to_vec())],
         }
+    }
+
+    fn plan_entry(group_key: &str, action: engine::PlanAction) -> PlanEntry {
+        let mut e = engine::forced_push(sample_save(group_key)).unwrap();
+        e.action = action;
+        e
+    }
+
+    #[test]
+    fn auto_push_keeps_safe_actions_and_never_pulls() {
+        use engine::PlanAction::*;
+        let mut plain_pull = plan_entry("pull", Pull);
+        plain_pull.decision = Some(SyncDecision::Pull {
+            head_hash: "h".into(),
+        });
+        let mut remote_won = plan_entry("remote-won", Pull);
+        remote_won.decision = Some(SyncDecision::ConflictResolved {
+            winner: ConflictWinner::Remote,
+            loser_hash: "l".into(),
+        });
+        let entries = vec![
+            plan_entry("push", Push),
+            plan_entry("conflict", Conflict),
+            plain_pull,
+            remote_won,
+            plan_entry("insync", InSync),
+            plan_entry("error", Error),
+        ];
+        let (owners, kept) = auto_push_entries(vec![0, 1, 2, 3, 4, 5], entries);
+        let actions: Vec<_> = kept.iter().map(|e| e.action).collect();
+        assert_eq!(actions, vec![Push, Conflict, Conflict, InSync, Error]);
+        assert_eq!(owners, vec![0, 1, 3, 4, 5]);
+        assert_eq!(kept[2].save.group_key, "remote-won");
+    }
+
+    #[test]
+    fn auto_push_does_not_probe_server_only_slots() {
+        assert!(!wants_remote_only(RunMode::AutoPush));
     }
 
     #[test]
