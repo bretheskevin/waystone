@@ -37,6 +37,8 @@ pub struct FinishedPayload {
     pub error_messages: Vec<String>,
     pub cancelled: bool,
     pub headline: String,
+    /// True for runs the auto sync service started (the window stays quiet when they did nothing).
+    pub auto: bool,
 }
 
 pub fn phase_id(phase: SyncPhase) -> &'static str {
@@ -56,7 +58,7 @@ pub fn item_payload(index: usize, total: usize, name: &str, phase: SyncPhase) ->
     }
 }
 
-pub fn finished_payload(summary: &SyncSummary) -> FinishedPayload {
+pub fn finished_payload(summary: &SyncSummary, auto: bool) -> FinishedPayload {
     FinishedPayload {
         pushed: summary.pushed,
         pulled: summary.pulled,
@@ -66,6 +68,7 @@ pub fn finished_payload(summary: &SyncSummary) -> FinishedPayload {
         error_messages: summary.error_messages.clone(),
         cancelled: summary.cancelled,
         headline: summary.headline(),
+        auto,
     }
 }
 
@@ -73,6 +76,8 @@ pub fn finished_payload(summary: &SyncSummary) -> FinishedPayload {
 pub struct TauriSink {
     pub app: AppHandle,
     pub cancel: Arc<AtomicBool>,
+    /// Started by the auto sync service rather than by the window.
+    pub auto: bool,
 }
 
 impl TauriSink {
@@ -83,7 +88,7 @@ impl TauriSink {
     }
 
     pub fn finished(&self, summary: &SyncSummary) {
-        self.emit(EVENT_FINISHED, finished_payload(summary));
+        self.emit(EVENT_FINISHED, finished_payload(summary, self.auto));
     }
 }
 
@@ -144,13 +149,20 @@ mod tests {
             error_messages: vec!["boom".into()],
             cancelled: true,
         };
-        let v = serde_json::to_value(finished_payload(&s)).unwrap();
+        let v = serde_json::to_value(finished_payload(&s, false)).unwrap();
         assert_eq!(
             v,
             json!({
                 "pushed": 1, "pulled": 2, "inSync": 3, "conflicts": 1, "errors": 1,
-                "errorMessages": ["boom"], "cancelled": true, "headline": s.headline()
+                "errorMessages": ["boom"], "cancelled": true, "headline": s.headline(),
+                "auto": false
             })
         );
+    }
+
+    #[test]
+    fn finished_payload_flags_automatic_runs() {
+        let v = serde_json::to_value(finished_payload(&SyncSummary::default(), true)).unwrap();
+        assert_eq!(v["auto"], json!(true));
     }
 }

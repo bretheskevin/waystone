@@ -18,7 +18,11 @@ pub struct AppState {
     pub session: tokio::sync::RwLock<Option<SessionCreds>>,
     pub store: Arc<dyn SecretStore>,
     pub sync_cancel: Arc<AtomicBool>,
+    /// Held while a keychain session is restored, so the auto sync service and the window's
+    /// `session_restore` never restore at the same time.
+    pub restore_lock: tokio::sync::Mutex<()>,
     busy: Arc<AtomicBool>,
+    auto_sync: AtomicBool,
     art_cache: Mutex<HashMap<ArtKey, Option<String>>>,
 }
 
@@ -73,13 +77,16 @@ impl Drop for BusyGuard {
 
 impl AppState {
     pub fn new(config: WaystoneConfig, config_path: PathBuf, store: Arc<dyn SecretStore>) -> Self {
+        let auto_sync = config.auto_sync;
         Self {
             config: tokio::sync::Mutex::new(config),
             config_path,
             session: tokio::sync::RwLock::new(None),
             store,
             sync_cancel: Arc::new(AtomicBool::new(false)),
+            restore_lock: tokio::sync::Mutex::new(()),
             busy: Arc::new(AtomicBool::new(false)),
+            auto_sync: AtomicBool::new(auto_sync),
             art_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -98,6 +105,18 @@ impl AppState {
 
     pub fn is_busy(&self) -> bool {
         self.busy.load(Ordering::SeqCst)
+    }
+
+    pub fn auto_sync_on(&self) -> bool {
+        self.auto_sync.load(Ordering::SeqCst)
+    }
+
+    pub fn set_auto_sync(&self, on: bool) {
+        let was = self.auto_sync.swap(on, Ordering::SeqCst);
+        log::info!(
+            "[sync] auto sync {} (was {was})",
+            if on { "on" } else { "off" }
+        );
     }
 
     pub fn log_dir(&self) -> &Path {
@@ -185,6 +204,24 @@ mod tests {
             Some(Some("data:a".into()))
         );
         assert_eq!(state.cached_art(&other, "nds/A/battery"), None);
+    }
+
+    #[test]
+    fn auto_sync_starts_from_the_config_and_can_be_switched() {
+        let off = WaystoneConfig {
+            auto_sync: false,
+            ..Default::default()
+        };
+        let state = AppState::new(off, PathBuf::from("/c/config.json"), Arc::new(OsKeychain));
+        assert!(!state.auto_sync_on());
+        state.set_auto_sync(true);
+        assert!(state.auto_sync_on());
+        let on = AppState::new(
+            WaystoneConfig::default(),
+            PathBuf::from("/c/config.json"),
+            Arc::new(OsKeychain),
+        );
+        assert!(on.auto_sync_on(), "on by default");
     }
 
     #[test]
