@@ -44,11 +44,13 @@ fn art_key(target: &SyncTarget, group_key: &str) -> ArtKey {
 /// holds (None when the lock file could not be used); dropping it frees both.
 pub struct BusyGuard {
     busy: Arc<AtomicBool>,
-    _lock: Option<SyncLock>,
+    lock: Option<SyncLock>,
 }
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
+        // The lock first: a claim made as soon as the slot is free must find the lock free too.
+        drop(self.lock.take());
         self.busy.store(false, Ordering::SeqCst);
         log::info!("[sync] busy slot released");
     }
@@ -83,18 +85,10 @@ impl AppState {
             log::info!("[sync] busy: a sync or restore is already running here");
             return None;
         }
-        let lock = match sync_lock::try_acquire(self.log_dir()) {
-            Ok(Some(lock)) => Some(lock),
-            Ok(None) => {
-                self.busy.store(false, Ordering::SeqCst);
-                log::info!("[sync] busy: another Waystone process is syncing");
-                return None;
-            }
-            Err(e) => {
-                // Never block the GUI on a lock-file I/O error.
-                log::warn!("[sync] sync lock unavailable ({e:#}); continuing without it");
-                None
-            }
+        let Some(lock) = sync_lock::claim(self.log_dir()) else {
+            self.busy.store(false, Ordering::SeqCst);
+            log::info!("[sync] busy: another Waystone process is syncing");
+            return None;
         };
         log::info!(
             "[sync] busy slot claimed (sync lock held: {})",
@@ -102,7 +96,7 @@ impl AppState {
         );
         Some(BusyGuard {
             busy: Arc::clone(&self.busy),
-            _lock: lock,
+            lock,
         })
     }
 
@@ -260,10 +254,12 @@ mod tests {
 
     #[test]
     fn one_busy_claim_at_a_time_until_it_is_dropped() {
+        // A real folder: a claim takes the sync lock next to the config.
+        let dir = tempfile::tempdir().unwrap();
         let state = AppState::new(
             WaystoneConfig::default(),
-            PathBuf::from("/c/config.json"),
-            Arc::new(OsKeychain),
+            dir.path().join("config.json"),
+            Arc::new(EmptyStore),
         );
         let first = state.claim_busy().expect("the slot starts free");
         assert!(state.is_busy());

@@ -64,9 +64,10 @@ impl From<anyhow::Error> for CmdError {
 impl From<waystone_desktop::sources::SourceError> for CmdError {
     fn from(e: waystone_desktop::sources::SourceError) -> Self {
         use waystone_desktop::sources::SourceError;
+        let message = e.to_string();
         match e {
-            SourceError::NotFound(id) => Self::not_found(format!("No source #{id}.")),
-            SourceError::Invalid(message) => Self::invalid(message),
+            SourceError::NotFound(_) => Self::not_found(message),
+            SourceError::Invalid(_) => Self::invalid(message),
         }
     }
 }

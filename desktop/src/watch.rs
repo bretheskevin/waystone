@@ -9,6 +9,7 @@ use crate::cli;
 use crate::cli_session;
 use crate::config::{CONFIG_FILE_NAME, WaystoneConfig};
 use crate::keychain::{NoKeychain, OsKeychain, SecretStore};
+use crate::sources;
 use crate::sync_lock::{self, SyncLock};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
@@ -95,14 +96,7 @@ impl AutoSyncHost for CliHost {
     }
 
     fn claim(&self) -> Option<Option<SyncLock>> {
-        match sync_lock::try_acquire(&self.config_dir) {
-            Ok(Some(lock)) => Some(Some(lock)),
-            Ok(None) => None,
-            Err(e) => {
-                log::warn!("[sync] watch: sync lock unavailable ({e:#}); syncing without it");
-                Some(None)
-            }
-        }
+        sync_lock::claim(&self.config_dir)
     }
 
     async fn config(&self) -> WaystoneConfig {
@@ -160,16 +154,8 @@ impl CliHost {
                 redact_userinfo(&new.server_url)
             );
         }
-        watch_sources(&self.auto, new.targets).await;
-        self.auto.retry_now();
-    }
-}
-
-/// `set_watched` off the async workers (it walks every folder tree).
-async fn watch_sources(auto: &Arc<AutoSync>, targets: Vec<crate::config::SyncTarget>) {
-    let auto = auto.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || auto.set_watched(&targets, true)).await {
-        log::error!("[saves] watch: updating the folder watches failed: {e}");
+        // Also lifts a retry delay: the sources or the server changed.
+        self.auto.follow(new.targets, true).await;
     }
 }
 
@@ -304,7 +290,10 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
         cfg.auto_sync
     );
     if cfg.targets.is_empty() {
-        log::warn!("[saves] no sources yet: add one with `waystone source add --path <folder>`");
+        log::warn!(
+            "[saves] no sources yet: add one with {}",
+            sources::ADD_SOURCE_HINT
+        );
     }
     let auto = AutoSync::new();
     let store: Box<dyn SecretStore> = if no_keychain {
@@ -323,8 +312,10 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
     let signals = handle_signals(auto.clone());
     let (tx, rx) = mpsc::channel(1);
     let config_watcher = watch_config(&config_dir, tx);
+    // Before the reloader starts: a reload then always installs the newer watches. An edit made
+    // meanwhile waits in the channel.
+    auto.follow(targets, true).await;
     let reloader = tokio::spawn(reload_loop(host.clone(), rx));
-    watch_sources(&auto, targets).await;
 
     let result = auto.run(host.as_ref()).await;
 

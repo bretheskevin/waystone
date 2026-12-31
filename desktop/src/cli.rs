@@ -396,7 +396,8 @@ async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
     let mut cfg = config::WaystoneConfig::load()?;
     if cfg.targets.is_empty() {
         anyhow::bail!(
-            "no sources configured -- add one with `waystone source add --path <folder>` or in the Waystone app"
+            "no sources configured -- add one with {} or in the Waystone app",
+            sources::ADD_SOURCE_HINT
         );
     }
     let sel = match target_name {
@@ -477,17 +478,10 @@ async fn run_planned(
 /// The shared sync lock for a writing command. Err(AnotherSyncRunning) when another Waystone
 /// process holds it; Ok(None) when it cannot be taken at all (warned, the command goes on).
 fn sync_lock_for_writing() -> Result<Option<sync_lock::SyncLock>> {
-    match sync_lock::try_acquire_default() {
-        Ok(Some(lock)) => Ok(Some(lock)),
-        Ok(None) => {
-            log::warn!("[sync] another Waystone process is syncing; command refused");
-            Err(sync_lock::AnotherSyncRunning.into())
-        }
-        Err(e) => {
-            log::warn!("[sync] sync lock unavailable ({e:#}); going on without it");
-            Ok(None)
-        }
-    }
+    sync_lock::claim(&config::WaystoneConfig::config_dir()?).ok_or_else(|| {
+        log::warn!("[sync] another Waystone process is syncing; command refused");
+        sync_lock::AnotherSyncRunning.into()
+    })
 }
 
 /// `waystone source add|list|remove`: edits the sources in config.json.
@@ -526,7 +520,7 @@ fn run_source(action: SourceCommands) -> Result<()> {
         SourceCommands::List => {
             log::info!("[saves] cli source list: {} source(s)", cfg.targets.len());
             if cfg.targets.is_empty() {
-                println!("No sources. Add one with `waystone source add --path <folder>`.");
+                println!("No sources. Add one with {}.", sources::ADD_SOURCE_HINT);
             }
             for (id, t) in cfg.targets.iter().enumerate() {
                 println!("{}", sources::source_line(id, t));

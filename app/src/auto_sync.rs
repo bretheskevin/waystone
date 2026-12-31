@@ -107,15 +107,10 @@ pub async fn reconfigure(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.lock().await.clone();
     state.set_auto_sync(config.auto_sync);
-    // Watching walks every folder tree: off the async workers.
-    let engine = Arc::clone(&service.engine);
-    let targets = config.targets.clone();
-    let watching = config.auto_sync;
-    let watched =
-        tauri::async_runtime::spawn_blocking(move || engine.set_watched(&targets, watching)).await;
-    if let Err(e) = watched {
-        log::error!("[saves] the folder watcher task failed: {e}");
-    }
+    service
+        .engine
+        .follow(config.targets.clone(), config.auto_sync)
+        .await;
     log::info!(
         "[sync] auto sync reconfigured (on={}, {} source(s))",
         config.auto_sync,

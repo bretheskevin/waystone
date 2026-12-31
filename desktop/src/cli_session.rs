@@ -40,6 +40,17 @@ pub fn prompt_secret(label: &str) -> Result<String> {
     Ok(rpassword::prompt_password(label)?)
 }
 
+/// The WebDAV password's variable (or its `_FILE` form), read by every command.
+const WEBDAV_PASSWORD_VAR: &str = "WAYSTONE_WEBDAV_PASSWORD";
+/// The passphrase of an encrypted server, for a command that never prompts (`waystone watch`).
+const PASSPHRASE_VAR: &str = "WAYSTONE_PASSPHRASE";
+/// Or its recovery key.
+const RECOVERY_KEY_VAR: &str = "WAYSTONE_RECOVERY_KEY";
+
+fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
 /// The secret `name` from `lookup` (the environment): the variable itself when set and not empty,
 /// else the file `{name}_FILE` names, without one trailing newline. None when neither is set;
 /// Err for an unreadable or empty file.
@@ -75,15 +86,14 @@ pub fn secret_from(
     Ok(Some(content))
 }
 
-/// `secret_from` the process environment.
-pub fn env_secret(name: &str) -> Result<Option<Zeroizing<String>>> {
-    secret_from(&|k| std::env::var(k).ok(), name)
-}
-
 /// WAYSTONE_WEBDAV_PASSWORD or WAYSTONE_WEBDAV_PASSWORD_FILE; an unreadable file is warned about
 /// and ignored.
 pub fn env_webdav_password() -> Option<String> {
-    match env_secret("WAYSTONE_WEBDAV_PASSWORD") {
+    webdav_password_from(&process_env)
+}
+
+fn webdav_password_from(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    match secret_from(env, WEBDAV_PASSWORD_VAR) {
         Ok(p) => p.map(|p| p.to_string()),
         Err(e) => {
             log::warn!("[vault] WebDAV password from the environment ignored: {e:#}");
@@ -97,12 +107,12 @@ pub fn env_webdav_password() -> Option<String> {
 pub fn headless_vault_secret_from(
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<(Zeroizing<String>, bool)>> {
-    let passphrase = secret_from(lookup, "WAYSTONE_PASSPHRASE")?;
-    let recovery = secret_from(lookup, "WAYSTONE_RECOVERY_KEY")?;
+    let passphrase = secret_from(lookup, PASSPHRASE_VAR)?;
+    let recovery = secret_from(lookup, RECOVERY_KEY_VAR)?;
     match (passphrase, recovery) {
         (Some(_), Some(_)) => {
             log::warn!("[vault] both a passphrase and a recovery key are set");
-            anyhow::bail!("set WAYSTONE_PASSPHRASE or WAYSTONE_RECOVERY_KEY, not both")
+            anyhow::bail!("set {PASSPHRASE_VAR} or {RECOVERY_KEY_VAR}, not both")
         }
         (Some(p), None) => Ok(Some((p, false))),
         (None, Some(r)) => Ok(Some((r, true))),
@@ -113,17 +123,21 @@ pub fn headless_vault_secret_from(
     }
 }
 
-/// `headless_vault_secret_from` the process environment.
-pub fn headless_vault_secret() -> Result<Option<(Zeroizing<String>, bool)>> {
-    headless_vault_secret_from(&|k| std::env::var(k).ok())
-}
-
 /// The session without any prompt (`waystone watch`): keychain session (unless `store` is
 /// `NoKeychain`), else the environment's secrets. Ok(None): offline, retry later. Err: fatal
 /// (no server, missing or wrong credentials).
 pub async fn open_headless(
     cfg: &WaystoneConfig,
     store: &dyn SecretStore,
+) -> Result<Option<SessionCreds>> {
+    open_headless_with(cfg, store, &process_env).await
+}
+
+/// `open_headless` with the secrets of `env` (`Sync`: held across awaits by a `Send` future).
+async fn open_headless_with(
+    cfg: &WaystoneConfig,
+    store: &dyn SecretStore,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Option<SessionCreds>> {
     let url = require_server(cfg)?;
     log::info!("[net] headless open: probing {}", redact_userinfo(url));
@@ -139,15 +153,15 @@ pub async fn open_headless(
         return Ok(Some(creds));
     }
     let username = cfg.username.clone();
-    let password = env_webdav_password();
+    let password = webdav_password_from(env);
     if needs_webdav_password(username.as_deref(), password.as_deref()) {
         let user = username.unwrap_or_default();
         log::error!("[vault] headless open: WebDAV user '{user}' has no password");
         anyhow::bail!(
-            "WebDAV user '{user}' has no password: set WAYSTONE_WEBDAV_PASSWORD or WAYSTONE_WEBDAV_PASSWORD_FILE"
+            "WebDAV user '{user}' has no password: set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE"
         );
     }
-    let (secret, recovery) = match headless_vault_secret()? {
+    let (secret, recovery) = match headless_vault_secret_from(env)? {
         Some((s, recovery)) => (Some(s), recovery),
         None => (None, false),
     };
@@ -164,7 +178,7 @@ pub async fn open_headless(
         Err(e) if vault_ops::is_passphrase_required(&e) => {
             log::error!("[vault] headless open: encrypted server, no secret given");
             anyhow::bail!(
-                "the server is encrypted: set WAYSTONE_PASSPHRASE(_FILE) or WAYSTONE_RECOVERY_KEY(_FILE)"
+                "the server is encrypted: set {PASSPHRASE_VAR}(_FILE) or {RECOVERY_KEY_VAR}(_FILE)"
             )
         }
         Err(e) => {
@@ -710,6 +724,95 @@ mod tests {
         let dav = WebDavClient::new("http://127.0.0.1:1", None, None);
         let err = dav.get("/keys.json").await.unwrap_err();
         assert!(is_transient(&err), "{err:#}");
+    }
+
+    /// A server answering every request with `status` and `body`; returns its URL.
+    fn stub_server(status: &'static str, body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = [0u8; 8192];
+                // The reachability probe connects and closes without a request.
+                if !matches!(stream.read(&mut request), Ok(n) if n > 0) {
+                    continue;
+                }
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        url
+    }
+
+    fn encrypted_server() -> String {
+        let keys = Vault::init("pw").unwrap().0.keys_json().unwrap();
+        stub_server("200 OK", keys)
+    }
+
+    async fn headless(cfg: &WaystoneConfig, vars: &[(&str, &str)]) -> Result<Option<SessionCreds>> {
+        open_headless_with(cfg, &MemoryStore::default(), &lookup(vars)).await
+    }
+
+    fn fatal(result: Result<Option<SessionCreds>>) -> String {
+        match result {
+            Err(e) => format!("{e:#}"),
+            Ok(s) => panic!("expected a fatal error, got a session: {}", s.is_some()),
+        }
+    }
+
+    #[tokio::test]
+    async fn open_headless_unlocks_an_encrypted_server_with_the_passphrase() {
+        let url = encrypted_server();
+        let creds = headless(&cfg(&url), &[(PASSPHRASE_VAR, "pw")])
+            .await
+            .unwrap()
+            .expect("unlocked");
+        assert!(creds.vault.is_encrypted());
+        tokio::task::spawn_blocking(move || drop(creds))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_headless_on_an_encrypted_server_without_a_secret_is_fatal() {
+        let url = encrypted_server();
+        assert_eq!(
+            fatal(headless(&cfg(&url), &[]).await),
+            "the server is encrypted: set WAYSTONE_PASSPHRASE(_FILE) or WAYSTONE_RECOVERY_KEY(_FILE)"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_headless_with_a_wrong_passphrase_is_fatal() {
+        let url = encrypted_server();
+        let err = fatal(headless(&cfg(&url), &[(PASSPHRASE_VAR, "nope")]).await);
+        assert!(err.starts_with("unlocking the vault: "), "{err}");
+    }
+
+    #[tokio::test]
+    async fn open_headless_for_a_webdav_user_without_a_password_is_fatal() {
+        let url = stub_server("200 OK", PLAIN_KEYS_JSON.to_vec());
+        let config = WaystoneConfig {
+            username: Some("bob".into()),
+            ..cfg(&url)
+        };
+        assert_eq!(
+            fatal(headless(&config, &[]).await),
+            "WebDAV user 'bob' has no password: set WAYSTONE_WEBDAV_PASSWORD or WAYSTONE_WEBDAV_PASSWORD_FILE"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_headless_retries_a_failing_server() {
+        let url = stub_server("503 Service Unavailable", Vec::new());
+        let opened = headless(&cfg(&url), &[(PASSPHRASE_VAR, "pw")]).await;
+        assert!(matches!(opened, Ok(None)), "retried, not fatal");
     }
 
     #[test]

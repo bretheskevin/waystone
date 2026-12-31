@@ -6,6 +6,9 @@ use crate::helpers::same_path;
 use crate::model::{FolderLayout, TargetInput, adapter_label, target_from_input};
 use std::path::{Path, PathBuf};
 
+/// The command that adds a source, for the hints shown while there is none.
+pub const ADD_SOURCE_HINT: &str = "`waystone source add --path <folder>`";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum SourceError {
     NotFound(usize),

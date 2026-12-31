@@ -2,7 +2,6 @@
 //! operation that writes saves or the server head (the app's busy slot, `waystone watch`
 //! batches, writing CLI commands), so two Waystone processes never write the same saves at once.
 
-use crate::config::WaystoneConfig;
 use anyhow::Context;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -50,9 +49,17 @@ pub fn try_acquire(dir: &Path) -> anyhow::Result<Option<SyncLock>> {
     }
 }
 
-/// `try_acquire` in Waystone's config folder.
-pub fn try_acquire_default() -> anyhow::Result<Option<SyncLock>> {
-    try_acquire(&WaystoneConfig::config_dir()?)
+/// `try_acquire` for a run that must not be blocked by the lock file itself: None when another
+/// process holds the lock; Some(None) when the lock file cannot be used (warned, the run goes on
+/// without it).
+pub fn claim(dir: &Path) -> Option<Option<SyncLock>> {
+    match try_acquire(dir) {
+        Ok(lock) => lock.map(Some),
+        Err(e) => {
+            log::warn!("[sync] sync lock unavailable ({e:#}); going on without it");
+            Some(None)
+        }
+    }
 }
 
 /// A writing operation found the sync lock held by another Waystone process.
@@ -93,6 +100,22 @@ mod tests {
         let nested = dir.path().join("a/b");
         assert!(try_acquire(&nested).unwrap().is_some());
         assert!(nested.join(LOCK_FILE).is_file());
+    }
+
+    #[test]
+    fn claim_is_none_while_held_and_goes_on_without_an_unusable_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = claim(dir.path())
+            .expect("free")
+            .expect("the lock file is usable");
+        assert!(claim(dir.path()).is_none(), "held by the first claim");
+        drop(held);
+        let blocker = dir.path().join("a-file");
+        std::fs::write(&blocker, b"").unwrap();
+        assert!(
+            matches!(claim(&blocker), Some(None)),
+            "a lock folder that cannot be created does not block the run"
+        );
     }
 
     #[test]

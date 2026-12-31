@@ -88,6 +88,16 @@ impl AutoSync {
         self.retry_now();
     }
 
+    /// `set_watched` from async code, on a blocking thread (it walks every folder tree).
+    pub async fn follow(self: &Arc<Self>, targets: Vec<SyncTarget>, watching: bool) {
+        let service = Arc::clone(self);
+        let followed =
+            tokio::task::spawn_blocking(move || service.set_watched(&targets, watching)).await;
+        if let Err(e) = followed {
+            log::error!("[saves] updating the folder watches failed: {e}");
+        }
+    }
+
     /// Lifts a retry delay and wakes the runner (a session was just unlocked).
     pub fn retry_now(&self) {
         self.scheduler().retry_now();
