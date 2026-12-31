@@ -51,7 +51,7 @@ pub struct LogSink {
 
 impl SyncProgressSink for LogSink {
     fn started(&self, total: usize) {
-        log::info!("[sync] {total} item(s) to process");
+        log::info!("[sync] {}", cli::started_line(total));
     }
 
     fn item(&self, index: usize, total: usize, save: &NormalizedSave, phase: SyncPhase) {
@@ -124,13 +124,17 @@ impl AutoSyncHost for CliHost {
 impl CliHost {
     /// Re-reads `config.json` after an edit (`waystone source add`, the app's settings).
     async fn reload(&self) {
-        let new = match WaystoneConfig::load() {
-            Ok(c) => c,
+        match WaystoneConfig::load() {
+            Ok(new) => self.apply(new).await,
             Err(e) => {
                 log::warn!("[saves] config.json unreadable ({e:#}); keeping the previous config");
-                return;
             }
-        };
+        }
+    }
+
+    /// Takes `new` as the config: watches its sources, and drops the cached session when the
+    /// server or the user changed.
+    async fn apply(&self, new: WaystoneConfig) {
         let change = {
             let mut cfg = self.config.lock().await;
             let change = config_change(&cfg, &new);
@@ -278,6 +282,9 @@ fn handle_signals(auto: Arc<AutoSync>) -> tokio::task::JoinHandle<()> {
 /// problem (no server, missing or wrong credentials); offline is retried.
 pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
     let config_dir = WaystoneConfig::config_dir()?;
+    // Before the first load: an edit made from then on waits in the channel for the reloader.
+    let (tx, rx) = mpsc::channel(1);
+    let config_watcher = watch_config(&config_dir, tx);
     let cfg = WaystoneConfig::load()?;
     let server = redact_userinfo(cli_session::require_server(&cfg)?);
     log::info!(
@@ -310,10 +317,7 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
         config_dir: config_dir.clone(),
     });
     let signals = handle_signals(auto.clone());
-    let (tx, rx) = mpsc::channel(1);
-    let config_watcher = watch_config(&config_dir, tx);
-    // Before the reloader starts: a reload then always installs the newer watches. An edit made
-    // meanwhile waits in the channel.
+    // Before the reloader starts: a reload then always installs the newer watches.
     auto.follow(targets, true).await;
     let reloader = tokio::spawn(reload_loop(host.clone(), rx));
 
@@ -385,6 +389,63 @@ mod tests {
         new.safety_backup = !old.safety_backup;
         new.auto_sync = !old.auto_sync;
         assert_eq!(config_change(&old, &new), ConfigChange::None);
+    }
+
+    async fn creds(url: &str) -> SessionCreds {
+        SessionCreds {
+            vault: Arc::new(waystone_core::crypto::Vault::plain()),
+            dav: Arc::new(crate::webdav::WebDavClient::new(url, None, None)),
+            blocking_dav: Arc::new(
+                crate::webdav::make_blocking_dav(url, None, None)
+                    .await
+                    .unwrap(),
+            ),
+        }
+    }
+
+    async fn host_with_session(cfg: WaystoneConfig) -> CliHost {
+        let session = creds(&cfg.server_url).await;
+        CliHost {
+            auto: AutoSync::new(),
+            config: Mutex::new(cfg),
+            session: Mutex::new(Some(session)),
+            store: Box::new(NoKeychain),
+            config_dir: std::env::temp_dir(),
+        }
+    }
+
+    async fn has_session(host: &CliHost) -> bool {
+        host.session.lock().await.is_some()
+    }
+
+    async fn close(host: CliHost) {
+        if let Some(creds) = host.session.lock().await.take() {
+            tokio::task::spawn_blocking(move || drop(creds))
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reload_with_new_sources_keeps_the_session_and_takes_the_new_config() {
+        let host = host_with_session(config()).await;
+        let mut new = config();
+        new.targets.clear();
+        host.apply(new).await;
+        assert!(has_session(&host).await, "same server and user");
+        assert!(host.config().await.targets.is_empty(), "the new sources");
+        close(host).await;
+    }
+
+    #[tokio::test]
+    async fn a_reload_with_another_server_drops_the_cached_session() {
+        let host = host_with_session(config()).await;
+        let mut new = config();
+        new.server_url = "http://b".into();
+        host.apply(new).await;
+        assert!(!has_session(&host).await, "opened again for the new server");
+        assert_eq!(host.config().await.server_url, "http://b");
+        close(host).await;
     }
 
     #[test]

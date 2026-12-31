@@ -19,7 +19,8 @@ use waystone_sync::engine::{SyncProgressSink, SyncSummary};
 
 /// What a shell (the app, `waystone watch`) provides to the runner.
 pub trait AutoSyncHost: Send + Sync {
-    /// Held for one batch; GUI: `HeldSession` (drops off the runtime).
+    /// Held for one batch and dropped inside the runtime, so it must drop `SessionCreds` off it
+    /// (both shells: `HeldSession`).
     type Session: std::ops::Deref<Target = SessionCreds> + Send + Sync;
     /// The busy claim held while a batch writes (GUI: BusyGuard, CLI: Option<SyncLock>).
     type Claim: Send;

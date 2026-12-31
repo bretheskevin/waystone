@@ -327,6 +327,11 @@ pub fn format_plan_line(e: &PlanEntry, target_name: &str) -> String {
     )
 }
 
+/// The line a sync starts with (`SyncProgressSink::started`).
+pub fn started_line(total: usize) -> String {
+    format!("{total} item(s) to process")
+}
+
 pub fn progress_line(index: usize, total: usize, name: &str, phase: SyncPhase) -> String {
     format!(
         "[{}/{total}] {} {name}",
@@ -339,7 +344,7 @@ struct CliProgress;
 
 impl SyncProgressSink for CliProgress {
     fn started(&self, total: usize) {
-        println!("{total} item(s) to process");
+        println!("{}", started_line(total));
     }
 
     fn item(&self, index: usize, total: usize, save: &NormalizedSave, phase: SyncPhase) {
@@ -1292,6 +1297,11 @@ mod tests {
             format_plan_line(&e, "GBA"),
             "error    GBA \u{b7} Zelda / battery \u{2014} boom"
         );
+    }
+
+    #[test]
+    fn started_line_format() {
+        assert_eq!(started_line(3), "3 item(s) to process");
     }
 
     #[test]

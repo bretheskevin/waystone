@@ -87,13 +87,9 @@ pub fn secret_from(
 }
 
 /// WAYSTONE_WEBDAV_PASSWORD or WAYSTONE_WEBDAV_PASSWORD_FILE; an unreadable file is warned about
-/// and ignored.
+/// and ignored (a headless open refuses it instead: `open_headless`).
 pub fn env_webdav_password() -> Option<String> {
-    webdav_password_from(&process_env)
-}
-
-fn webdav_password_from(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    match secret_from(env, WEBDAV_PASSWORD_VAR) {
+    match secret_from(&process_env, WEBDAV_PASSWORD_VAR) {
         Ok(p) => p.map(|p| p.to_string()),
         Err(e) => {
             log::warn!("[vault] WebDAV password from the environment ignored: {e:#}");
@@ -153,7 +149,8 @@ async fn open_headless_with(
         return Ok(Some(creds));
     }
     let username = cfg.username.clone();
-    let password = webdav_password_from(env);
+    // An unreadable or empty password file is fatal: nobody is there to type the password.
+    let password = secret_from(env, WEBDAV_PASSWORD_VAR)?.map(|p| p.to_string());
     if needs_webdav_password(username.as_deref(), password.as_deref()) {
         let user = username.unwrap_or_default();
         log::error!("[vault] headless open: WebDAV user '{user}' has no password");
@@ -805,6 +802,26 @@ mod tests {
         assert_eq!(
             fatal(headless(&config, &[]).await),
             "WebDAV user 'bob' has no password: set WAYSTONE_WEBDAV_PASSWORD or WAYSTONE_WEBDAV_PASSWORD_FILE"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_headless_with_an_unreadable_webdav_password_file_names_it() {
+        let url = stub_server("200 OK", PLAIN_KEYS_JSON.to_vec());
+        let config = WaystoneConfig {
+            username: Some("bob".into()),
+            ..cfg(&url)
+        };
+        let vars = [(
+            "WAYSTONE_WEBDAV_PASSWORD_FILE",
+            "/nonexistent/waystone-webdav-password",
+        )];
+        let err = fatal(headless(&config, &vars).await);
+        assert!(
+            err.starts_with(
+                "cannot read WAYSTONE_WEBDAV_PASSWORD_FILE (/nonexistent/waystone-webdav-password)"
+            ),
+            "{err}"
         );
     }
 

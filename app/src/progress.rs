@@ -104,7 +104,10 @@ impl TauriSink {
 
 impl SyncProgressSink for TauriSink {
     fn started(&self, total: usize) {
-        log::info!("[sync] progress: {total} item(s) to process");
+        log::info!(
+            "[sync] progress: {}",
+            waystone_desktop::cli::started_line(total)
+        );
         self.emit(EVENT_STARTED, StartedPayload { total });
     }
 

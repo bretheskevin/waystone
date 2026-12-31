@@ -91,7 +91,7 @@
   watcher callback holds a `Weak<AutoSync>` (no cycle). Shells update the watches through
   `AutoSync::follow` (off the async workers); watch installs its first watches before its config
   reloader starts, so a reload never loses to the older startup config. The host's `Session` type is dropped
-  inside the async runner, so it must drop `SessionCreds` off the runtime (GUI: `HeldSession`).
+  inside the async runner, so it must drop `SessionCreds` off the runtime (GUI and watch: `HeldSession`).
   `desktop::sync_lock` is the cross-process sync lock (`<config dir>/sync.lock`, std
   `File::try_lock`, flock on Linux: two opens in the same process also conflict), held per run
   by every writing operation. `desktop::sources` holds the source list edits shared by the app
@@ -101,7 +101,8 @@
   ignores the config's `auto_sync`; never prompts). Its session comes from
   `cli_session::open_headless`: keychain session, else env secrets (`secret_from`: `NAME` or
   `NAME_FILE`; tests inject the env through `open_headless_with` and a local stub HTTP server); `Ok(None)` = offline or `is_transient` (no answer, HTTP 408/429/5xx: matched on
-  the WebDAV error text, which carries no typed status), retried; `Err` = fatal, exit 1. `--no-keychain` /
+  the WebDAV error text, which carries no typed status), retried; `Err` = fatal, exit 1 (an unreadable or empty `_FILE` too, where the
+  other commands only warn about an unreadable WebDAV password file). `--no-keychain` /
   `WAYSTONE_NO_KEYCHAIN` swaps in `keychain::NoKeychain` (a locked Secret Service can block on
   an unlock prompt). Its bool needs clap's `FalseyValueParser`: SetTrue's default parser
   refuses `1`. A second `notify` watcher on the config dir reloads `config.json` (500 ms

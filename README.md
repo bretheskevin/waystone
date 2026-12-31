@@ -101,7 +101,7 @@ Without `--no-keychain`, a session already in the keychain is used first. On a s
 
 Exit codes: 0 once stopped (SIGINT or SIGTERM stop it after the save being synced; a second
 signal exits at once with 130), 1 when it cannot go on without help: no server configured, a
-missing or wrong passphrase, a WebDAV user without a password. An unreachable or failing server
+missing or wrong passphrase, a WebDAV user without a password, an unreadable or empty `_FILE`. An unreachable or failing server
 (no answer, HTTP 5xx) is not an error: watch retries, waiting longer each time (up to 10 minutes).
 
 The app and `waystone watch` (and the writing commands: `sync`, `push`, `pull`, the restores)
@@ -113,7 +113,6 @@ A systemd user unit (`~/.config/systemd/user/waystone-watch.service`):
 ```ini
 [Unit]
 Description=Waystone automatic save sync
-After=network-online.target
 
 [Service]
 ExecStart=/usr/bin/waystone watch --no-keychain
@@ -127,7 +126,8 @@ WantedBy=default.target
 ```
 
 `systemctl --user enable --now waystone-watch`, then `journalctl --user -u waystone-watch -f`
-to follow it. Run `loginctl enable-linger <user>` so it runs without a login session.
+to follow it. A user unit cannot wait for `network-online.target` (a system unit): watch waits
+for the network itself. Run `loginctl enable-linger <user>` so it runs without a login session.
 
 ### Development
 
