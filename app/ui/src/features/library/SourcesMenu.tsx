@@ -90,8 +90,8 @@ export function SourcesMenu({ targets, rows, onAdd, onEdit }: Props) {
           {targets.map((t) => (
             <DropdownMenuSub key={t.id}>
               <DropdownMenuSubTrigger>
-                {t.name}
-                <span className="ml-auto text-muted-foreground tabular">{count(t.id)}</span>
+                <span className="flex-1 truncate">{t.name}</span>
+                <span className="text-muted-foreground tabular">{count(t.id)}</span>
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 {SYNC_MODES.map(({ mode, verb }) => (
