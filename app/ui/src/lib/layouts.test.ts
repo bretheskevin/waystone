@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeLayout } from "./layouts";
+import { describeLayout, folderRefusal, seedSystems } from "./layouts";
+import type { AdapterInfo } from "./types";
 
 describe("describeLayout", () => {
   it("names JKSV saves for Switch", () => {
@@ -36,5 +37,46 @@ describe("describeLayout", () => {
   it("falls back to the catalog label for an unknown layout", () => {
     expect(describeLayout("future", null, false, "Future layout")).toBe("Future layout");
     expect(describeLayout("future", null)).toBe("future");
+  });
+});
+
+describe("folderRefusal", () => {
+  it("says why each unusable folder is refused", () => {
+    expect(folderRefusal({ kind: "empty" })).toBe(
+      "No saves or ROMs found in this folder. Choose the folder that holds them.",
+    );
+    expect(folderRefusal({ kind: "missing" })).toBe("Waystone can't find this folder.");
+    expect(folderRefusal({ kind: "unreadable", error: "Permission denied" })).toBe(
+      "Waystone can't open this folder: Permission denied",
+    );
+  });
+});
+
+describe("seedSystems", () => {
+  const adapter = (over: Partial<AdapterInfo>): AdapterInfo => ({
+    id: "mgba",
+    label: "mGBA",
+    needsSystem: true,
+    fixedSystem: null,
+    usesPresets: false,
+    systems: ["gba", "gbc", "gb"],
+    ...over,
+  });
+
+  it("offers the layout's systems, the stored one included", () => {
+    expect(seedSystems(adapter({}), "gbc")).toEqual(["gba", "gbc", "gb"]);
+  });
+
+  it("keeps a stored system the layout doesn't list, after its own", () => {
+    expect(seedSystems(adapter({ id: "jksv", systems: ["switch"] }), "3ds")).toEqual(["switch", "3ds"]);
+  });
+
+  it("has no system for a ROM-keyed layout", () => {
+    expect(seedSystems(adapter({ id: "rom_keyed", needsSystem: false, systems: [] }), "")).toEqual([]);
+  });
+
+  it("keeps the stored system of a layout the catalog doesn't know", () => {
+    expect(seedSystems(undefined, "nds")).toEqual(["nds"]);
+    expect(seedSystems(undefined, undefined)).toEqual([]);
   });
 });

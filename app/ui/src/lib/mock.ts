@@ -87,13 +87,17 @@ const CATALOG: SourceCatalog = {
   ],
 };
 
-// The demo reads a folder's layout from its name ("…/jksv", "…/empty"); anything else is a ROM folder.
+// The demo reads a folder's layout from its name ("…/jksv", "…/empty"); anything else is a ROM folder
+// with its saves beside the ROMs. A layout holds the systems its catalog entry lists.
+const detectedLayout = (adapter: string, savesBesideRoms = false): FolderLayout => ({
+  kind: "detected",
+  adapter,
+  systems: CATALOG.adapters.find((a) => a.id === adapter)?.systems ?? [],
+  savesBesideRoms,
+});
+
 const FOLDER_LAYOUTS: [needle: string, layout: FolderLayout][] = [
-  ["lichii", { kind: "detected", adapter: "lichii", systems: ["switch"], savesBesideRoms: false }],
-  ["twilight", { kind: "detected", adapter: "twilight", systems: [], savesBesideRoms: false }],
-  ["checkpoint", { kind: "detected", adapter: "checkpoint", systems: ["3ds", "switch"], savesBesideRoms: false }],
-  ["jksv", { kind: "detected", adapter: "jksv", systems: ["switch"], savesBesideRoms: false }],
-  ["mgba", { kind: "detected", adapter: "mgba", systems: ["gba", "gbc", "gb"], savesBesideRoms: false }],
+  ...["lichii", "twilight", "checkpoint", "jksv", "mgba"].map((id): [string, FolderLayout] => [id, detectedLayout(id)]),
   ["empty", { kind: "empty" }],
   ["missing", { kind: "missing" }],
 ];
@@ -101,7 +105,7 @@ const FOLDER_LAYOUTS: [needle: string, layout: FolderLayout][] = [
 function folderLayout(path: string): FolderLayout {
   const lower = path.toLowerCase();
   const hit = FOLDER_LAYOUTS.find(([needle]) => lower.includes(needle));
-  return hit?.[1] ?? { kind: "detected", adapter: "rom_keyed", systems: [], savesBesideRoms: true };
+  return hit?.[1] ?? detectedLayout("rom_keyed", true);
 }
 
 const DETECTED: DetectedSource[] = [

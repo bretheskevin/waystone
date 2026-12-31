@@ -8,9 +8,8 @@ use crate::adapters::lichii::SAVE_ROOT as LICHII_SAVE_ROOT;
 use crate::adapters::mgba::MgbaAdapter;
 use crate::model::SystemId;
 use crate::rom_pair::pair_roms;
-use crate::rom_systems::{base_name, rom_system_for_file};
-
-const TWILIGHT_MENU_DIR: &str = "_nds/TWiLightMenu";
+use crate::rom_systems::{GLOBAL_SAVE_DIR, base_name, parent_dir, rom_system_for_file};
+use crate::title_index::is_title_id;
 
 /// Deepest entry the prober lists, in path components (`nand/user/save` is 3).
 pub const MAX_DEPTH: usize = 4;
@@ -37,60 +36,83 @@ fn is_hidden(path: &str) -> bool {
     path.split('/').any(|c| c.starts_with('.'))
 }
 
-fn guess(adapter: &'static str, systems: Vec<SystemId>) -> Option<LayoutGuess> {
+fn visible(paths: &[String]) -> Vec<&str> {
+    paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !is_hidden(p))
+        .collect()
+}
+
+/// `adapter` with all of its plausible systems.
+fn guess(adapter: &'static str) -> Option<LayoutGuess> {
     Some(LayoutGuess {
         adapter,
-        systems,
+        systems: adapter_systems(adapter),
         saves_beside_roms: false,
     })
 }
 
-fn is_switch_title_id(tid: &str) -> bool {
-    tid.len() == 16 && tid.starts_with("01")
+/// A save file in a `<title>/<slot>/<file>` tree (JKSV, Checkpoint).
+fn is_title_slot_file(path: &str) -> bool {
+    path.split('/').count() >= 3
 }
 
-/// Checkpoint's title ids: those of the title dirs holding a `<title>/<slot>/<file>` save.
-fn checkpoint_systems(files: &[&String]) -> Option<Vec<SystemId>> {
-    let (mut switch, mut three_ds) = (false, false);
-    for file in files.iter().filter(|f| f.split('/').count() >= 3) {
-        let title_dir = file.split('/').next().unwrap_or("");
-        if let Some(tid) = CheckpointAdapter::title_id_of_dir(title_dir) {
-            if is_switch_title_id(&tid) {
-                switch = true;
-            } else {
-                three_ds = true;
-            }
+fn is_switch_title_id(tid: &str) -> bool {
+    is_title_id(tid) && tid.starts_with("01")
+}
+
+/// The systems of the Checkpoint title dirs holding a `<title>/<slot>/<file>` save, in
+/// [`adapter_systems`] order; empty when no title dir has a title id.
+fn checkpoint_systems(files: &[&str]) -> Vec<SystemId> {
+    let (mut three_ds, mut switch) = (false, false);
+    let title_ids = files
+        .iter()
+        .filter(|f| is_title_slot_file(f))
+        .filter_map(|f| CheckpointAdapter::title_id_of_dir(f.split('/').next()?));
+    for tid in title_ids {
+        if is_switch_title_id(&tid) {
+            switch = true;
+        } else {
+            three_ds = true;
         }
     }
-    match (three_ds, switch) {
-        (false, false) => None,
-        (true, false) => Some(vec![SystemId::ThreeDS]),
-        (false, true) => Some(vec![SystemId::Switch]),
-        (true, true) => Some(vec![SystemId::ThreeDS, SystemId::Switch]),
-    }
+    adapter_systems("checkpoint")
+        .into_iter()
+        .filter(|s| match s {
+            SystemId::Switch => switch,
+            SystemId::ThreeDS => three_ds,
+            _ => false,
+        })
+        .collect()
 }
 
 /// `files` and `dirs` are relative to the folder, `/`-separated. None: nothing recognizable.
 /// Several layouts at once: the first in the order Lichii, TWiLight, Checkpoint, ROM folder,
 /// mGBA, JKSV wins.
 pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
-    let files: Vec<&String> = files.iter().filter(|f| !is_hidden(f)).collect();
-    let dirs: Vec<&String> = dirs.iter().filter(|d| !is_hidden(d)).collect();
+    let (files, dirs) = (visible(files), visible(dirs));
 
-    if dirs.iter().any(|d| d.as_str() == LICHII_SAVE_ROOT) {
-        return guess("lichii", vec![SystemId::Switch]);
+    if dirs.contains(&LICHII_SAVE_ROOT) {
+        return guess("lichii");
     }
+    let twilight_menu_dir = parent_dir(GLOBAL_SAVE_DIR);
     if dirs
         .iter()
-        .any(|d| d.eq_ignore_ascii_case(TWILIGHT_MENU_DIR))
+        .any(|d| d.eq_ignore_ascii_case(twilight_menu_dir))
     {
-        return guess("twilight", Vec::new());
+        return guess("twilight");
     }
-    if let Some(systems) = checkpoint_systems(&files) {
-        return guess("checkpoint", systems);
+    let checkpoint = checkpoint_systems(&files);
+    if !checkpoint.is_empty() {
+        return Some(LayoutGuess {
+            adapter: "checkpoint",
+            systems: checkpoint,
+            saves_beside_roms: false,
+        });
     }
     if files.iter().any(|f| rom_system_for_file(f).is_some()) {
-        let owned: Vec<String> = files.iter().map(|f| (*f).clone()).collect();
+        let owned: Vec<String> = files.iter().map(|f| String::from(*f)).collect();
         let beside = pair_roms(&owned).iter().any(|p| !p.save_paths.is_empty());
         return Some(LayoutGuess {
             adapter: "rom_keyed",
@@ -102,10 +124,10 @@ pub fn detect_layout(files: &[String], dirs: &[String]) -> Option<LayoutGuess> {
         .iter()
         .any(|f| MgbaAdapter::is_save_file(base_name(f)))
     {
-        return guess("mgba", adapter_systems("mgba"));
+        return guess("mgba");
     }
-    if files.iter().any(|f| f.split('/').count() >= 3) {
-        return guess("jksv", vec![SystemId::Switch]);
+    if files.iter().any(|f| is_title_slot_file(f)) {
+        return guess("jksv");
     }
     None
 }
@@ -187,6 +209,14 @@ mod tests {
     fn checkpoint_3ds_title_dirs() {
         assert_eq!(
             detect(&["0x0055D Pokemon X/main/main"], &[]),
+            guess("checkpoint", &[SystemId::ThreeDS], false)
+        );
+    }
+
+    #[test]
+    fn checkpoint_3ds_full_title_id_is_not_switch() {
+        assert_eq!(
+            detect(&["0x0004000000055D00 Pokemon X/main/main"], &[]),
             guess("checkpoint", &[SystemId::ThreeDS], false)
         );
     }

@@ -40,13 +40,14 @@
   `lib/notify.ts` `reportRejection` (`invalid` inline, anything else as a toast). The form's
   fields are `waystone_desktop::model::TargetInput` both ways: what `upsert_target` takes and what
   a detection proposes (`target_from_input` builds the `SyncTarget`).
-- `SourceForm` has no layout select: the adapter comes from `detect_folder_layout`, run only
-  once the user types (300 ms debounce, `lib/useDebounced.ts`) or browses a folder. Until then a
-  seed (edited `target` or a proposal's `initial`) keeps its stored adapter/preset, and a
-  `RomFolderChoices` pick returns to the seed. The user chose: empty/missing/unreadable folders
-  are refused (submit disabled), System shows only for > 1 plausible system. **Gotcha:** the query
-  runs only when the debounced path equals the current one, else a cleared field re-reads the
-  old folder.
+- `SourceForm` has no layout select: the adapter comes from `detect_folder_layout`
+  (`features/library/useFolderLayout.ts`), run only once the user types (300 ms debounce,
+  `lib/useDebounced.ts`) or browses a folder. Until then a seed (edited `target` or a proposal's
+  `initial`) keeps its stored adapter/preset, and a `RomFolderChoices` pick returns to the seed.
+  The user chose: empty/missing/unreadable folders are refused (submit disabled), System shows
+  only for > 1 plausible system. **Gotchas:** the query runs only when the debounced path equals
+  the current one, else a cleared field re-reads the old folder; browsing the same folder again
+  invalidates its cached result (the user may have just filled it), as the path does not change.
 - One busy slot (`AppState::claim_busy` → `BusyGuard`, freed on drop) covers sync, conflict
   resolve and history/snapshot restore: they all write the same local save and server head. The
   updater's relaunch waits until nothing is writing (`features/settings/writing.ts`).

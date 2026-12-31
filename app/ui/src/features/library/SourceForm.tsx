@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Field } from "@/components/Field";
@@ -9,20 +9,18 @@ import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { describeLayout } from "@/lib/layouts";
+import { describeLayout, folderRefusal, seedSystems } from "@/lib/layouts";
 import { reportRejection } from "@/lib/notify";
 import { keys, refreshDetected, refreshLibrary, resetPerTargetCaches } from "@/lib/queries";
 import { systemLabel } from "@/lib/systems";
-import { useDebounced } from "@/lib/useDebounced";
-import type { AdapterInfo, DetectedSource, FolderLayout, SourceCatalog, Target, TargetInput } from "@/lib/types";
+import type { DetectedSource, SourceCatalog, Target, TargetInput } from "@/lib/types";
 import { DetectedNote } from "./DetectedNote";
 import { FolderField, type FolderChange } from "./FolderField";
 import { RomFolderChoices } from "./RomFolderChoices";
+import { useFolderLayout } from "./useFolderLayout";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
-// A typed folder is read once typing stops; a browsed one at once.
-const TYPING_PAUSE_MS = 300;
 
 type Props = {
   catalog: SourceCatalog;
@@ -32,41 +30,7 @@ type Props = {
   onDone: () => void;
 };
 
-// The systems a stored or proposed source can hold: its layout's, plus the one it already has.
-// A ROM-keyed layout has none (system "").
-function seedSystems(info: AdapterInfo | undefined, stored: string | undefined): string[] {
-  if (info && !info.needsSystem) return [];
-  const base = info?.systems ?? [];
-  return stored && !base.includes(stored) ? [...base, stored] : base;
-}
-
-async function detectFolderLayout(path: string): Promise<FolderLayout> {
-  try {
-    const layout = await api.detectFolderLayout(path);
-    if (layout.kind === "detected") {
-      logUi("info", `folder layout: detected ${layout.adapter} systems=${layout.systems.join(",")}`);
-    } else {
-      logUi("info", `folder layout: ${layout.kind}`);
-    }
-    return layout;
-  } catch (err) {
-    logUi("warn", `folder layout: check failed: ${errorMessage(err)}`);
-    throw err;
-  }
-}
-
 const muted = (text: string) => <span className="text-caption text-muted-foreground">{text}</span>;
-
-function refusal(layout: Exclude<FolderLayout, { kind: "detected" }>): string {
-  switch (layout.kind) {
-    case "empty":
-      return "No saves or ROMs found in this folder. Choose the folder that holds them.";
-    case "missing":
-      return "Waystone can't find this folder.";
-    case "unreadable":
-      return `Waystone can't open this folder: ${layout.error}`;
-  }
-}
 
 export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const qc = useQueryClient();
@@ -80,24 +44,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   const [saveDir, setSaveDir] = useState(seed?.saveDir ?? "");
   const [invalid, setInvalid] = useState<string | null>(null);
   // The seed's layout holds until the user types or browses another folder.
-  const [detecting, setDetecting] = useState(false);
-  const [folderChange, setFolderChange] = useState<FolderChange>("typed");
-
-  const folder = path.trim();
-  const checked = useDebounced(folder, folderChange === "picked" ? 0 : TYPING_PAUSE_MS);
-  const layout = useQuery({
-    queryKey: keys.folderLayout(checked),
-    queryFn: () => detectFolderLayout(checked),
-    // Not before the pause: the debounced value still holds the folder from before the change.
-    enabled: detecting && checked !== "" && checked === folder,
-    placeholderData: keepPreviousData,
-  });
-  const reading = detecting && folder !== "";
-  const settled = reading && checked === folder && !layout.isPlaceholderData && !layout.isFetching;
-  const result = settled ? layout.data : undefined;
-  // The last folder read keeps its fields while the next one is being read.
-  const latest = detecting ? layout.data : undefined;
-  const found = latest?.kind === "detected" ? latest : undefined;
+  const { check, found, changed, keepSeed } = useFolderLayout(path);
 
   const adapter = found?.adapter ?? seed?.adapter ?? catalog.adapters[0]?.id ?? "";
   const info = catalog.adapters.find((a) => a.id === adapter);
@@ -116,12 +63,19 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     muted(describeLayout(adapter, systems.length === 1 ? systems[0] : null, savesBesideRoms, info?.label));
 
   const folderHint = (): ReactNode => {
-    if (!detecting) return seed ? describe(preset === NO_PRESET) : null;
-    if (!reading) return null;
-    if (settled && layout.isError) return <FormError message={`Checking this folder failed. ${errorMessage(layout.error)}`} />;
-    if (!result) return muted("Looking at this folder…");
-    if (result.kind !== "detected") return <FormError message={refusal(result)} />;
-    return describe(result.savesBesideRoms);
+    switch (check.state) {
+      case "seed":
+        return seed ? describe(preset === NO_PRESET) : null;
+      case "blank":
+        return null;
+      case "reading":
+        return muted("Looking at this folder…");
+      case "failed":
+        return <FormError message={`Checking this folder failed. ${errorMessage(check.error)}`} />;
+      case "read":
+        if (check.layout.kind !== "detected") return <FormError message={folderRefusal(check.layout)} />;
+        return describe(check.layout.savesBesideRoms);
+    }
   };
 
   const save = useMutation({
@@ -144,13 +98,12 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     logUi("info", "detect: picked another ROM folder");
     if (saveDir && saveDir === path) setSaveDir(folder);
     setPath(folder);
-    setDetecting(false);
+    keepSeed();
   };
 
   const changeFolder = (value: string, how: FolderChange) => {
     setPath(value);
-    setFolderChange(how);
-    setDetecting(true);
+    changed(value, how);
   };
 
   const choosePreset = (value: string) => {
@@ -158,7 +111,8 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     setChosenPreset(value);
   };
 
-  const blocked = !folder || (detecting && result?.kind !== "detected");
+  const folderReady = check.state === "seed" || (check.state === "read" && check.layout.kind === "detected");
+  const blocked = !path.trim() || !folderReady;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

@@ -27,9 +27,10 @@ const found = (adapter: string, systems: string[], savesBesideRoms = false): Fol
   savesBesideRoms,
 });
 
-async function browseTo(dialog: HTMLElement, folder: string, layout: FolderLayout) {
+// Browses `folder`; `layout`: what reading it returns (unset: the mock as it stands).
+async function browseTo(dialog: HTMLElement, folder: string, layout?: FolderLayout) {
   mockApi.pickFolder.mockResolvedValue(folder);
-  mockApi.detectFolderLayout.mockResolvedValue(layout);
+  if (layout) mockApi.detectFolderLayout.mockResolvedValue(layout);
   await userEvent.setup().click((await within(dialog).findAllByRole("button", { name: "Browse" }))[0]);
 }
 
@@ -272,9 +273,8 @@ describe("SourceFormDialog", () => {
     it("says when checking the folder failed", async () => {
       const dialog = await renderAdd();
       mockApi.detectFolderLayout.mockRejectedValue({ code: "failed", message: "task panicked" });
-      mockApi.pickFolder.mockResolvedValue("/roms");
 
-      await userEvent.setup().click((await within(dialog).findAllByRole("button", { name: "Browse" }))[0]);
+      await browseTo(dialog, "/roms");
 
       expect(await within(dialog).findByText("Checking this folder failed. task panicked")).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Add source" })).toBeDisabled();
@@ -289,6 +289,20 @@ describe("SourceFormDialog", () => {
       expect(within(dialog).getByRole("combobox", { name: "Emulator" })).toHaveTextContent(
         "None, saves next to the ROMs",
       );
+    });
+
+    it("reads a folder browsed again, whose contents may have changed", async () => {
+      const dialog = await renderAdd();
+      await browseTo(dialog, "/media/sd/JKSV", { kind: "empty" });
+      expect(
+        await within(dialog).findByText("No saves or ROMs found in this folder. Choose the folder that holds them."),
+      ).toBeInTheDocument();
+
+      await browseTo(dialog, "/media/sd/JKSV", found("jksv", ["switch"]));
+
+      expect(await within(dialog).findByText("JKSV saves for Switch")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Add source" })).toBeEnabled();
+      expect(mockApi.detectFolderLayout).toHaveBeenCalledTimes(2);
     });
 
     it("looks at a typed folder once typing stops, not at each key", async () => {

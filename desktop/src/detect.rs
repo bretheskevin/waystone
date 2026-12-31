@@ -8,6 +8,8 @@ use crate::helpers;
 use crate::model::{DetectedSource, FolderLayout, TargetInput, target_from_input};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
+use std::fs::ReadDir;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use waystone_core::adapters::lichii::LEGACY_ROOT as LICHII_LEGACY_ROOT;
 use waystone_core::emulators::{
@@ -205,9 +207,22 @@ fn detect_from_executable_in(
 pub fn detect_folder_layout(path: &Path) -> FolderLayout {
     let shown = path.display();
     log::info!("[detect] folder layout {shown}: start");
-    if !path.is_dir() {
-        log::info!("[detect] folder layout {shown}: missing");
-        return FolderLayout::Missing;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            log::info!("[detect] folder layout {shown}: missing (not a folder)");
+            return FolderLayout::Missing;
+        }
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            log::info!("[detect] folder layout {shown}: missing ({e})");
+            return FolderLayout::Missing;
+        }
+        Err(e) => {
+            log::warn!("[detect] folder layout {shown}: failed (err={e})");
+            return FolderLayout::Unreadable {
+                error: e.to_string(),
+            };
+        }
     }
     let listing = match FolderListing::walk(path) {
         Ok(l) => l,
@@ -256,11 +271,13 @@ struct FolderListing {
 
 impl FolderListing {
     /// Err only when `root` itself cannot be listed; a nested dir that fails is skipped. Symlinked
-    /// dirs are not followed.
+    /// dirs are not followed. A dir is opened only when its turn comes, so one handle is open at a
+    /// time whatever the number of subdirs.
     fn walk(root: &Path) -> std::io::Result<Self> {
         let mut out = Self::default();
-        let mut pending = vec![(std::fs::read_dir(root)?, String::new(), 1)];
-        while let Some((rd, prefix, depth)) = pending.pop() {
+        let mut subdirs = Vec::new();
+        let mut next = Some((std::fs::read_dir(root)?, String::new(), 1));
+        while let Some((rd, prefix, depth)) = next.take() {
             for entry in rd.flatten() {
                 if out.files.len() + out.dirs.len() >= FOLDER_WALK_MAX_ENTRIES {
                     out.capped = true;
@@ -272,21 +289,27 @@ impl FolderListing {
                 };
                 if kind.is_dir() {
                     if depth < FOLDER_MAX_DEPTH {
-                        match std::fs::read_dir(entry.path()) {
-                            Ok(inner) => pending.push((inner, format!("{rel}/"), depth + 1)),
-                            Err(e) => log::warn!(
-                                "[detect] list {} failed, skipped: {e}",
-                                entry.path().display()
-                            ),
-                        }
+                        subdirs.push((entry.path(), format!("{rel}/"), depth + 1));
                     }
                     out.dirs.push(rel);
                 } else if kind.is_file() || entry.path().is_file() {
                     out.files.push(rel);
                 }
             }
+            next = Self::open_next(&mut subdirs);
         }
         Ok(out)
+    }
+
+    /// The next of `subdirs` that opens; those that fail are logged and skipped.
+    fn open_next(subdirs: &mut Vec<(PathBuf, String, usize)>) -> Option<(ReadDir, String, usize)> {
+        while let Some((dir, prefix, depth)) = subdirs.pop() {
+            match std::fs::read_dir(&dir) {
+                Ok(rd) => return Some((rd, prefix, depth)),
+                Err(e) => log::warn!("[detect] list {} failed, skipped: {e}", dir.display()),
+            }
+        }
+        None
     }
 }
 
@@ -1654,5 +1677,56 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("a/b/c/d/e/x.gba"), b"rom");
         assert_eq!(layout(tmp.path()), FolderLayout::Empty);
+    }
+
+    #[test]
+    fn folder_listing_walks_every_subdir() {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..300 {
+            write(&tmp.path().join(format!("Game {i}/main/save.dat")), b"s");
+        }
+        let listing = FolderListing::walk(tmp.path()).unwrap();
+        assert_eq!(listing.files.len(), 300);
+        assert_eq!(listing.dirs.len(), 600);
+        assert!(!listing.capped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_layout_unlistable_folder_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads any folder: nothing to check there.
+        let listable = std::fs::read_dir(&locked).is_ok();
+        let found = layout(&locked);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !listable {
+            assert!(
+                matches!(found, FolderLayout::Unreadable { .. }),
+                "{found:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_layout_under_an_unsearchable_folder_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        std::fs::create_dir_all(locked.join("saves")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let searchable = std::fs::metadata(locked.join("saves")).is_ok();
+        let found = layout(&locked.join("saves"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !searchable {
+            assert!(
+                matches!(found, FolderLayout::Unreadable { .. }),
+                "{found:?}"
+            );
+        }
     }
 }
