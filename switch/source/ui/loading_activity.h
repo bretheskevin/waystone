@@ -81,10 +81,14 @@ private:
 std::vector<TitleInfo> load_titles_after_sign_in(Session* session);
 
 // Worker thread, once the login is known good: session->uid's Waystone user (accounts.tsv) ->
-// sync URL, ensure_user_space (failure logged, not fatal), title list. An unmapped account
-// clears the sync URL and returns needs_user with the server's users (error when they cannot be
-// listed).
+// open_session_as. An unmapped account clears the sync URL and returns needs_user with the
+// server's users (error when they cannot be listed).
 LoadingActivity::LoadResult open_user_session(Session* session);
+
+// Worker thread: the session syncs as `user` (sync URL), ensure_user_space (failure logged, not
+// fatal), title list. Used directly once a user is picked, so a failed accounts.tsv write still
+// opens the picked user's session (asked again at the next boot).
+LoadingActivity::LoadResult open_session_as(Session* session, const WsUser& user);
 
 // After setup: run open_user_session on a LoadingActivity, then push the dashboard (or the
 // user picker).

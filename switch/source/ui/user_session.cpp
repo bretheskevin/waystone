@@ -65,7 +65,7 @@ static LoadingActivity::LoadResult adopt_user(Session* session, const WsUser& pi
         }
     }
     remember_account_user(session->uid, user);
-    return open_user_session(session);
+    return open_session_as(session, user);
 }
 
 void push_user_picker(Session* session, const std::vector<WsUser>& users, bool cancellable) {

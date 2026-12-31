@@ -170,12 +170,17 @@ LoadingActivity::LoadResult open_user_session(Session* session) {
         r.needs_user = true;
         return r;
     }
+    return open_session_as(session, user);
+}
+
+LoadingActivity::LoadResult open_session_as(Session* session, const WsUser& user) {
+    LoadingActivity::LoadResult r;
     apply_session_user(session, user);
     if (session->dav.server_url.empty()) {
         r.error = USER_SPACE_URL_ERROR;
         return r;
     }
-    prepare_user_space(root, user.slug);
+    prepare_user_space(session_root_cfg(session), user.slug);
     r.titles  = load_titles_after_sign_in(session);
     r.success = true;
     return r;
