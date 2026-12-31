@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { catalog, mockApi, resetApi, row, scan, target } from "@/test/api-mock";
@@ -51,6 +51,17 @@ describe("LibraryScreen", () => {
 
     expect(await screen.findByRole("button", { name: /Metroid Fusion/ })).toHaveTextContent("Push needed");
     expect(screen.getByRole("button", { name: /Golden Sun/ })).not.toHaveTextContent("In sync");
+  });
+
+  it("rescans when the window comes back to the front", async () => {
+    renderLibrary();
+    await screen.findByRole("button", { name: "Sources" });
+    expect(mockApi.scanAll).toHaveBeenCalledTimes(1);
+
+    fireEvent.focus(window);
+
+    await waitFor(() => expect(mockApi.scanAll).toHaveBeenCalledTimes(2));
+    expect(mockApi.scanConflicts).toHaveBeenCalledTimes(0);
   });
 
   it("filters tiles by name", async () => {
