@@ -163,6 +163,8 @@ export type Settings = {
   username: string | null;
   conflictPolicy: string;
   safetyBackup: boolean;
+  autoSync: boolean;
+  startAtLogin: boolean;
   conflictPolicies: { id: string; label: string }[];
 };
 
@@ -172,6 +174,8 @@ export type SettingsInput = {
   webdavPassword: string | null;
   conflictPolicy: string;
   safetyBackup: boolean;
+  autoSync: boolean;
+  startAtLogin: boolean;
 };
 
 export type SettingsEffect = "none" | "clearSession" | "rebuildCreds" | "passwordNotApplied";
@@ -195,6 +199,8 @@ export type SyncSummary = {
   errorMessages: string[];
   cancelled: boolean;
   headline: string;
+  // True for a run the backend's auto-sync service started on its own.
+  auto: boolean;
 };
 
 export type ErrorCode =

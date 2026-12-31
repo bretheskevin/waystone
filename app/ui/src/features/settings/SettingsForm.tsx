@@ -28,6 +28,8 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
   const [password, setPassword] = useState("");
   const [policy, setPolicy] = useState(settings.conflictPolicy);
   const [safety, setSafety] = useState(settings.safetyBackup);
+  const [autoSync, setAutoSync] = useState(settings.autoSync);
+  const [startAtLogin, setStartAtLogin] = useState(settings.startAtLogin);
   const [invalid, setInvalid] = useState<string | null>(null);
 
   const save = useMutation({
@@ -38,6 +40,8 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
         webdavPassword: password || null,
         conflictPolicy: policy,
         safetyBackup: safety,
+        autoSync,
+        startAtLogin,
       }),
     onSuccess: ({ effect }) => {
       logUi("info", `settings saved (effect=${effect})`);
@@ -97,6 +101,25 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
           className="w-[280px]"
         />
       </Field>
+      <div className="flex items-start gap-3">
+        <Switch id={`${id}-auto`} checked={autoSync} onCheckedChange={setAutoSync} className="mt-0.5" />
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${id}-auto`}>Sync automatically</Label>
+          <span className="text-caption text-muted-foreground">
+            Uploads a save a few seconds after a game writes it, and syncs everything when Waystone starts. With this on,
+            closing the window keeps Waystone running in the tray.
+          </span>
+        </div>
+      </div>
+      <div className="flex items-start gap-3">
+        <Switch id={`${id}-login`} checked={startAtLogin} onCheckedChange={setStartAtLogin} className="mt-0.5" />
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${id}-login`}>Start at login</Label>
+          <span className="text-caption text-muted-foreground">
+            Waystone starts hidden in the tray when you log in to this computer.
+          </span>
+        </div>
+      </div>
       <div className="flex items-start gap-3">
         <Switch id={`${id}-safety`} checked={safety} onCheckedChange={setSafety} className="mt-0.5" />
         <div className="flex flex-col gap-1">

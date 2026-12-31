@@ -5,6 +5,7 @@ import { api, logUi } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { refreshLibrary } from "@/lib/queries";
 import type { SyncSummary } from "@/lib/types";
+import { shouldAnnounce } from "./shouldAnnounce";
 import { useSyncStore } from "./syncStore";
 
 function SummaryErrors({ messages }: { messages: string[] }) {
@@ -26,6 +27,10 @@ function SummaryErrors({ messages }: { messages: string[] }) {
 }
 
 function announce(summary: SyncSummary) {
+  if (!shouldAnnounce(summary)) {
+    logUi("info", `auto sync finished quietly (inSync=${summary.inSync})`);
+    return;
+  }
   const description = summary.errorMessages.length ? <SummaryErrors messages={summary.errorMessages} /> : undefined;
   if (summary.errors > 0) toast.error(summary.headline, { description, duration: 12_000 });
   else if (summary.cancelled || summary.conflicts > 0) toast.warning(summary.headline, { description });
