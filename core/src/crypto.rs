@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use chacha20poly1305::{
-    Key, XChaCha20Poly1305, XNonce,
+    XChaCha20Poly1305,
     aead::{Aead, KeyInit},
 };
 use hkdf::Hkdf;
@@ -155,12 +155,11 @@ fn derive_kek_from_recovery(recovery_bytes: &[u8], salt: &[u8]) -> [u8; 32] {
 }
 
 fn wrap_mdk(kek: &[u8; 32], mdk: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(kek));
+    let cipher = XChaCha20Poly1305::new(kek.into());
     let mut nonce_bytes = [0u8; 24];
     fill_random(&mut nonce_bytes)?;
-    let nonce = XNonce::from_slice(&nonce_bytes);
     let ct = cipher
-        .encrypt(nonce, mdk.as_ref())
+        .encrypt((&nonce_bytes).into(), mdk.as_ref())
         .map_err(|_| CryptoError::EncryptionFailed)?;
     let mut out = nonce_bytes.to_vec();
     out.extend(ct);
@@ -168,13 +167,12 @@ fn wrap_mdk(kek: &[u8; 32], mdk: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
 }
 
 fn unwrap_mdk(kek: &[u8; 32], wrapped: &[u8]) -> Result<[u8; 32], CryptoError> {
-    if wrapped.len() < 24 {
+    let Some((nonce, ct)) = wrapped.split_first_chunk::<24>() else {
         return Err(CryptoError::InvalidCiphertext);
-    }
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(kek));
-    let nonce = XNonce::from_slice(&wrapped[..24]);
+    };
+    let cipher = XChaCha20Poly1305::new(kek.into());
     let pt = cipher
-        .decrypt(nonce, &wrapped[24..])
+        .decrypt(nonce.into(), ct)
         .map_err(|_| CryptoError::DecryptionFailed)?;
     if pt.len() != 32 {
         return Err(CryptoError::InvalidCiphertext);
@@ -192,12 +190,11 @@ fn derive_purpose_key(mdk: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 }
 
 fn xchacha_encrypt(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+    let cipher = XChaCha20Poly1305::new(key.into());
     let mut nonce_bytes = [0u8; 24];
     fill_random(&mut nonce_bytes)?;
-    let nonce = XNonce::from_slice(&nonce_bytes);
     let ct = cipher
-        .encrypt(nonce, data)
+        .encrypt((&nonce_bytes).into(), data)
         .map_err(|_| CryptoError::EncryptionFailed)?;
     let mut out = nonce_bytes.to_vec();
     out.extend(ct);
@@ -205,13 +202,12 @@ fn xchacha_encrypt(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, CryptoError> 
 }
 
 fn xchacha_decrypt(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    if data.len() < 24 {
+    let Some((nonce, ct)) = data.split_first_chunk::<24>() else {
         return Err(CryptoError::InvalidCiphertext);
-    }
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
-    let nonce = XNonce::from_slice(&data[..24]);
+    };
+    let cipher = XChaCha20Poly1305::new(key.into());
     cipher
-        .decrypt(nonce, &data[24..])
+        .decrypt(nonce.into(), ct)
         .map_err(|_| CryptoError::DecryptionFailed)
 }
 
