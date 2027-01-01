@@ -16,3 +16,31 @@ pub trait Adapter {
     fn normalize(&self, raw: &RawTree) -> Vec<NormalizedSave>;
     fn to_native(&self, save: &NormalizedSave) -> RawTree;
 }
+
+/// The paths under a source folder that an adapter reads (relative, `/`-separated); empty
+/// means the whole folder.
+pub fn watched_paths(adapter_id: &str) -> &'static [&'static str] {
+    match adapter_id {
+        lichii::ADAPTER_ID => &[lichii::SAVE_ROOT, lichii::PROFILES_PATH],
+        _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lichii_watches_only_its_save_root_and_profiles() {
+        assert_eq!(
+            watched_paths(lichii::ADAPTER_ID),
+            [lichii::SAVE_ROOT, lichii::PROFILES_PATH]
+        );
+    }
+
+    #[test]
+    fn other_adapters_watch_their_whole_folder() {
+        assert!(watched_paths("rom_keyed").is_empty());
+        assert!(watched_paths("jksv").is_empty());
+    }
+}
