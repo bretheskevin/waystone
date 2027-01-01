@@ -33,8 +33,11 @@ mod tests {
     #[test]
     fn lichii_watches_only_its_save_root_and_profiles() {
         assert_eq!(
-            watched_paths(lichii::ADAPTER_ID),
-            [lichii::SAVE_ROOT, lichii::PROFILES_PATH]
+            watched_paths("lichii"),
+            [
+                "nand/user/save",
+                "nand/system/save/8000000000000010/su/avators/profiles.dat"
+            ]
         );
     }
 

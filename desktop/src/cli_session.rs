@@ -62,7 +62,8 @@ fn prompt_on_terminal(
         return prompt(label);
     }
     let msg = format!(
-        "no terminal to type the WebDAV password: set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE"
+        "no terminal to type the WebDAV password: {}",
+        password_vars_hint()
     );
     log::warn!("[session] {msg}");
     anyhow::bail!(msg)
@@ -70,6 +71,11 @@ fn prompt_on_terminal(
 
 /// The WebDAV password's variable (or its `_FILE` form), read by every command.
 const WEBDAV_PASSWORD_VAR: &str = "WAYSTONE_WEBDAV_PASSWORD";
+
+/// How to give the WebDAV password when nobody can type it.
+fn password_vars_hint() -> String {
+    format!("set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE")
+}
 
 fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -161,7 +167,8 @@ async fn open_headless_with(
         let user = username.unwrap_or_default();
         log::error!("[session] headless open: WebDAV user '{user}' has no password");
         anyhow::bail!(
-            "WebDAV user '{user}' has no password: set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE"
+            "WebDAV user '{user}' has no password: {}",
+            password_vars_hint()
         );
     }
     log::info!("[session] headless open: signing in");

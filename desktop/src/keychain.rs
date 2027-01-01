@@ -40,17 +40,6 @@ impl SecretStore for OsKeychain {
 /// Secret Service could block on, or pop up, an unlock prompt. Nothing is read or remembered.
 pub struct NoKeychain;
 
-/// The CLI's store: none at all with `--no-keychain`, else the OS keychain.
-pub fn store(no_keychain: bool) -> Box<dyn SecretStore> {
-    if no_keychain {
-        log::info!("[session] keychain off (--no-keychain / WAYSTONE_NO_KEYCHAIN)");
-        Box::new(NoKeychain)
-    } else {
-        log::info!("[session] keychain on");
-        Box::new(OsKeychain)
-    }
-}
-
 impl SecretStore for NoKeychain {
     fn get(&self, key: &str) -> Result<Option<String>> {
         log::info!("[session] keychain disabled: no '{key}' entry read");
@@ -65,6 +54,17 @@ impl SecretStore for NoKeychain {
     fn delete(&self, key: &str) -> Result<()> {
         log::info!("[session] keychain disabled: '{key}' not deleted");
         Ok(())
+    }
+}
+
+/// The CLI's store: none at all with `--no-keychain`, else the OS keychain.
+pub fn store(no_keychain: bool) -> Box<dyn SecretStore> {
+    if no_keychain {
+        log::info!("[session] keychain off (--no-keychain / WAYSTONE_NO_KEYCHAIN)");
+        Box::new(NoKeychain)
+    } else {
+        log::info!("[session] keychain on");
+        Box::new(OsKeychain)
     }
 }
 

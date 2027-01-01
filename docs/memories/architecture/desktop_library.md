@@ -74,10 +74,11 @@
   `waystone_core::adapters::watched_paths`, and its `save_dir`) feeds a pure `Scheduler` keyed by the target's **folder**
   (never its id); a folder is pushed (`RunMode::AutoPush`, one run per target of that folder:
   several sources may share one, nothing enforces unique paths) once quiet for 8 s; one full
-  `RunMode::Sync` runs when the service starts. Event paths map back through `root_map`, which
-  also holds each root's canonical path (macOS FSEvents reports symlink-resolved paths), to
-  **every** target folder whose root holds them (`folders_of`: source trees are read
-  recursively, so nested sources may all hold the changed save). It shares
+  `RunMode::Sync` runs when the service starts. Event paths map back through `root_map` (each
+  read path, plus its folder's and its own canonical path: macOS FSEvents reports
+  symlink-resolved paths) to **every** target folder whose read path holds them (`folders_of`:
+  nested sources may all read the changed save); an event outside every read path (Lichii's
+  log/, shader/) is dropped, so it never resets the quiet timer. It shares
   the busy slot (retries after 5 s) and backs off 30 s doubling to 10 min when locked/offline; the
   slot is freed before a batch's last `sync://finished`, including a cancelled or offline early
   end. Any command that saves the sources or server must call `auto_sync::reconfigure` (it
@@ -111,7 +112,8 @@
   `WAYSTONE_NO_KEYCHAIN` is a global `Cli` flag (user's choice: every CLI command, not the GUI):
   `cli::run` builds the store (`keychain::store`, the only place `OsKeychain` is built for the
   CLI) and the prompt (`cli_session::prompt_for`: without the keychain it prompts only when stdin
-  is a terminal, else fails naming the password variables) once, passed as `cli::Login`. A
+  is a terminal, else fails naming the password variables) once, passed as `cli::Login` (the
+  store itself moves into `watch::run`). A
   sign-in's remember then fails in `NoKeychain::set` and is only warned. Its bool needs clap's
   `FalseyValueParser`: SetTrue's default parser refuses `1`; tests parse through `parse_cli`,
   which drops the arg's `env` so a WAYSTONE_NO_KEYCHAIN in the test process can't flake them.

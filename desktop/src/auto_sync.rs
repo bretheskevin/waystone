@@ -518,7 +518,8 @@ fn under(base: &Path, rels: &[&str]) -> Vec<PathBuf> {
 }
 
 /// Every read path (`roots_of`) paired with its target's folder, also under its folder's
-/// canonical path: macOS reports events under canonical paths (symlinks resolved).
+/// canonical path and its own (a read path may sit behind a symlink of its own, e.g. Lichii's
+/// `nand` moved to another disk): macOS reports events under canonical paths (symlinks resolved).
 fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
     targets
         .iter()
@@ -528,6 +529,11 @@ fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
                 if let Some(canonical) = base.canonicalize().ok().filter(|c| c != base) {
                     roots.extend(under(&canonical, rels));
                 }
+                let resolved: Vec<PathBuf> =
+                    roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
+                roots.extend(resolved);
+                roots.sort();
+                roots.dedup();
                 roots.into_iter().map(move |root| (root, t.path.clone()))
             })
         })
@@ -934,6 +940,27 @@ mod tests {
             BTreeSet::from([link])
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_of_maps_canonical_event_paths_of_a_symlinked_read_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let disk = dir.path().join("disk/nand");
+        std::fs::create_dir_all(disk.join("user/save")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(&disk, data.join("nand")).unwrap();
+        let roots = root_map(&[lichii(&data)]);
+        let canonical_event = disk
+            .canonicalize()
+            .unwrap()
+            .join("user/save/0000000000000000/x");
+        assert_eq!(
+            folders_of(&roots, &canonical_event),
+            BTreeSet::from([data]),
+            "an event under the resolved save root maps to the configured folder"
+        );
     }
 
     #[test]

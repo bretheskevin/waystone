@@ -29,7 +29,8 @@ impl std::error::Error for Exit {}
 #[derive(Parser)]
 #[command(name = "waystone", version = APP_VERSION, about = "Game-save sync tool")]
 struct Cli {
-    /// Never touch the OS keychain (secrets come from the environment only)
+    /// Never touch the OS keychain (the WebDAV password comes from
+    /// WAYSTONE_WEBDAV_PASSWORD[_FILE], or a prompt on a terminal)
     #[arg(
         long,
         global = true,
@@ -712,7 +713,7 @@ async fn run(cli: Cli) -> Result<()> {
 
         Commands::Sync { dry_run, target } => run_sync(dry_run, target, login).await,
 
-        Commands::Watch => watch::run(no_keychain).await,
+        Commands::Watch => watch::run(store).await,
 
         Commands::Source { action } => run_source(action),
 
@@ -948,8 +949,7 @@ mod tests {
     }
 
     fn parse(args: &[&str]) -> Result<Commands, clap::Error> {
-        Cli::try_parse_from(std::iter::once("waystone").chain(args.iter().copied()))
-            .map(|c| c.command)
+        parse_cli(args).map(|c| c.command)
     }
 
     #[test]

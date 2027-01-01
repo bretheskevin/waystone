@@ -92,7 +92,7 @@ waystone source remove Lichii                         # by name or by number
 #### Without the keychain
 
 The global `--no-keychain` flag, or `WAYSTONE_NO_KEYCHAIN=1`, applies to every command (`init`,
-`sync`, `push`, `pull`, `users`, `history`, the restores, `watch`): nothing is read from or
+`sync`, `push`, `pull`, `users`, `user`, `history`, the restores, `watch`): nothing is read from or
 saved to the OS keychain. Use it where a locked KWallet or Secret Service would pop an unlock
 prompt, for example a sync run in a desktop session right before a game:
 
@@ -111,7 +111,9 @@ terminal; otherwise it exits 1 naming the two variables. `logout` does nothing.
 once they stopped changing for a few seconds. It never pulls (a running emulator could write
 its in-memory save over a pulled one); run `waystone sync` for that. It follows edits to
 `config.json` (for example `waystone source add`) without a restart, logs to stdout and to
-`waystone.log`, and ignores the app's auto sync switch.
+`waystone.log`, and ignores the app's auto sync switch. For a Lichii source it follows only
+the saves (`nand/user/save`) and the profiles file, so Lichii's logs and shader cache never
+delay a push.
 
 Nobody types anything, so the secrets come from the environment. Each variable also has a
 `_FILE` form naming a file that holds the value (one trailing newline is ignored):
