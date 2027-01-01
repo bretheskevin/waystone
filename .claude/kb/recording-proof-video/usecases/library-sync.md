@@ -22,19 +22,17 @@ Last proven: PR #7 · 131770d · 27/12/2026 · 61 s, take 1 after one calibratio
 
 ## Scenario (templates/library-sync/scenario.mjs)
 
-1. Setup step 1 "Connect your server": types `ctx.davUrl` (a `/waystone` sub-path), leaves the
-   optional username and password empty (frames the hint); Continue.
-2. Step 2 "Encryption": left off; **Set up**; asserts "Server set up without encryption."
-   ("You're connected" screen); Continue.
-3. Empty library ("Add a folder of saves to start syncing."); **Add source** (the header one, the
+1. Setup "Connect your server": types `ctx.davUrl` (a `/waystone` sub-path), leaves the
+   optional username and password empty (frames the hint); **Connect** goes straight to the library.
+2. Empty library ("Add a folder of saves to start syncing."); **Add source** (the header one, the
    first in DOM order); Name `Switch (JKSV)`, Folder typed (`<run>/saves/JKSV`); no layout to pick:
    waits for the hint "JKSV saves for Switch" under Folder (the folder is detected as JKSV, no
    System field) and highlights it; submits the dialog's `button[type=submit]`.
-4. Before: waits until the five tiles are scanned, asserts names and "Push needed" on all; selects
+3. Before: waits until the five tiles are scanned, asserts names and "Push needed" on all; selects
    Hollow Knight, detail panel Server line "Not on the server yet".
-5. **Sync all**: the strip (`main [role=status]`) "Syncing 1 of 5: Celeste · Uploading"; toast
+4. **Sync all**: the strip (`main [role=status]`) "Syncing 1 of 5: Celeste · Uploading"; toast
    asserted `Done — 5 uploaded`.
-6. After: all five "In sync"; Hollow Knight's detail panel "This PC and the server have the same
+5. After: all five "In sync"; Hollow Knight's detail panel "This PC and the server have the same
    save.", Server line "<time> from this PC" (the scenario fails on "Not on the server yet").
 
 Seed (`templates/library-sync/seed.sh`): five JKSV games, 4 MiB each (`PROOF_SAVE_KIB`). With the

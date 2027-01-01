@@ -5,8 +5,7 @@
 This directory contains M2 spikes for the Switch homebrew:
 
 1. **FFI link spike** — `libwaystone_ffi.a` (Rust, no_std) links cleanly into a real
-   Switch `.nro`. Full C-ABI round-trip verified (vault init, zip, hash, encrypt,
-   decrypt, unzip).
+   Switch `.nro`. Full C-ABI round-trip verified (zip, hash, unzip).
 
 2. **WebDAV networking spike** — switch-curl (libcurl for Switch) compiles and links
    into the same `.nro`. The demo issues PUT, GET, and PROPFIND(Depth:1) against a
@@ -20,8 +19,7 @@ spikes once the foundation is confirmed.
 
 `waystone.nro` links both `libwaystone_ffi.a` and `libcurl` (switch-curl).
 
-- FFI: `ws_vault_init` -> `ws_canonical_zip` / `ws_content_hash` ->
-  `ws_vault_encrypt_blob` -> `ws_vault_decrypt_blob` -> `ws_unzip`
+- FFI: `ws_canonical_zip` / `ws_content_hash` -> `ws_unzip`
 - Net: `net_webdav_probe` issues PUT (upload probe blob) -> GET (download and compare)
   -> PROPFIND Depth:1 (list collection), printing HTTP status codes and response
   bodies to the libnx console.

@@ -2,11 +2,11 @@
 #include "sync.h"
 #include <cstdio>
 
-ConflictController::ConflictController(WsVault* vault, AccountUid uid, std::string device_id,
+ConflictController::ConflictController(AccountUid uid, std::string device_id,
                                        WebDavCfg dav, std::vector<TitleInfo> titles,
                                        WaystoneShellConfig config)
     : uid_(uid), ops_(nx_shell_ops(&uid_)),
-      core_(vault, device_id.c_str(), dav, std::move(titles), config, &ops_, make_lock_ops(&mu_)) {}
+      core_(device_id.c_str(), dav, std::move(titles), config, &ops_, make_lock_ops(&mu_)) {}
 
 ConflictController::~ConflictController() { join(); }
 

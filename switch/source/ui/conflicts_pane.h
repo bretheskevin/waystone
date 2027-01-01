@@ -21,7 +21,7 @@ class ConflictsPane : public brls::Box {
     void onShown();
     // -1 until a scan has finished, then the number of open conflicts.
     int knownConflicts() const { return known_; }
-    // True while the scan/resolve worker (which borrows the session vault) runs.
+    // True while the scan/resolve worker (which borrows the session) runs.
     bool busy() const { return ctrl_ && ctrl_->is_running(); }
     std::string guide() const;
 

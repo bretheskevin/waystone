@@ -9,13 +9,15 @@ const PER_TARGET = { history: "load_history", snapshots: "load_snapshots", gameA
 export const keys = {
   appInfo: ["app_info"] as const,
   sessionRestore: ["session_restore"] as const,
-  unlockInfo: ["unlock_info"] as const,
+  signInInfo: ["sign_in_info"] as const,
   targets: ["list_targets"] as const,
   scans: ["scan_all"] as const,
   catalog: ["source_catalog"] as const,
   conflicts: ["scan_conflicts"] as const,
   settings: ["get_settings"] as const,
   detected: ["detect_sources"] as const,
+  users: ["list_users"] as const,
+  lichiiProfiles: (path: string) => ["lichii_profiles", path] as const,
   folderLayout: (path: string) => ["detect_folder_layout", path] as const,
   history: (id: number | null) => [PER_TARGET.history, id] as const,
   snapshots: (id: number | null) => [PER_TARGET.snapshots, id] as const,
@@ -55,6 +57,13 @@ export function refreshStaleLibrary(qc: QueryClient): void {
 // Which emulators found on this PC are already sources follows the source list.
 export function refreshDetected(qc: QueryClient): void {
   qc.invalidateQueries({ queryKey: keys.detected });
+}
+
+// Another user's space has other saves, conflicts and history: nothing cached for the old one holds.
+export function resetUserCaches(qc: QueryClient): void {
+  for (const queryKey of [keys.scans, keys.conflicts]) qc.resetQueries({ queryKey });
+  resetPerTargetCaches(qc);
+  qc.invalidateQueries({ queryKey: keys.appInfo });
 }
 
 // After a source is edited or removed, what was cached under a target id may describe another one.

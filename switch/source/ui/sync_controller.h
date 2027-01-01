@@ -17,7 +17,7 @@ class SyncController {
 public:
     // dav/config: borrowed (Session-owned); credentials, conflict_policy and safety_backup are
     // snapshotted at start() so Settings edits apply to the next run.
-    SyncController(WsVault* vault, AccountUid uid, std::string device_id,
+    SyncController(AccountUid uid, std::string device_id,
                    const OwnedWebDavCfg* dav, std::vector<TitleInfo> titles,
                    const WaystoneShellConfig* config);
     ~SyncController();
@@ -39,7 +39,6 @@ public:
     int total_count() const;
 
 private:
-    WsVault* vault_;
     AccountUid uid_;
     std::string device_id_;
     const OwnedWebDavCfg* dav_src_;

@@ -31,6 +31,7 @@ import dev.waystone.app.vm.UiState
 fun SettingsScreen(
     state: UiState<SettingsReady>,
     onChangeServer: (serverUrl: String, username: String, password: String) -> Unit,
+    onChangeUser: () -> Unit,
     onPolicyChange: (String) -> Unit,
     onSafetyBackupChange: (Boolean) -> Unit,
     onLogout: () -> Unit,
@@ -55,6 +56,21 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(LocalWaystoneSpacing.current.Md),
             ) {
                 Text("Settings", style = LocalWaystoneTypography.current.xxxl)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("User", style = LocalWaystoneTypography.current.base)
+                        Text(
+                            ready.userName.ifEmpty { "None picked yet" },
+                            style = LocalWaystoneTypography.current.sm,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(onClick = onChangeUser) { Text("Change") }
+                }
 
                 OutlinedTextField(
                     value = serverUrl,

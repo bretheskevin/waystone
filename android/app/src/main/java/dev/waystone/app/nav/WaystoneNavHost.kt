@@ -32,6 +32,7 @@ import dev.waystone.app.ui.SettingsScreen
 import dev.waystone.app.ui.SnapshotsScreen
 import dev.waystone.app.ui.UnlockScreen
 import dev.waystone.app.ui.UpdateSection
+import dev.waystone.app.ui.UserPickerScreen
 import dev.waystone.app.vm.ConflictsViewModel
 import dev.waystone.app.vm.DashboardViewModel
 import dev.waystone.app.vm.HistoryViewModel
@@ -41,6 +42,7 @@ import dev.waystone.app.vm.SetupViewModel
 import dev.waystone.app.vm.SnapshotsViewModel
 import dev.waystone.app.vm.UnlockViewModel
 import dev.waystone.app.vm.UpdateViewModel
+import dev.waystone.app.vm.UserPickerViewModel
 
 @Composable
 fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
@@ -85,9 +87,8 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                     SetupViewModel(
                         activity.application,
                         ServiceLocator.settingsProvider,
-                        ServiceLocator.sessionVaultStore,
+                        ServiceLocator.sessionCredStore,
                         ServiceLocator.davFactory,
-                        session,
                     )
                     }
                 },
@@ -99,9 +100,25 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                 state = state,
                 prefill = prefill,
                 onSubmit = vm::submit,
-                onRecoveryAcknowledged = vm::acknowledgeRecovery,
                 updates = updateSection,
             )
+        }
+
+        composable(Routes.USER) {
+            val vm: UserPickerViewModel = viewModel(
+                factory = viewModelFactory { initializer {
+                    UserPickerViewModel(
+                        activity.application,
+                        ServiceLocator.settingsProvider,
+                        ServiceLocator.davProvider,
+                        session,
+                    )
+                    }
+                },
+            )
+            val state by vm.state.collectAsState()
+            NavEventEffect(vm.navigateTo, navController, vm::consumeNavigation)
+            UserPickerScreen(state = state, onContinue = vm::choose, onRetry = vm::load)
         }
 
         composable(Routes.UNLOCK) {
@@ -110,7 +127,7 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                     UnlockViewModel(
                         activity.application,
                         ServiceLocator.settingsProvider,
-                        ServiceLocator.sessionVaultStore,
+                        ServiceLocator.sessionCredStore,
                         ServiceLocator.davProvider,
                         ServiceLocator.davFactory,
                         session,
@@ -119,17 +136,11 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                 },
             )
             val state by vm.uiState.collectAsState()
-            val passphrase by vm.passphrase.collectAsState()
-            val useRecovery by vm.useRecoveryKey.collectAsState()
             val needsWebdav by vm.needsWebdavPassword.collectAsState()
             NavEventEffect(vm.navigateTo, navController, vm::consumeNavigation)
             UnlockScreen(
                 state = state,
-                passphrase = passphrase,
-                useRecoveryKey = useRecovery,
                 needsWebdavPassword = needsWebdav,
-                onToggleRecovery = { vm.useRecoveryKey.value = it },
-                onSecretChange = { vm.passphrase.value = it },
                 onWebdavPasswordChange = vm::updateWebdavPassword,
                 onSubmit = vm::submit,
                 onForgetServer = vm::forgetServer,
@@ -246,7 +257,7 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
                     SettingsViewModel(
                         activity.application,
                         ServiceLocator.settingsProvider,
-                        ServiceLocator.sessionVaultStore,
+                        ServiceLocator.sessionCredStore,
                         session,
                         BuildConfig.VERSION_NAME,
                     )
@@ -267,6 +278,7 @@ fun WaystoneNavHost(startDestination: String = Routes.SETUP) {
             SettingsScreen(
                 state = state,
                 onChangeServer = vm::changeServer,
+                onChangeUser = vm::changeUser,
                 onPolicyChange = vm::setConflictPolicy,
                 onSafetyBackupChange = vm::setSafetyBackup,
                 onLogout = vm::logout,

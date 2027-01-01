@@ -1,8 +1,7 @@
 /*
  * Preview stubs for shell-common/wsconfig.h.
- * wsconfig_save is called in the real vault_helpers.cpp, but we provide a
- * stub vault_helpers_stub.cpp that doesn't call it.  These stubs satisfy the
- * linker anyway in case something else references the symbols.
+ * wsconfig_save is called by SetupActivity once the login check passes and by
+ * Forget server (UnlockActivity); the preview never writes config.json.
  */
 #include "wsconfig.h"
 

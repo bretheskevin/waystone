@@ -10,24 +10,24 @@ class SessionForgetTest {
 
     @Test
     fun `forgetSession clears the stored session and the in-memory session`() = runTest {
-        val store = FakeSessionVaultStore(mdk = ByteArray(32) { 1 }, creds = "alice" to "pw".toCharArray())
+        val store = FakeSessionCredStore(creds = "alice" to "pw".toCharArray())
         var sessionCleared = 0
 
         forgetSession(store, onSessionCleared = { sessionCleared++ }, log = {})
 
         assertEquals(1, store.clearCount)
         assertEquals(1, sessionCleared)
-        assertNull(store.mdk)
         assertNull(store.creds)
     }
 
     @Test
-    fun `forgetSession logs entry and outcome`() = runTest {
+    fun `forgetSession logs entry and outcome without mentioning a key`() = runTest {
         val lines = mutableListOf<String>()
 
-        forgetSession(FakeSessionVaultStore(), onSessionCleared = {}, log = { lines += it })
+        forgetSession(FakeSessionCredStore(), onSessionCleared = {}, log = { lines += it })
 
         assertTrue(lines.size >= 2)
         assertTrue(lines.last().contains("cleared"))
+        assertTrue(lines.none { it.contains("MDK") })
     }
 }

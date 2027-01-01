@@ -4,7 +4,6 @@ use crate::exports::{
     from_core_decision, from_core_save, map_conflict_policy, parse_system, to_core_save,
 };
 use crate::types::{DeviceHead, FileEntry, NormalizedSave};
-use crate::vault::Vault;
 use crate::webdav::{WebDav, WebDavBridge};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -250,7 +249,6 @@ impl eng::SyncProgressSink for SinkBridge {
 
 #[uniffi::export]
 pub fn engine_plan_one(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     device_id: String,
     policy: ConflictPolicy,
@@ -258,7 +256,6 @@ pub fn engine_plan_one(
 ) -> Result<SyncPlanEntry, WaystoneError> {
     let core = to_core_save(&save)?;
     let e = eng::plan_one(
-        vault.core_vault(),
         &core,
         &device_id,
         map_conflict_policy(policy),
@@ -269,7 +266,6 @@ pub fn engine_plan_one(
 
 #[uniffi::export]
 pub fn engine_plan(
-    vault: Arc<Vault>,
     saves: Vec<NormalizedSave>,
     device_id: String,
     policy: ConflictPolicy,
@@ -280,7 +276,6 @@ pub fn engine_plan(
         .map(to_core_save)
         .collect::<Result<Vec<_>, _>>()?;
     let plan = eng::plan(
-        vault.core_vault(),
         &core,
         &device_id,
         map_conflict_policy(policy),
@@ -296,7 +291,6 @@ pub fn engine_forced_push(save: NormalizedSave) -> Result<Option<SyncPlanEntry>,
 
 #[uniffi::export]
 pub fn engine_execute(
-    vault: Arc<Vault>,
     plan: Vec<SyncPlanEntry>,
     device_id: String,
     dav: Arc<dyn WebDav>,
@@ -308,7 +302,6 @@ pub fn engine_execute(
         .map(entry_to_core)
         .collect::<Result<Vec<_>, _>>()?;
     let summary = eng::execute(
-        vault.core_vault(),
         &core,
         &device_id,
         &WebDavBridge { inner: dav },
@@ -321,7 +314,6 @@ pub fn engine_execute(
 #[uniffi::export]
 #[allow(clippy::too_many_arguments)]
 pub fn engine_pull_hash(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     hash: String,
     head_mtime: String,
@@ -331,7 +323,6 @@ pub fn engine_pull_hash(
 ) -> Result<bool, WaystoneError> {
     let core = to_core_save(&save)?;
     Ok(eng::pull_hash(
-        vault.core_vault(),
         0,
         &core,
         &hash,
@@ -345,7 +336,6 @@ pub fn engine_pull_hash(
 /// History restore: write `hash` through `io` WITHOUT touching this device's head.
 #[uniffi::export]
 pub fn engine_restore_hash(
-    vault: Arc<Vault>,
     save: NormalizedSave,
     hash: String,
     dav: Arc<dyn WebDav>,
@@ -353,7 +343,6 @@ pub fn engine_restore_hash(
 ) -> Result<bool, WaystoneError> {
     let core = to_core_save(&save)?;
     Ok(eng::restore_hash(
-        vault.core_vault(),
         0,
         &core,
         &hash,
@@ -369,7 +358,6 @@ pub fn sync_summary_headline(summary: SyncSummary) -> String {
 
 #[uniffi::export]
 pub fn remote_only_saves(
-    vault: Arc<Vault>,
     roms: Vec<RomRef>,
     local_group_keys: Vec<String>,
     dav: Arc<dyn WebDav>,
@@ -385,11 +373,6 @@ pub fn remote_only_saves(
         })
         .collect::<Result<Vec<_>, WaystoneError>>()?;
     let local: BTreeSet<String> = local_group_keys.into_iter().collect();
-    let found = ro::remote_only_saves(
-        vault.core_vault(),
-        &roms,
-        &local,
-        &WebDavBridge { inner: dav },
-    );
+    let found = ro::remote_only_saves(&roms, &local, &WebDavBridge { inner: dav });
     Ok(found.iter().map(from_core_save).collect())
 }

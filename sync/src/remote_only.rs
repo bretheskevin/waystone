@@ -2,11 +2,11 @@ use crate::WebDav;
 use crate::orchestration::href_last_segment;
 use std::collections::{BTreeMap, BTreeSet};
 use waystone_core::adapters::lichii;
-use waystone_core::crypto::Vault;
 use waystone_core::model::{
     Confidence, GameRef, NormalizedSave, SaveId, SaveKind, SystemId, build_group_key,
     normalize_game_name,
 };
+use waystone_core::path::path_segment;
 use waystone_core::rom_systems::slot_names;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +41,6 @@ fn remote_only_save(rom: &RomRef, slot: &str) -> NormalizedSave {
 
 /// `(index into keys, slot)` of every slot the server holds for `keys[i]` that is not local.
 fn missing_remote_slots(
-    vault: &Vault,
     system: SystemId,
     keys: &[&str],
     slots: &[impl AsRef<str>],
@@ -60,7 +59,7 @@ fn missing_remote_slots(
     if pending.is_empty() {
         return Vec::new();
     }
-    let sys_seg = vault.path_segment(sys_name);
+    let sys_seg = path_segment(sys_name);
     let games: BTreeSet<String> = match dav.propfind(&sys_seg) {
         Ok(h) => h.iter().map(|x| href_last_segment(x).to_string()).collect(),
         Err(e) => {
@@ -76,7 +75,7 @@ fn missing_remote_slots(
     let mut out = Vec::new();
     for i in pending {
         let key = keys[i];
-        let game_seg = vault.path_segment(key);
+        let game_seg = path_segment(key);
         if !games.contains(&game_seg) {
             continue;
         }
@@ -89,7 +88,7 @@ fn missing_remote_slots(
         };
         for slot in slots.iter().map(AsRef::as_ref) {
             let gk = build_group_key(system, key, slot);
-            if local_group_keys.contains(&gk) || !remote_slots.contains(&vault.path_segment(slot)) {
+            if local_group_keys.contains(&gk) || !remote_slots.contains(&path_segment(slot)) {
                 continue;
             }
             log::info!("[{tag}] remote-only {gk}");
@@ -101,7 +100,6 @@ fn missing_remote_slots(
 
 /// ROM slots present on the server but not locally (3DS semantics); remote-only saves have no files.
 pub fn remote_only_saves(
-    vault: &Vault,
     roms: &[RomRef],
     local_group_keys: &BTreeSet<String>,
     dav: &dyn WebDav,
@@ -118,7 +116,6 @@ pub fn remote_only_saves(
     for (system, group) in by_system.into_values() {
         let keys: Vec<&str> = group.iter().map(|r| r.rom_id.as_str()).collect();
         let found = missing_remote_slots(
-            vault,
             system,
             &keys,
             &slot_names(system),
@@ -144,7 +141,6 @@ pub struct TitleRef {
 
 /// Switch title slots (`main`, `device`) on the server but not local, for an emulator keyed by title id.
 pub fn remote_only_titles(
-    vault: &Vault,
     titles: &[TitleRef],
     local_group_keys: &BTreeSet<String>,
     dav: &dyn WebDav,
@@ -155,7 +151,6 @@ pub fn remote_only_titles(
         .collect();
     let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     let out: Vec<NormalizedSave> = missing_remote_slots(
-        vault,
         SystemId::Switch,
         &key_refs,
         &lichii::SLOTS,

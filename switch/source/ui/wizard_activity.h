@@ -49,18 +49,10 @@ class WizardActivity : public brls::Activity {
 
     void refresh();
     void schedule_refresh();
-    void reload_steps();
     void go_next();
     void go_back();
     void zeroize_secrets();
     void edit_field(const WizardFieldDef& f);
-
-    // Passphrase / recovery-key secret field shared by Unlock and Setup (join).
-    static WizardFieldDef vault_secret_field(size_t value_index, bool recovery);
-    // Y flips *recovery_mode while active() holds: wipes the field and reloads the steps.
-    void register_recovery_toggle(bool* recovery_mode, size_t value_index,
-                                  std::function<bool()> active);
-    void toggle_recovery(bool* recovery_mode, size_t value_index);
 
     virtual std::vector<WizardStepDef> get_steps()      const = 0;
     virtual std::string                finish_label()    const = 0;

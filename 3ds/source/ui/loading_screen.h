@@ -11,7 +11,8 @@ struct LoadResult {
     bool                   success;
     std::string            error;
     std::vector<TitleInfo> titles;
-    LoadResult() : success(false) {}
+    bool                   needs_user;  // success, but no Waystone user chosen yet -> picker
+    LoadResult() : success(false), needs_user(false) {}
 };
 
 // Worker-visible shared state (value member — no heap alloc).
@@ -26,9 +27,8 @@ private:
 
 class LoadingScreen : public Screen {
 public:
-    // keys_data / keys_len are borrowed (not freed) for the screen's lifetime.
-    LoadingScreen(Session* session, bool auto_unlock,
-                  uint8_t* keys_data = 0, size_t keys_len = 0);
+    // auto_login: restore the WebDAV password from session.bin first (failure -> log-in screen).
+    LoadingScreen(Session* session, bool auto_login);
     ~LoadingScreen();
     void draw_top(C3D_RenderTarget* target);
     void draw_bottom(C3D_RenderTarget* target);
@@ -36,9 +36,7 @@ public:
     void poll();
 private:
     Session*  session_;
-    bool      auto_unlock_;
-    uint8_t*  keys_data_;
-    size_t    keys_len_;
+    bool      auto_login_;
     LoadCtx   ctx_;
     Thread    worker_thread_;
     bool      worker_started_;   // worker spawned yet? (deferred until 1 frame rendered)

@@ -4,9 +4,9 @@ use std::sync::Mutex;
 use waystone_ffi::adapter_abi::*;
 use waystone_ffi::buffer::{WsBuf, ws_buf_free, ws_string_free};
 use waystone_ffi::conflict_abi::*;
-use waystone_ffi::crypto_abi::*;
 use waystone_ffi::error::{catch_and_set_error, set_last_error, ws_last_error};
 use waystone_ffi::packaging_abi::*;
+use waystone_ffi::path_abi::ws_path_segment;
 use waystone_ffi::rom_abi::*;
 use waystone_ffi::wire::{SaveList, decode_file_tree, decode_save_list, encode_file_tree};
 
@@ -183,365 +183,38 @@ fn golden_ffi_full_pipeline_jksv_package() {
     }
 }
 
-// ── Crypto ABI tests ─────────────────────────────────────────────────────────
+// ── Path ABI tests ───────────────────────────────────────────────────────────
 
 #[test]
-fn vault_init_and_unlock_with_passphrase() {
-    let pass = CString::new("test-passphrase").unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-    assert!(!vault.is_null(), "ws_vault_init should return non-null");
-    assert!(recovery_buf.len > 0);
-    assert!(keys_buf.len > 0);
-
-    let keys_slice = unsafe { std::slice::from_raw_parts(keys_buf.ptr, keys_buf.len) };
-
-    let vault2 =
-        unsafe { ws_vault_unlock_pass(pass.as_ptr(), keys_slice.as_ptr(), keys_slice.len()) };
-    assert!(
-        !vault2.is_null(),
-        "ws_vault_unlock_pass should return non-null"
-    );
-
-    // Encrypt with vault, decrypt with vault2
-    let plaintext = b"hello from ffi";
-    let encrypted = unsafe { ws_vault_encrypt_blob(vault, plaintext.as_ptr(), plaintext.len()) };
-    assert!(encrypted.len > 0);
-
-    let decrypted = unsafe { ws_vault_decrypt_blob(vault2, encrypted.ptr, encrypted.len) };
-    assert!(decrypted.len > 0);
-    let dec_slice = unsafe { std::slice::from_raw_parts(decrypted.ptr, decrypted.len) };
-    assert_eq!(dec_slice, plaintext);
-
-    unsafe {
-        ws_buf_free(encrypted);
-        ws_buf_free(decrypted);
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-        ws_vault_free(vault);
-        ws_vault_free(vault2);
+fn path_segment_keeps_safe_names_and_slugs_unsafe_ones() {
+    for (name, expected) in [
+        ("switch", "switch"),
+        ("0100ABC000123000", "0100ABC000123000"),
+        ("Pokemon Emerald (U)", "Pokemon_Emerald_U-3531057c"),
+    ] {
+        let c = CString::new(name).unwrap();
+        let seg = unsafe { ws_path_segment(c.as_ptr()) };
+        assert!(!seg.is_null());
+        assert_eq!(unsafe { CStr::from_ptr(seg) }.to_str().unwrap(), expected);
+        unsafe { ws_string_free(seg) };
     }
 }
 
 #[test]
-fn vault_init_and_unlock_with_recovery() {
-    let pass = CString::new("recovery-test").unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-    assert!(!vault.is_null());
-
-    let recovery_slice = unsafe { std::slice::from_raw_parts(recovery_buf.ptr, recovery_buf.len) };
-    let recovery_hex = std::str::from_utf8(recovery_slice).unwrap();
-    let recovery_cstr = CString::new(recovery_hex).unwrap();
-
-    let keys_slice = unsafe { std::slice::from_raw_parts(keys_buf.ptr, keys_buf.len) };
-
-    let vault2 = unsafe {
-        ws_vault_unlock_recovery(
-            recovery_cstr.as_ptr(),
-            keys_slice.as_ptr(),
-            keys_slice.len(),
-        )
-    };
-    assert!(
-        !vault2.is_null(),
-        "ws_vault_unlock_recovery should return non-null"
-    );
-
-    let plaintext = b"recovery round trip";
-    let encrypted = unsafe { ws_vault_encrypt_blob(vault, plaintext.as_ptr(), plaintext.len()) };
-    let decrypted = unsafe { ws_vault_decrypt_blob(vault2, encrypted.ptr, encrypted.len) };
-    let dec_slice = unsafe { std::slice::from_raw_parts(decrypted.ptr, decrypted.len) };
-    assert_eq!(dec_slice, plaintext);
-
-    unsafe {
-        ws_buf_free(encrypted);
-        ws_buf_free(decrypted);
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-        ws_vault_free(vault);
-        ws_vault_free(vault2);
-    }
+fn path_segment_null_returns_null_and_sets_error() {
+    let _guard = ERROR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let seg = unsafe { ws_path_segment(std::ptr::null()) };
+    assert!(seg.is_null());
+    assert!(last_error_string().contains("null"));
 }
 
 #[test]
-fn vault_wrong_passphrase_returns_null() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let pass = CString::new("correct").unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-    assert!(!vault.is_null());
-
-    let keys_slice = unsafe { std::slice::from_raw_parts(keys_buf.ptr, keys_buf.len) };
-    let wrong = CString::new("wrong").unwrap();
-    let vault2 =
-        unsafe { ws_vault_unlock_pass(wrong.as_ptr(), keys_slice.as_ptr(), keys_slice.len()) };
-    assert!(vault2.is_null(), "wrong passphrase should return null");
-
-    let err = unsafe { waystone_ffi::error::ws_last_error() };
-    assert!(!err.is_null(), "last error should be set");
-
-    unsafe {
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-        ws_vault_free(vault);
-    }
-}
-
-#[test]
-fn vault_heads_encrypt_decrypt_round_trip() {
-    let pass = CString::new("heads-test").unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-
-    let heads_json = b"{\"device_id\":\"dev1\",\"hash\":\"abc\",\"mtime\":\"2026-01-01\"}";
-    let encrypted = unsafe { ws_vault_encrypt_heads(vault, heads_json.as_ptr(), heads_json.len()) };
-    assert!(encrypted.len > 0);
-
-    let decrypted = unsafe { ws_vault_decrypt_heads(vault, encrypted.ptr, encrypted.len) };
-    let dec_slice = unsafe { std::slice::from_raw_parts(decrypted.ptr, decrypted.len) };
-    assert_eq!(dec_slice, heads_json);
-
-    unsafe {
-        ws_buf_free(encrypted);
-        ws_buf_free(decrypted);
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-        ws_vault_free(vault);
-    }
-}
-
-#[test]
-fn vault_blob_name_and_path_segment() {
-    let pass = CString::new("hmac-test").unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-
-    let hash_cstr = CString::new("abc123hash").unwrap();
-    let name1 = unsafe { ws_vault_blob_name(vault, hash_cstr.as_ptr()) };
-    let name2 = unsafe { ws_vault_blob_name(vault, hash_cstr.as_ptr()) };
-    assert!(!name1.is_null());
-    let s1 = unsafe { CStr::from_ptr(name1) }.to_str().unwrap();
-    let s2 = unsafe { CStr::from_ptr(name2) }.to_str().unwrap();
-    assert_eq!(s1, s2, "blob_name must be deterministic");
-    assert_ne!(s1, "abc123hash");
-
-    let seg_cstr = CString::new("switch").unwrap();
-    let seg = unsafe { ws_vault_path_segment(vault, seg_cstr.as_ptr()) };
-    assert!(!seg.is_null());
-    let seg_str = unsafe { CStr::from_ptr(seg) }.to_str().unwrap();
-    assert_ne!(seg_str, "switch");
-
-    unsafe {
-        ws_string_free(name1);
-        ws_string_free(name2);
-        ws_string_free(seg);
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-        ws_vault_free(vault);
-    }
-}
-
-#[test]
-fn vault_null_input_returns_null() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let encrypted = unsafe { ws_vault_encrypt_blob(std::ptr::null(), b"data".as_ptr(), 4) };
-    assert!(encrypted.ptr.is_null());
-    let err = unsafe { waystone_ffi::error::ws_last_error() };
-    assert!(!err.is_null());
-}
-
-#[test]
-fn vault_export_mdk_round_trip_via_from_mdk() {
-    let pass = CString::new("mdk-round-trip").unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-    assert!(!vault.is_null());
-
-    // Export MDK
-    let mdk_buf = unsafe { ws_vault_export_mdk(vault) };
-    assert!(!mdk_buf.ptr.is_null());
-    assert_eq!(mdk_buf.len, 32);
-
-    // Reconstruct from MDK
-    let vault2 = unsafe { ws_vault_from_mdk(mdk_buf.ptr, mdk_buf.len) };
-    assert!(!vault2.is_null());
-
-    // Verify encrypt/decrypt parity
-    let plaintext = b"mdk ffi round trip";
-    let encrypted = unsafe { ws_vault_encrypt_blob(vault, plaintext.as_ptr(), plaintext.len()) };
-    assert!(encrypted.len > 0);
-    let decrypted = unsafe { ws_vault_decrypt_blob(vault2, encrypted.ptr, encrypted.len) };
-    let dec_slice = unsafe { std::slice::from_raw_parts(decrypted.ptr, decrypted.len) };
-    assert_eq!(dec_slice, plaintext);
-
-    unsafe {
-        ws_buf_free(mdk_buf);
-        ws_buf_free(encrypted);
-        ws_buf_free(decrypted);
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-        ws_vault_free(vault);
-        ws_vault_free(vault2);
-    }
-}
-
-#[test]
-fn vault_from_mdk_null_returns_null() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let vault = unsafe { ws_vault_from_mdk(std::ptr::null(), 32) };
-    assert!(vault.is_null());
-    let err = unsafe { ws_last_error() };
-    assert!(!err.is_null());
-}
-
-#[test]
-fn vault_from_mdk_wrong_length_returns_null() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let bad_mdk = [0u8; 16];
-    let vault = unsafe { ws_vault_from_mdk(bad_mdk.as_ptr(), bad_mdk.len()) };
-    assert!(vault.is_null());
-    let err = unsafe { ws_last_error() };
-    assert!(!err.is_null());
-}
-
-#[test]
-fn vault_export_mdk_null_vault_returns_null() {
-    let buf = unsafe { ws_vault_export_mdk(std::ptr::null()) };
-    assert!(buf.ptr.is_null());
-    assert_eq!(buf.len, 0);
-}
-
-fn init_encrypted_vault(pass: &str) -> (*mut WsVault, Vec<u8>) {
-    let pass = CString::new(pass).unwrap();
-    let mut recovery_buf = WsBuf::null();
-    let mut keys_buf = WsBuf::null();
-    let vault = unsafe { ws_vault_init(pass.as_ptr(), &mut recovery_buf, &mut keys_buf) };
-    assert!(!vault.is_null());
-    let keys = unsafe { std::slice::from_raw_parts(keys_buf.ptr, keys_buf.len) }.to_vec();
-    unsafe {
-        ws_buf_free(recovery_buf);
-        ws_buf_free(keys_buf);
-    }
-    (vault, keys)
-}
-
-#[test]
-fn keys_mode_plain_and_encrypted() {
-    let plain = waystone_core::crypto::PLAIN_KEYS_JSON;
-    assert_eq!(
-        unsafe { ws_keys_mode(plain.as_ptr(), plain.len()) },
-        WS_KEYS_MODE_PLAIN
-    );
-    let (vault, keys) = init_encrypted_vault("mode");
-    assert_eq!(
-        unsafe { ws_keys_mode(keys.as_ptr(), keys.len()) },
-        WS_KEYS_MODE_ENCRYPTED
-    );
-    unsafe { ws_vault_free(vault) };
-}
-
-#[test]
-fn keys_mode_garbage_and_null_return_minus_one() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let garbage = b"garbage";
-    assert_eq!(unsafe { ws_keys_mode(garbage.as_ptr(), garbage.len()) }, -1);
-    assert!(last_error_string().contains("keys.json"));
-    assert_eq!(unsafe { ws_keys_mode(std::ptr::null(), 0) }, -1);
-    let _ = last_error_string();
-}
-
-#[test]
-fn vault_open_plain_with_null_secret() {
-    let plain = waystone_core::crypto::PLAIN_KEYS_JSON;
-    let vault = unsafe { ws_vault_open(plain.as_ptr(), plain.len(), std::ptr::null(), false) };
-    assert!(!vault.is_null());
-    assert!(!unsafe { ws_vault_is_encrypted(vault) });
-    let ext = unsafe { CStr::from_ptr(ws_vault_blob_ext(vault)) };
-    assert_eq!(ext.to_str().unwrap(), "zip");
-    let keys = unsafe { ws_vault_keys_json(vault) };
-    assert_eq!(
-        unsafe { std::slice::from_raw_parts(keys.ptr, keys.len) },
-        plain
-    );
-    unsafe {
-        ws_buf_free(keys);
-        ws_vault_free(vault);
-    }
-}
-
-#[test]
-fn vault_open_encrypted_without_secret_fails() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let (vault, keys) = init_encrypted_vault("needs-secret");
-    let opened = unsafe { ws_vault_open(keys.as_ptr(), keys.len(), std::ptr::null(), false) };
-    assert!(opened.is_null());
-    assert!(last_error_string().contains("passphrase"));
-    unsafe { ws_vault_free(vault) };
-}
-
-#[test]
-fn vault_open_encrypted_with_passphrase_decrypts() {
-    let (vault, keys) = init_encrypted_vault("right-pass");
-    let pass = CString::new("right-pass").unwrap();
-    let opened = unsafe { ws_vault_open(keys.as_ptr(), keys.len(), pass.as_ptr(), false) };
-    assert!(!opened.is_null());
-    assert!(unsafe { ws_vault_is_encrypted(opened) });
-    let ext = unsafe { CStr::from_ptr(ws_vault_blob_ext(opened)) };
-    assert_eq!(ext.to_str().unwrap(), "bin");
-
-    let plaintext = b"open me";
-    let ct = unsafe { ws_vault_encrypt_blob(vault, plaintext.as_ptr(), plaintext.len()) };
-    let pt = unsafe { ws_vault_decrypt_blob(opened, ct.ptr, ct.len) };
-    assert_eq!(
-        unsafe { std::slice::from_raw_parts(pt.ptr, pt.len) },
-        plaintext
-    );
-
-    let reexported = unsafe { ws_vault_keys_json(opened) };
-    assert_eq!(
-        unsafe { std::slice::from_raw_parts(reexported.ptr, reexported.len) },
-        keys.as_slice()
-    );
-    unsafe {
-        ws_buf_free(reexported);
-        ws_buf_free(ct);
-        ws_buf_free(pt);
-        ws_vault_free(opened);
-        ws_vault_free(vault);
-    }
-}
-
-#[test]
-fn vault_plain_handle_and_null_defaults() {
-    let vault = unsafe { ws_vault_plain() };
-    assert!(!vault.is_null());
-    assert!(!unsafe { ws_vault_is_encrypted(vault) });
-    assert!(!unsafe { ws_vault_is_encrypted(std::ptr::null()) });
-    let ext = unsafe { CStr::from_ptr(ws_vault_blob_ext(std::ptr::null())) };
-    assert_eq!(ext.to_str().unwrap(), "bin");
-    unsafe { ws_vault_free(vault) };
-}
-
-#[test]
-fn vault_export_mdk_plain_returns_null_with_error() {
-    let _guard = ERROR_TEST_LOCK.lock().unwrap();
-    let vault = unsafe { ws_vault_plain() };
-    let buf = unsafe { ws_vault_export_mdk(vault) };
-    assert!(buf.ptr.is_null());
-    assert_eq!(buf.len, 0);
-    assert_eq!(last_error_string(), "unencrypted vault has no key");
-    unsafe { ws_vault_free(vault) };
+fn path_segment_invalid_utf8_returns_null_and_sets_error() {
+    let _guard = ERROR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let bad = CString::new(vec![0xffu8, 0xfe]).unwrap();
+    let seg = unsafe { ws_path_segment(bad.as_ptr()) };
+    assert!(seg.is_null());
+    assert!(!last_error_string().is_empty());
 }
 
 // ── Packaging ABI tests ──────────────────────────────────────────────────────

@@ -42,17 +42,17 @@ pub struct NoKeychain;
 
 impl SecretStore for NoKeychain {
     fn get(&self, key: &str) -> Result<Option<String>> {
-        log::info!("[vault] keychain disabled: no '{key}' entry read");
+        log::info!("[session] keychain disabled: no '{key}' entry read");
         Ok(None)
     }
 
     fn set(&self, key: &str, _value: &str) -> Result<()> {
-        log::info!("[vault] keychain disabled: '{key}' not written");
+        log::info!("[session] keychain disabled: '{key}' not written");
         Err(anyhow::anyhow!("keychain disabled (--no-keychain)"))
     }
 
     fn delete(&self, key: &str) -> Result<()> {
-        log::info!("[vault] keychain disabled: '{key}' not deleted");
+        log::info!("[session] keychain disabled: '{key}' not deleted");
         Ok(())
     }
 }
@@ -93,9 +93,6 @@ impl SecretStore for MemoryStore {
 pub struct StoredSession {
     pub server_url: String,
     pub username: Option<String>,
-    /// None for an unencrypted server.
-    #[serde(default)]
-    pub mdk_hex: Option<String>,
     pub webdav_password: Option<String>,
 }
 
@@ -104,7 +101,6 @@ impl std::fmt::Debug for StoredSession {
         f.debug_struct("StoredSession")
             .field("server_url", &self.server_url)
             .field("username", &self.username)
-            .field("mdk_hex", &"[REDACTED]")
             .field("webdav_password", &"[REDACTED]")
             .finish()
     }
@@ -112,24 +108,9 @@ impl std::fmt::Debug for StoredSession {
 
 impl Drop for StoredSession {
     fn drop(&mut self) {
-        if let Some(m) = self.mdk_hex.as_mut() {
-            m.zeroize();
-        }
         if let Some(p) = self.webdav_password.as_mut() {
             p.zeroize();
         }
-    }
-}
-
-impl StoredSession {
-    pub fn mdk(&self) -> Result<Option<[u8; 32]>> {
-        let Some(mdk_hex) = self.mdk_hex.as_deref() else {
-            return Ok(None);
-        };
-        let mut bytes = hex::decode(mdk_hex).context("session mdk is not hex")?;
-        let arr: Result<[u8; 32], _> = bytes.as_slice().try_into();
-        bytes.zeroize();
-        arr.map(Some).context("session mdk is not 32 bytes")
     }
 }
 
@@ -139,7 +120,7 @@ pub fn save_session(store: &dyn SecretStore, s: &StoredSession) -> Result<()> {
     json.zeroize();
     r?;
     log::info!(
-        "[vault] session saved to keychain for {}",
+        "[session] session saved to keychain for {}",
         redact_userinfo(&s.server_url)
     );
     Ok(())
@@ -150,11 +131,11 @@ pub fn load_session(store: &dyn SecretStore, server_url: &str) -> Option<StoredS
     let mut raw = match store.get(SESSION_KEY) {
         Ok(Some(r)) => r,
         Ok(None) => {
-            log::info!("[vault] no keychain session");
+            log::info!("[session] no keychain session");
             return None;
         }
         Err(e) => {
-            log::warn!("[vault] keychain unavailable ({e:#}); falling back to prompts");
+            log::warn!("[session] keychain unavailable ({e:#}); falling back to prompts");
             return None;
         }
     };
@@ -163,14 +144,14 @@ pub fn load_session(store: &dyn SecretStore, server_url: &str) -> Option<StoredS
     match parsed {
         Ok(s) if s.server_url == server_url => {
             log::info!(
-                "[vault] keychain session found for {}",
+                "[session] keychain session found for {}",
                 redact_userinfo(server_url)
             );
             Some(s)
         }
         Ok(s) => {
             log::info!(
-                "[vault] keychain session is for {} (now {}) -- clearing",
+                "[session] keychain session is for {} (now {}) -- clearing",
                 redact_userinfo(&s.server_url),
                 redact_userinfo(server_url)
             );
@@ -178,7 +159,7 @@ pub fn load_session(store: &dyn SecretStore, server_url: &str) -> Option<StoredS
             None
         }
         Err(e) => {
-            log::warn!("[vault] keychain session corrupt ({e}) -- clearing");
+            log::warn!("[session] keychain session corrupt ({e}) -- clearing");
             let _ = clear_session(store);
             None
         }
@@ -187,7 +168,7 @@ pub fn load_session(store: &dyn SecretStore, server_url: &str) -> Option<StoredS
 
 pub fn clear_session(store: &dyn SecretStore) -> Result<()> {
     store.delete(SESSION_KEY)?;
-    log::info!("[vault] keychain session cleared");
+    log::info!("[session] keychain session cleared");
     Ok(())
 }
 
@@ -199,32 +180,21 @@ mod tests {
         StoredSession {
             server_url: url.into(),
             username: Some("kev".into()),
-            mdk_hex: Some("ab".repeat(32)),
             webdav_password: Some("hunter2".into()),
         }
-    }
-
-    #[test]
-    fn round_trip_plain_session_has_no_mdk() {
-        let store = MemoryStore::default();
-        let mut s = session("https://a");
-        s.mdk_hex = None;
-        save_session(&store, &s).unwrap();
-        let loaded = load_session(&store, "https://a").unwrap();
-        assert_eq!(loaded.webdav_password.as_deref(), Some("hunter2"));
-        assert_eq!(loaded.mdk().unwrap(), None);
     }
 
     #[test]
     fn legacy_json_with_mdk_string_still_loads() {
         let store = MemoryStore::default();
         let raw = format!(
-            r#"{{"server_url":"https://a","username":"kev","mdk_hex":"{}","webdav_password":null}}"#,
+            r#"{{"server_url":"https://a","username":"kev","mdk_hex":"{}","webdav_password":"pw"}}"#,
             "cd".repeat(32)
         );
         store.set(SESSION_KEY, &raw).unwrap();
-        let s = load_session(&store, "https://a").unwrap();
-        assert_eq!(s.mdk().unwrap(), Some([0xcd; 32]));
+        let s = load_session(&store, "https://a").expect("an old entry with mdk_hex still loads");
+        assert_eq!(s.username.as_deref(), Some("kev"));
+        assert_eq!(s.webdav_password.as_deref(), Some("pw"));
     }
 
     #[test]
@@ -234,7 +204,6 @@ mod tests {
         let s = load_session(&store, "https://a").unwrap();
         assert_eq!(s.username.as_deref(), Some("kev"));
         assert_eq!(s.webdav_password.as_deref(), Some("hunter2"));
-        assert_eq!(s.mdk().unwrap(), Some([0xab; 32]));
     }
 
     #[test]
@@ -254,15 +223,6 @@ mod tests {
     }
 
     #[test]
-    fn mdk_rejects_wrong_length_and_non_hex() {
-        let mut s = session("https://a");
-        s.mdk_hex = Some("abcd".into());
-        assert!(s.mdk().is_err());
-        s.mdk_hex = Some("zz".into());
-        assert!(s.mdk().is_err());
-    }
-
-    #[test]
     fn no_keychain_never_has_a_session() {
         assert!(load_session(&NoKeychain, "https://a").is_none());
     }
@@ -278,6 +238,5 @@ mod tests {
         let s = session("https://a");
         let d = format!("{s:?}");
         assert!(!d.contains("hunter2"));
-        assert!(!d.contains(s.mdk_hex.as_deref().unwrap()));
     }
 }

@@ -1,16 +1,16 @@
 package dev.waystone.app.vm
 
 /**
- * Drops this device's login (wrapped MDK + WebDAV creds) and the in-memory session.
+ * Drops this device's login (stored WebDAV creds) and the in-memory session.
  * Settings and server data are left untouched.
  */
 internal suspend fun forgetSession(
-    store: SessionVaultStore,
+    store: SessionCredStore,
     onSessionCleared: () -> Unit,
     log: (String) -> Unit,
 ) {
-    log("forget session: clearing stored MDK + WebDAV creds")
+    log("[session] forget: clearing stored WebDAV creds")
     store.clear()
     onSessionCleared()
-    log("forget session: stored login and in-memory session cleared")
+    log("[session] forget: stored login and in-memory session cleared")
 }

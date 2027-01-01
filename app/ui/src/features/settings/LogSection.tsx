@@ -42,7 +42,7 @@ export function LogSection({ logDir, onLoggedOut }: { logDir: string; onLoggedOu
       <ConfirmDialog
         open={confirm}
         title="Log out?"
-        description="Waystone forgets the saved session on this PC. You will need your passphrase or recovery key to unlock it again."
+        description="Waystone forgets the saved session on this PC. You will need your WebDAV password to sign in again."
         confirmLabel="Log out"
         variant="destructive"
         onConfirm={() => logout.mutate()}

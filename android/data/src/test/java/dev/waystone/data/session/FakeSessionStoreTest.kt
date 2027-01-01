@@ -1,41 +1,11 @@
 package dev.waystone.data.session
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FakeSessionStoreTest {
-
-    @Test
-    fun `wrap unwrap round-trips the mdk`() {
-        val store = FakeSessionStore()
-        val mdk = byteArrayOf(1, 2, 3, 4)
-        assertTrue(store.wrapMdk(mdk))
-        assertArrayEquals(byteArrayOf(1, 2, 3, 4), store.unwrapMdk())
-    }
-
-    @Test
-    fun `wrapMdk zeroizes the caller's array`() {
-        val store = FakeSessionStore()
-        val mdk = byteArrayOf(9, 9, 9)
-        store.wrapMdk(mdk)
-        assertArrayEquals(ByteArray(3), mdk)
-    }
-
-    @Test
-    fun `unwrap after clear returns null`() {
-        val store = FakeSessionStore()
-        store.wrapMdk(byteArrayOf(1))
-        store.clear()
-        assertNull(store.unwrapMdk())
-    }
-
-    @Test
-    fun `unwrap with no stored mdk returns null`() {
-        assertNull(FakeSessionStore().unwrapMdk())
-    }
 
     @Test
     fun `creds round-trip and password is zeroized by saveCreds`() {
@@ -65,11 +35,10 @@ class FakeSessionStoreTest {
     }
 
     @Test
-    fun `corrupt blob yields null unwrap so caller falls back to passphrase`() {
+    fun `corrupt blob yields null creds so caller asks for the password`() {
         val store = FakeSessionStore()
-        store.wrapMdk(byteArrayOf(5))
+        store.saveCreds("carol", charArrayOf('y'))
         store.simulateCorruption = true
-        assertNull(store.unwrapMdk())
         assertNull(store.loadCreds())
     }
 }

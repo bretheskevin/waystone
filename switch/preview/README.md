@@ -11,17 +11,16 @@ bash switch/preview/build.sh        # build the preview harness (Docker image + 
 bash switch/preview/screenshot.sh   # render headlessly + write PNGs to out/
 ```
 
-Outputs: `out/{setup-welcome,setup-field,unlock,recovery}.png` plus the optional-encryption
-screens `out/{setup-plain,setup-plain-encrypt,setup-join-plain,unlock-plain}.png` and the pre-login
-actions `out/{unlock-forget,unlock-update,setup-prefilled}.png` (1280×720), rendered in
+Outputs: `out/{setup-welcome,setup-field,setup-checking,setup-login-error,unlock}.png` and the
+pre-login actions `out/{unlock-forget,unlock-update,setup-prefilled}.png` (1280×720), rendered in
 the shipped **dark theme + Waystone tint**.
 
 ## How it works
 
 Compiles the real UI from `switch/source/ui/` (`wizard`, `wizard_activity`,
-`setup_activity`, `unlock_activity`, `recovery_key_activity`) against borealis's
+`setup_activity`, `unlock_activity`, `loading_activity`) against borealis's
 GLFW/OpenGL desktop backend, with the Switch-only dependencies **stubbed** in `stubs/`
-(swkbd, `vault_helpers`, `saves`, `wsconfig`, the Rust FFI `ws_*`) plus a libnx type
+(swkbd, the login check, `saves`, `wsconfig`, the Rust FFI `ws_*`) plus a libnx type
 shim in `shims/switch.h`. The UI layer is cleanly separated from libnx business logic,
 so only a handful of functions need stubbing.
 

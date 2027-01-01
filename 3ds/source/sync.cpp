@@ -71,7 +71,7 @@ static int ctr_list_saves(void*, const void* tp, LocalSaveSet& out) {
 
 // ROM saves that exist on the server but not on this SD yet (port of
 // append_remote_only_rom_decisions; gated on SourceRom && has_remote).
-static int ctr_list_remote_only(void*, const WsVault* vault, WebDavSession* dav, const void* tp,
+static int ctr_list_remote_only(void*, WebDavSession* dav, const void* tp,
                                 const std::vector<std::string>& local_gks,
                                 std::vector<std::string>& out) {
     const TitleInfo& title = *static_cast<const TitleInfo*>(tp);
@@ -85,7 +85,7 @@ static int ctr_list_remote_only(void*, const WsVault* vault, WebDavSession* dav,
     std::string slots(slots_c);
     ws_string_free(slots_c);
 
-    std::string probe = sync_base_path(vault, rom_group_key(title.system, title.rom_id, "battery"));
+    std::string probe = sync_base_path(rom_group_key(title.system, title.rom_id, "battery"));
     if (probe.empty()) return -1;
     std::string game_dir = probe.substr(0, probe.rfind('/'));
     std::vector<std::string> hrefs;
@@ -112,7 +112,7 @@ static int ctr_list_remote_only(void*, const WsVault* vault, WebDavSession* dav,
         for (size_t i = 0; i < local_gks.size(); i++)
             if (local_gks[i] == gk) { local = true; break; }
         if (local) continue;
-        std::string base = sync_base_path(vault, gk);
+        std::string base = sync_base_path(gk);
         if (base.empty() || !remote_slots.count(base.substr(base.rfind('/') + 1))) continue;
         printf("[sync] remote-only %s: on server, not on SD -> restore candidate\n", gk.c_str());
         out.push_back(gk);
@@ -143,8 +143,7 @@ const ShellOps& ctr_shell_ops() {
     return ops;
 }
 
-std::vector<SaveLocation> resolve_save_locations(const WsVault* vault,
-                                                 const TitleInfo& title,
+std::vector<SaveLocation> resolve_save_locations(const TitleInfo& title,
                                                  bool* error) {
     std::vector<SaveLocation> results;
     if (error) *error = false;
@@ -152,7 +151,7 @@ std::vector<SaveLocation> resolve_save_locations(const WsVault* vault,
 
     std::vector<LocalSaveKey> keys;
     std::vector<uint8_t> raw_tree;
-    int n = sync_local_keys(vault, &title, ctr_shell_ops(), keys, &raw_tree);
+    int n = sync_local_keys(&title, ctr_shell_ops(), keys, &raw_tree);
     if (n < 0) {
         printf("[history] resolve_save_locations: reading local saves failed for %s\n",
                title.name.c_str());
@@ -164,7 +163,7 @@ std::vector<SaveLocation> resolve_save_locations(const WsVault* vault,
             SaveLocation loc;
             loc.raw_tree = raw_tree;
             loc.group_key = rom_group_key(title.system, title.rom_id, "battery");
-            loc.base_path = sync_base_path(vault, loc.group_key);
+            loc.base_path = sync_base_path(loc.group_key);
             printf("[history] resolve_save_locations: ROM %s has no local save -> %s\n",
                    title.rom_file_name.c_str(), loc.group_key.c_str());
             results.push_back(loc);

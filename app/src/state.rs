@@ -129,7 +129,7 @@ impl AppState {
         let unlocked = next.is_some();
         let old = std::mem::replace(&mut *self.session.write().await, next);
         log::info!(
-            "[vault] session {} (had one: {})",
+            "[session] session {} (had one: {})",
             if unlocked { "set" } else { "cleared" },
             old.is_some()
         );
@@ -143,7 +143,7 @@ impl AppState {
     pub async fn forget_session(&self) {
         let _restoring = self.restore_lock.lock().await;
         if let Err(e) = keychain::clear_session(self.store.as_ref()) {
-            log::warn!("[vault] clearing the keychain session failed: {e:#}");
+            log::warn!("[session] clearing the keychain session failed: {e:#}");
         }
         self.replace_session(None).await;
     }

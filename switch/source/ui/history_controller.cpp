@@ -55,7 +55,7 @@ void HistoryController::scan_worker() {
     bool had_error = false;
     SyncEngineCfg ecfg = sync_cfg_from(session_->config, session_->device_id.c_str());
     std::vector<SaveDecision> decisions = sync_scan_title(
-        session_->vault, &title_, title_.name.c_str(), nx_shell_ops(&session_->uid), ecfg,
+        &title_, title_.name.c_str(), nx_shell_ops(&session_->uid), ecfg,
         0 /* NewestWins */, sess, &had_error, nullptr);
     webdav_session_end(sess);
     if (had_error) {
@@ -97,7 +97,7 @@ void HistoryController::scan_worker() {
     // List remote history
     printf("[history] listing %s/history/\n", d.base_path.c_str());
     { std::lock_guard<std::mutex> lk(mu_); status_ = "Fetching history..."; }
-    std::vector<HistoryEntry> results = list_history(session_->vault, d.base_path, dav);
+    std::vector<HistoryEntry> results = list_history(d.base_path, dav);
 
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -131,7 +131,7 @@ void HistoryController::restore_worker(HistoryEntry entry, size_t index) {
 
     // Hash is resolved lazily (list_history only did a single PROPFIND), so fetch
     // this one entry's head now to learn which blob to restore.
-    std::string hash = fetch_history_hash(session_->vault, entry, dav);
+    std::string hash = fetch_history_hash(entry, dav);
     if (hash.empty()) {
         printf("[history] could not resolve hash for %s\n", title_.name.c_str());
         { std::lock_guard<std::mutex> lk(mu_); status_ = "Could not read version."; }
@@ -151,7 +151,7 @@ void HistoryController::restore_worker(HistoryEntry entry, size_t index) {
         return;
     }
     SyncEngineCfg ecfg = sync_cfg_from(session_->config, session_->device_id.c_str());
-    int rc = sync_restore_hash(session_->vault, &title_, nx_shell_ops(&session_->uid), ecfg,
+    int rc = sync_restore_hash(&title_, nx_shell_ops(&session_->uid), ecfg,
                                base_path_, group_key_, hash, raw_tree_, sess, nullptr);
     webdav_session_end(sess);
     if (rc != 0) {

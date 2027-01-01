@@ -19,9 +19,7 @@ interface SettingsProvider {
     suspend fun save(settings: Settings)
 }
 
-interface SessionVaultStore {
-    suspend fun unwrapMdk(): ByteArray?
-    suspend fun wrapMdk(mdk: ByteArray): Boolean
+interface SessionCredStore {
     suspend fun loadCreds(): Pair<String, CharArray>?
     suspend fun saveCreds(username: String, password: CharArray): Boolean
     suspend fun clear()
@@ -32,12 +30,16 @@ interface NetworkMonitor {
 }
 
 interface DavFactory {
-    suspend fun create(serverUrl: String, username: String, password: String): WebDav
+    /** The server root for a null [userSlug] (login check, users), else that user's save space (sync). */
+    suspend fun create(serverUrl: String, username: String, password: String, userSlug: String? = null): WebDav
 }
 
 interface DavProvider {
-    /** Null when server or stored credentials are missing. */
+    /** The sync dav, at the saved user's space; null when server, stored credentials or user are missing. */
     suspend fun current(): WebDav?
+
+    /** The server root (login check, user list); null when server or stored credentials are missing. */
+    suspend fun root(): WebDav?
 }
 
 data class SourceScan(

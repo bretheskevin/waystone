@@ -18,7 +18,6 @@ pub mod settings;
 pub mod sources;
 pub mod sync_lock;
 pub mod sync_run;
-pub mod vault_ops;
 pub mod watch;
 pub mod webdav;
 

@@ -54,7 +54,7 @@ INCLUDES=(
     "-I${SWITCH_SRC}"
     # Our wizard UI headers
     "-I${UI}"
-    # Waystone FFI header (waystone.h — ws_* types needed by unlock_activity.cpp)
+    # Waystone FFI header (waystone.h — ws_* types needed by the UI)
     "-I${FFI_INCLUDE}"
 )
 
@@ -185,7 +185,7 @@ OBJS+=( $(cxx "$BRL/lib/extern/yoga/src/yoga/Yoga.cpp"                          
 # in $PREVIEW/stubs/ or Switch-only). New UI/kit files need no edit here.
 # ---------------------------------------------------------------------------
 EXCLUDE=(
-    swkbd_util vault_helpers
+    swkbd_util
     conflict_controller history_controller sync_controller snapshots_controller update_controller
 )
 is_excluded() {
@@ -218,10 +218,10 @@ OBJS+=( $(cxx "$SHELL_COMMON/file_tree.cpp"       sc_file_tree) )
 OBJS+=( $(cxx "$SHELL_COMMON/sync_summary.cpp"    sc_sync_summary) )
 # rom_system_badge is called by games_pane.cpp / dashboard_model.h for ROM tiles.
 OBJS+=( $(cxx "$SHELL_COMMON/rom_parse.cpp"       sc_rom_parse) )
-# read_keys_file is called by settings_pane.cpp (log out -> UnlockActivity).
-OBJS+=( $(cxx "$SHELL_COMMON/keys_file.cpp"       sc_keys_file) )
 # Update status/dialog text + check outcome (UpdateFlow); HTTP stubbed in stubs/updater_net_stub.cpp.
 OBJS+=( $(cxx "$SHELL_COMMON/updater.cpp"         sc_updater) )
+# Switch account -> Waystone user map (accounts.tsv); users.h itself is stubbed in stubs/users_stub.cpp.
+OBJS+=( $(cxx "$SHELL_COMMON/account_map.cpp"     sc_account_map) )
 
 # ---------------------------------------------------------------------------
 # Preview stubs (replace Switch-only or complex real implementations)

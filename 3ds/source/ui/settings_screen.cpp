@@ -1,5 +1,6 @@
 #include "settings_screen.h"
 #include "unlock_screen.h"
+#include "user_picker_screen.h"
 #include "app.h"
 #include "widgets.h"
 #include "theme.h"
@@ -7,13 +8,11 @@
 #include "session_store.h"
 #include "wsconfig.h"
 #include "saves.h"
-#include "keys_file.h"
 #include "version.h"
 #include "keymap_3ds.h"
 #include <cstdio>
 #include <cstdlib>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }
@@ -46,7 +45,7 @@ void SettingsScreen::draw_bottom(C3D_RenderTarget* target) {
     C2D_TextBuf buf = App::instance().text_buf();
     float x = SP_MD;
     float w = (float)SCREEN_BOT_W - 2.0f * SP_MD;
-    float row_h = 22.0f;  // 8 rows + device line must clear the footer hint
+    float row_h = 19.0f;  // 9 rows + device line must clear the footer hint
     float y = (float)SP_MD;
 
     // Cleared each frame: while a banner replaces the row list there is nothing to tap.
@@ -57,14 +56,16 @@ void SettingsScreen::draw_bottom(C3D_RenderTarget* target) {
     const char* policy_str = (session_->config.conflict_policy == WsConflictPolicy::Prompt)
         ? "Prompt" : "Newest Wins";
     char row_labels[NUM_ROWS][128];
-    snprintf(row_labels[0], sizeof(row_labels[0]), "Server: %s", session_->config.server_url.c_str());
-    snprintf(row_labels[1], sizeof(row_labels[1]), "Username: %s", session_->config.username.c_str());
-    snprintf(row_labels[2], sizeof(row_labels[2]), "%s", webdav_pass_label(session_->dav.pass).c_str());
-    snprintf(row_labels[3], sizeof(row_labels[3]), "Conflict: %s", policy_str);
-    snprintf(row_labels[4], sizeof(row_labels[4]), "Safety Backup: %s", session_->config.safety_backup ? "ON" : "OFF");
-    snprintf(row_labels[5], sizeof(row_labels[5]), "Check for updates");
-    snprintf(row_labels[6], sizeof(row_labels[6]), "Save");
-    snprintf(row_labels[7], sizeof(row_labels[7]), "Log out");
+    snprintf(row_labels[ROW_USER], sizeof(row_labels[ROW_USER]), "User: %s",
+             session_->config.user_name.empty() ? "not set" : session_->config.user_name.c_str());
+    snprintf(row_labels[1], sizeof(row_labels[1]), "Server: %s", session_->config.server_url.c_str());
+    snprintf(row_labels[2], sizeof(row_labels[2]), "Username: %s", session_->config.username.c_str());
+    snprintf(row_labels[3], sizeof(row_labels[3]), "%s", webdav_pass_label(session_->dav.pass).c_str());
+    snprintf(row_labels[4], sizeof(row_labels[4]), "Conflict: %s", policy_str);
+    snprintf(row_labels[5], sizeof(row_labels[5]), "Safety Backup: %s", session_->config.safety_backup ? "ON" : "OFF");
+    snprintf(row_labels[6], sizeof(row_labels[6]), "Check for updates");
+    snprintf(row_labels[7], sizeof(row_labels[7]), "Save");
+    snprintf(row_labels[8], sizeof(row_labels[8]), "Log out");
 
     auto draw_row = [&](size_t i) {
         row_rects_[i] = { x, y, w, row_h };
@@ -119,16 +120,32 @@ void SettingsScreen::handle_input(u32 kDown, touchPosition touch) {
 
 void SettingsScreen::activate_row(size_t row) {
     switch (row) {
-        case 0: {
+        case ROW_USER: {
+            if (update_.busy()) {
+                printf("[ui] settings: user change ignored: update in progress\n");
+                break;
+            }
+            printf("[ui] settings: user change -> UserPickerScreen\n");
+            App::instance().push_screen(new UserPickerScreen(session_, true));
+            return;
+        }
+        case 1: {
             std::string v = swkbd_prompt("Server URL", false, session_->config.server_url);
             if (!v.empty()) {
+                if (v != session_->config.server_url && !session_->config.user_slug.empty()) {
+                    // Another server has other users: pick one there (UserPickerScreen at load).
+                    printf("[user] settings: server changed, user '%s' dropped\n",
+                           session_->config.user_slug.c_str());
+                    session_->config.user_slug.clear();
+                    session_->config.user_name.clear();
+                }
                 session_->config.server_url = v;
-                session_->dav.server_url = v;
+                apply_session_user(session_);
                 zeroize_string(session_->dav.pass);
             }
             break;
         }
-        case 1: {
+        case 2: {
             std::string v = swkbd_prompt("Username", false, session_->config.username);
             if (!v.empty()) {
                 session_->config.username = v;
@@ -136,26 +153,26 @@ void SettingsScreen::activate_row(size_t row) {
             }
             break;
         }
-        case 2: {
+        case 3: {
             std::string v = swkbd_prompt("WebDAV password", true, "");
-            if (update_webdav_pass(session_->vault, session_->dav.pass, v)) status_text_ = "WebDAV password updated";
+            if (update_webdav_pass(session_->dav.pass, v)) status_text_ = "WebDAV password updated";
             break;
         }
-        case 3: {
+        case 4: {
             session_->config.conflict_policy =
                 (session_->config.conflict_policy == WsConflictPolicy::NewestWins)
                     ? WsConflictPolicy::Prompt : WsConflictPolicy::NewestWins;
             break;
         }
-        case 4: {
+        case 5: {
             session_->config.safety_backup = !session_->config.safety_backup;
             break;
         }
-        case 5: {
+        case 6: {
             update_.start_check("settings");
             break;
         }
-        case 6: {
+        case 7: {
             printf("[ui] settings save -> %s\n", session_->config_path.c_str());
             if (wsconfig_save(session_->config, session_->config_path.c_str())) {
                 printf("[ui] settings save ok\n");
@@ -171,15 +188,9 @@ void SettingsScreen::activate_row(size_t row) {
             // set_screen/pop_screen below delete this screen; detach first so
             // ~SettingsScreen never joins a running worker on the render thread.
             update_.release();
-            session_drop_login(session_->vault, session_->dav.user, session_->dav.pass);
-            long klen = 0;
-            uint8_t* kbuf = read_keys_file(WS_KEYS_PATH, &klen);
-            if (kbuf && klen > 0) {
-                // kbuf intentionally not freed: UnlockScreen borrows it for app lifetime
-                App::instance().set_screen(new UnlockScreen(session_, kbuf, static_cast<size_t>(klen)));
-                return;
-            }
-            App::instance().pop_screen();
+            session_drop_login(session_->dav.user, session_->dav.pass);
+            printf("[session] logout -> log-in screen\n");
+            App::instance().set_screen(new UnlockScreen(session_));
             return;
         }
     }

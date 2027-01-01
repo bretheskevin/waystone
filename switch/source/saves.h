@@ -8,8 +8,6 @@
 #include <switch.h>
 #include "net.h"
 
-struct Vault;
-typedef Vault WsVault;
 
 // Which mounted save a file tree targets: per-user account save ('main' slot) or device save ('device' slot).
 enum SwitchSaveKind { SaveAccount, SaveDevice };
@@ -40,7 +38,7 @@ struct TitleInfo {
 // Installed titles that have a local save for `uid` OR a remote backup. Hidden only when the
 // remote PROPFIND succeeded AND the save reader succeeded AND neither exists (fail-open).
 // Initializes/exits ns internally. Returns empty vector on failure.
-std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, AccountUid uid);
+std::vector<TitleInfo> list_titles(const WebDavCfg& dav, AccountUid uid);
 
 // Extract save data for a title+user as a WsFileTree buffer (binary file-tree).
 // Paths follow the JKSV convention "<game_name>/main/<relative_file_path>" (account save) and
@@ -54,6 +52,18 @@ std::vector<uint8_t> extract_save_json(const TitleInfo& title, AccountUid uid,
 // Get the current account UID. Initializes/exits account internally.
 // Returns true on success, false on failure.
 bool get_active_account(AccountUid* out_uid);
+
+// A console account and its nickname ("" when the profile could not be read).
+struct SwitchAccount {
+    AccountUid uid;
+    std::string nickname;
+};
+
+// Every account of the console (accountListAllUsers), with nicknames. Empty on failure (logged).
+std::vector<SwitchAccount> list_accounts();
+
+// Nickname of one account (accountGetProfile + accountProfileGet), "" when unavailable.
+std::string account_nickname(AccountUid uid);
 
 // Get current UTC time as ISO 8601 string (e.g. "2026-09-02T15:30:00Z").
 std::string current_utc_time();

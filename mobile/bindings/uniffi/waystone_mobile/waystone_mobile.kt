@@ -819,7 +819,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_crc32_update(
     ): Int
+    external fun uniffi_waystone_mobile_checksum_func_create_user(
+    ): Int
     external fun uniffi_waystone_mobile_checksum_func_decide_pull(
+    ): Int
+    external fun uniffi_waystone_mobile_checksum_func_ensure_user_space(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_fetch_blob(
     ): Int
@@ -830,6 +834,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_waystone_mobile_checksum_func_jksv_to_native(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_list_history(
+    ): Int
+    external fun uniffi_waystone_mobile_checksum_func_list_users(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_local_hash(
     ): Int
@@ -846,6 +852,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_waystone_mobile_checksum_func_nds_banner_title(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_nds_icon_side(
+    ): Int
+    external fun uniffi_waystone_mobile_checksum_func_path_segment(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_pull_one(
     ): Int
@@ -875,17 +883,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_twilight_boxart_paths(
     ): Int
+    external fun uniffi_waystone_mobile_checksum_func_user_base_url(
+    ): Int
     external fun uniffi_waystone_mobile_checksum_func_version_newer(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_install_log_sink(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_func_keys_mode(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_func_vault_from_mdk(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_func_vault_init(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_func_vault_plain(
     ): Int
     external fun uniffi_waystone_mobile_checksum_method_saveio_restore(
     ): Int
@@ -897,24 +899,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_waystone_mobile_checksum_method_logsink_log(
     ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_blob_name(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_decrypt_blob(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_decrypt_heads(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_encrypt_blob(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_encrypt_heads(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_export_mdk(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_is_encrypted(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_keys_json(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_method_vault_path_segment(
-    ): Int
     external fun uniffi_waystone_mobile_checksum_method_webdav_get(
     ): Int
     external fun uniffi_waystone_mobile_checksum_method_webdav_put(
@@ -924,12 +908,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_waystone_mobile_checksum_method_webdav_propfind(
     ): Int
     external fun uniffi_waystone_mobile_checksum_method_webdav_mkdir_p(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_constructor_vault_open(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_constructor_vault_unlock_with_passphrase(
-    ): Int
-    external fun uniffi_waystone_mobile_checksum_constructor_vault_unlock_with_recovery(
     ): Int
     external fun ffi_waystone_mobile_uniffi_contract_version(
     ): Int
@@ -981,34 +959,6 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_waystone_mobile_fn_method_logsink_log(`ptr`: Long,`level`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_waystone_mobile_fn_clone_vault(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_waystone_mobile_fn_free_vault(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_waystone_mobile_fn_constructor_vault_open(`keysJson`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,`recovery`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_waystone_mobile_fn_constructor_vault_unlock_with_passphrase(`passphrase`: RustBuffer.ByValue,`keysJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_waystone_mobile_fn_constructor_vault_unlock_with_recovery(`recoveryHex`: RustBuffer.ByValue,`keysJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_waystone_mobile_fn_method_vault_blob_name(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_decrypt_blob(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_decrypt_heads(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_encrypt_blob(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_encrypt_heads(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_export_mdk(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_is_encrypted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    external fun uniffi_waystone_mobile_fn_method_vault_keys_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_method_vault_path_segment(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_clone_webdav(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_waystone_mobile_fn_free_webdav(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1025,19 +975,19 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_method_webdav_mkdir_p(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_waystone_mobile_fn_func_engine_execute(`vault`: Long,`plan`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,`io`: Long,`progress`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_engine_execute(`plan`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,`io`: Long,`progress`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_engine_forced_push(`save`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_engine_plan(`vault`: Long,`saves`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_engine_plan(`saves`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_engine_plan_one(`vault`: Long,`save`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_engine_plan_one(`save`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_engine_pull_hash(`vault`: Long,`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`headMtime`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,`io`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_engine_pull_hash(`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`headMtime`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,`io`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_waystone_mobile_fn_func_engine_restore_hash(`vault`: Long,`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`dav`: Long,`io`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_engine_restore_hash(`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`dav`: Long,`io`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_waystone_mobile_fn_func_remote_only_saves(`vault`: Long,`roms`: RustBuffer.ByValue,`localGroupKeys`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_remote_only_saves(`roms`: RustBuffer.ByValue,`localGroupKeys`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_sync_summary_headline(`summary`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1047,9 +997,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_crc32_update(`crc`: Int,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_waystone_mobile_fn_func_create_user(`dav`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_decide_pull(`localHash`: RustBuffer.ByValue,`localMtime`: RustBuffer.ByValue,`heads`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_fetch_blob(`vault`: Long,`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_ensure_user_space(`dav`: Long,`slug`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_waystone_mobile_fn_func_fetch_blob(`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_fold_heads(`heads`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1057,7 +1011,9 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_jksv_to_native(`save`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_list_history(`vault`: Long,`save`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_list_history(`save`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_waystone_mobile_fn_func_list_users(`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_local_hash(`save`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1075,11 +1031,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_nds_icon_side(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
-    external fun uniffi_waystone_mobile_fn_func_pull_one(`vault`: Long,`save`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_path_segment(`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_push_one(`vault`: Long,`save`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_pull_one(`save`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_read_remote_heads(`vault`: Long,`save`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_waystone_mobile_fn_func_push_one(`save`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_waystone_mobile_fn_func_read_remote_heads(`save`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_redact_url(`url`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1103,18 +1061,12 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_twilight_boxart_paths(`romFileName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_waystone_mobile_fn_func_user_base_url(`serverUrl`: RustBuffer.ByValue,`slug`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_version_newer(`latest`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_waystone_mobile_fn_func_install_log_sink(`sink`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_waystone_mobile_fn_func_keys_mode(`keysJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_vault_from_mdk(`mdk`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_waystone_mobile_fn_func_vault_init(`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_waystone_mobile_fn_func_vault_plain(uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
     external fun ffi_waystone_mobile_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_waystone_mobile_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1234,25 +1186,25 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if (lib.uniffi_waystone_mobile_checksum_func_engine_execute() != 22687) {
+    if (lib.uniffi_waystone_mobile_checksum_func_engine_execute() != 1133) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_engine_forced_push() != 50448) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_engine_plan() != 59352) {
+    if (lib.uniffi_waystone_mobile_checksum_func_engine_plan() != 9286) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_engine_plan_one() != 17001) {
+    if (lib.uniffi_waystone_mobile_checksum_func_engine_plan_one() != 4941) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_engine_pull_hash() != 41073) {
+    if (lib.uniffi_waystone_mobile_checksum_func_engine_pull_hash() != 26361) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_engine_restore_hash() != 36461) {
+    if (lib.uniffi_waystone_mobile_checksum_func_engine_restore_hash() != 21329) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_remote_only_saves() != 18355) {
+    if (lib.uniffi_waystone_mobile_checksum_func_remote_only_saves() != 63709) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_sync_summary_headline() != 29863) {
@@ -1267,10 +1219,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_waystone_mobile_checksum_func_crc32_update() != 9959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_waystone_mobile_checksum_func_create_user() != 18037) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_waystone_mobile_checksum_func_decide_pull() != 16687) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_fetch_blob() != 7164) {
+    if (lib.uniffi_waystone_mobile_checksum_func_ensure_user_space() != 26637) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_waystone_mobile_checksum_func_fetch_blob() != 739) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_fold_heads() != 22716) {
@@ -1282,7 +1240,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_waystone_mobile_checksum_func_jksv_to_native() != 53317) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_list_history() != 2879) {
+    if (lib.uniffi_waystone_mobile_checksum_func_list_history() != 61983) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_waystone_mobile_checksum_func_list_users() != 39686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_local_hash() != 42071) {
@@ -1309,13 +1270,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_waystone_mobile_checksum_func_nds_icon_side() != 50907) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_pull_one() != 46026) {
+    if (lib.uniffi_waystone_mobile_checksum_func_path_segment() != 43576) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_push_one() != 31616) {
+    if (lib.uniffi_waystone_mobile_checksum_func_pull_one() != 62369) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_func_read_remote_heads() != 36066) {
+    if (lib.uniffi_waystone_mobile_checksum_func_push_one() != 2919) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_waystone_mobile_checksum_func_read_remote_heads() != 20547) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_redact_url() != 43770) {
@@ -1351,22 +1315,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_waystone_mobile_checksum_func_twilight_boxart_paths() != 63662) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_waystone_mobile_checksum_func_user_base_url() != 41884) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_waystone_mobile_checksum_func_version_newer() != 32498) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_install_log_sink() != 37303) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_func_keys_mode() != 61798) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_func_vault_from_mdk() != 58647) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_func_vault_init() != 27030) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_func_vault_plain() != 29915) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_method_saveio_restore() != 2171) {
@@ -1384,33 +1339,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_waystone_mobile_checksum_method_logsink_log() != 2571) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_blob_name() != 47618) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_decrypt_blob() != 24893) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_decrypt_heads() != 42271) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_encrypt_blob() != 60715) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_encrypt_heads() != 15492) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_export_mdk() != 30389) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_is_encrypted() != 63418) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_keys_json() != 47337) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_method_vault_path_segment() != 676) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_waystone_mobile_checksum_method_webdav_get() != 60395) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1424,15 +1352,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_method_webdav_mkdir_p() != 21704) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_constructor_vault_open() != 18856) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_constructor_vault_unlock_with_passphrase() != 21804) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_waystone_mobile_checksum_constructor_vault_unlock_with_recovery() != 15182) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -2892,433 +2811,6 @@ public object FfiConverterTypeSyncProgressSink: FfiConverter<SyncProgressSink, L
 //
 
 
-public interface VaultInterface {
-    
-    fun `blobName`(`hash`: kotlin.String): kotlin.String
-    
-    fun `decryptBlob`(`data`: kotlin.ByteArray): kotlin.ByteArray
-    
-    fun `decryptHeads`(`data`: kotlin.ByteArray): kotlin.ByteArray
-    
-    fun `encryptBlob`(`data`: kotlin.ByteArray): kotlin.ByteArray
-    
-    fun `encryptHeads`(`data`: kotlin.ByteArray): kotlin.ByteArray
-    
-    fun `exportMdk`(): kotlin.ByteArray?
-    
-    fun `isEncrypted`(): kotlin.Boolean
-    
-    fun `keysJson`(): kotlin.ByteArray
-    
-    fun `pathSegment`(`name`: kotlin.String): kotlin.String
-    
-    companion object
-}
-
-open class Vault: Disposable, AutoCloseable, VaultInterface
-{
-
-    @Suppress("UNUSED_PARAMETER")
-    /**
-     * @suppress
-     */
-    constructor(withHandle: UniffiWithHandle, handle: Long) {
-        this.handle = handle
-        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
-    }
-
-    /**
-     * @suppress
-     *
-     * This constructor can be used to instantiate a fake object. Only used for tests. Any
-     * attempt to actually use an object constructed this way will fail as there is no
-     * connected Rust object.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    constructor(noHandle: NoHandle) {
-        this.handle = 0
-        this.cleanable = null
-    }
-
-    protected val handle: Long
-    protected val cleanable: UniffiCleaner.Cleanable?
-
-    private val wasDestroyed = AtomicBoolean(false)
-    private val callCounter = AtomicLong(1)
-
-    /**
-     * Whether the current object has been destroyed and its reference is gone in the Rust side.
-     */
-    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
-
-    override fun destroy() {
-        // Only allow a single call to this method.
-        // TODO: maybe we should log a warning if called more than once?
-        if (this.wasDestroyed.compareAndSet(false, true)) {
-            // This decrement always matches the initial count of 1 given at creation time.
-            if (this.callCounter.decrementAndGet() == 0L) {
-                cleanable?.clean()
-            }
-        }
-    }
-
-    @Synchronized
-    override fun close() {
-        this.destroy()
-    }
-
-    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
-        // Check and increment the call counter, to keep the object alive.
-        // This needs a compare-and-set retry loop in case of concurrent updates.
-        do {
-            val c = this.callCounter.get()
-            if (c == 0L) {
-                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
-            }
-            if (c == Long.MAX_VALUE) {
-                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
-            }
-        } while (! this.callCounter.compareAndSet(c, c + 1L))
-        // Now we can safely do the method call without the handle being freed concurrently.
-        try {
-            return block(this.uniffiCloneHandle())
-        } finally {
-            // This decrement always matches the increment we performed above.
-            if (this.callCounter.decrementAndGet() == 0L) {
-                cleanable?.clean()
-            }
-        }
-    }
-
-    // Use a static inner class instead of a closure so as not to accidentally
-    // capture `this` as part of the cleanable's action.
-    private class UniffiCleanAction(private val handle: Long) : Runnable {
-        override fun run() {
-            if (handle == 0.toLong()) {
-                // Fake object created with `NoHandle`, don't try to free.
-                return;
-            }
-            uniffiRustCall { status ->
-                UniffiLib.uniffi_waystone_mobile_fn_free_vault(handle, status)
-            }
-        }
-    }
-
-    /**
-     * @suppress
-     */
-    fun uniffiCloneHandle(): Long {
-        if (handle == 0.toLong()) {
-            throw InternalException("uniffiCloneHandle() called on NoHandle object");
-        }
-        return uniffiRustCall() { status ->
-            UniffiLib.uniffi_waystone_mobile_fn_clone_vault(handle, status)
-        }
-    }
-
-    override fun `blobName`(`hash`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_blob_name(
-        it,
-        
-        FfiConverterString.lower(`hash`),_status)
-}
-    }
-    )
-    }
-    
-
-    
-    @Throws(WaystoneException::class)override fun `decryptBlob`(`data`: kotlin.ByteArray): kotlin.ByteArray {
-            return FfiConverterByteArray.lift(
-    callWithHandle {
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_decrypt_blob(
-        it,
-        
-        FfiConverterByteArray.lower(`data`),_status)
-}
-    }
-    )
-    }
-    
-
-    
-    @Throws(WaystoneException::class)override fun `decryptHeads`(`data`: kotlin.ByteArray): kotlin.ByteArray {
-            return FfiConverterByteArray.lift(
-    callWithHandle {
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_decrypt_heads(
-        it,
-        
-        FfiConverterByteArray.lower(`data`),_status)
-}
-    }
-    )
-    }
-    
-
-    
-    @Throws(WaystoneException::class)override fun `encryptBlob`(`data`: kotlin.ByteArray): kotlin.ByteArray {
-            return FfiConverterByteArray.lift(
-    callWithHandle {
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_encrypt_blob(
-        it,
-        
-        FfiConverterByteArray.lower(`data`),_status)
-}
-    }
-    )
-    }
-    
-
-    
-    @Throws(WaystoneException::class)override fun `encryptHeads`(`data`: kotlin.ByteArray): kotlin.ByteArray {
-            return FfiConverterByteArray.lift(
-    callWithHandle {
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_encrypt_heads(
-        it,
-        
-        FfiConverterByteArray.lower(`data`),_status)
-}
-    }
-    )
-    }
-    
-
-    override fun `exportMdk`(): kotlin.ByteArray? {
-            return FfiConverterOptionalByteArray.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_export_mdk(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
-
-    override fun `isEncrypted`(): kotlin.Boolean {
-            return FfiConverterBoolean.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_is_encrypted(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
-
-    
-    @Throws(WaystoneException::class)override fun `keysJson`(): kotlin.ByteArray {
-            return FfiConverterByteArray.lift(
-    callWithHandle {
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_keys_json(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
-
-    override fun `pathSegment`(`name`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_method_vault_path_segment(
-        it,
-        
-        FfiConverterString.lower(`name`),_status)
-}
-    }
-    )
-    }
-    
-
-    
-
-    
-
-
-    
-    companion object {
-        
-    @Throws(WaystoneException::class) fun `open`(`keysJson`: kotlin.ByteArray, `secret`: kotlin.String?, `recovery`: kotlin.Boolean): Vault {
-            return FfiConverterTypeVault.lift(
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_constructor_vault_open(
-    
-        
-        FfiConverterByteArray.lower(`keysJson`),
-        FfiConverterOptionalString.lower(`secret`),
-        FfiConverterBoolean.lower(`recovery`),_status)
-}
-    )
-    }
-    
-
-        
-    @Throws(WaystoneException::class) fun `unlockWithPassphrase`(`passphrase`: kotlin.String, `keysJson`: kotlin.ByteArray): Vault {
-            return FfiConverterTypeVault.lift(
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_constructor_vault_unlock_with_passphrase(
-    
-        
-        FfiConverterString.lower(`passphrase`),
-        FfiConverterByteArray.lower(`keysJson`),_status)
-}
-    )
-    }
-    
-
-        
-    @Throws(WaystoneException::class) fun `unlockWithRecovery`(`recoveryHex`: kotlin.String, `keysJson`: kotlin.ByteArray): Vault {
-            return FfiConverterTypeVault.lift(
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_constructor_vault_unlock_with_recovery(
-    
-        
-        FfiConverterString.lower(`recoveryHex`),
-        FfiConverterByteArray.lower(`keysJson`),_status)
-}
-    )
-    }
-    
-
-        
-    }
-    
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeVault: FfiConverter<Vault, Long> {
-    override fun lower(value: Vault): Long {
-        return value.uniffiCloneHandle()
-    }
-
-    override fun lift(value: Long): Vault {
-        return Vault(UniffiWithHandle, value)
-    }
-
-    override fun read(buf: ByteBuffer): Vault {
-        return lift(buf.getLong())
-    }
-
-    override fun allocationSize(value: Vault) = 8UL
-
-    override fun write(value: Vault, buf: ByteBuffer) {
-        buf.putLong(lower(value))
-    }
-}
-
-
-// This template implements a class for working with a Rust struct via a handle
-// to the live Rust struct on the other side of the FFI.
-//
-// There's some subtlety here, because we have to be careful not to operate on a Rust
-// struct after it has been dropped, and because we must expose a public API for freeing
-// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
-//
-//   * Each instance holds an opaque handle to the underlying Rust struct.
-//     Method calls need to read this handle from the object's state and pass it in to
-//     the Rust FFI.
-//
-//   * When an instance is no longer needed, its handle should be passed to a
-//     special destructor function provided by the Rust FFI, which will drop the
-//     underlying Rust struct.
-//
-//   * Given an instance, calling code is expected to call the special
-//     `destroy` method in order to free it after use, either by calling it explicitly
-//     or by using a higher-level helper like the `use` method. Failing to do so risks
-//     leaking the underlying Rust struct.
-//
-//   * We can't assume that calling code will do the right thing, and must be prepared
-//     to handle Kotlin method calls executing concurrently with or even after a call to
-//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
-//
-//   * We must never allow Rust code to operate on the underlying Rust struct after
-//     the destructor has been called, and must never call the destructor more than once.
-//     Doing so may trigger memory unsafety.
-//
-//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
-//     is implemented to call the destructor when the Kotlin object becomes unreachable.
-//     This is done in a background thread. This is not a panacea, and client code should be aware that
-//      1. the thread may starve if some there are objects that have poorly performing
-//     `drop` methods or do significant work in their `drop` methods.
-//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
-//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
-//
-// If we try to implement this with mutual exclusion on access to the handle, there is the
-// possibility of a race between a method call and a concurrent call to `destroy`:
-//
-//    * Thread A starts a method call, reads the value of the handle, but is interrupted
-//      before it can pass the handle over the FFI to Rust.
-//    * Thread B calls `destroy` and frees the underlying Rust struct.
-//    * Thread A resumes, passing the already-read handle value to Rust and triggering
-//      a use-after-free.
-//
-// One possible solution would be to use a `ReadWriteLock`, with each method call taking
-// a read lock (and thus allowed to run concurrently) and the special `destroy` method
-// taking a write lock (and thus blocking on live method calls). However, we aim not to
-// generate methods with any hidden blocking semantics, and a `destroy` method that might
-// block if called incorrectly seems to meet that bar.
-//
-// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
-// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
-// has been called. These are updated according to the following rules:
-//
-//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
-//      The initial value for the flag is false.
-//
-//    * At the start of each method call, we atomically check the counter.
-//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
-//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
-//
-//    * At the end of each method call, we atomically decrement and check the counter.
-//      If it has reached zero then we destroy the underlying Rust struct.
-//
-//    * When `destroy` is called, we atomically flip the flag from false to true.
-//      If the flag was already true we silently fail.
-//      Otherwise we atomically decrement and check the counter.
-//      If it has reached zero then we destroy the underlying Rust struct.
-//
-// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
-// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
-//
-// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
-// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
-// of the underlying Rust code.
-//
-// This makes a cleaner a better alternative to _not_ calling `destroy()` as
-// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
-// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
-// thread may be starved, and the app will leak memory.
-//
-// In this case, `destroy`ing manually may be a better solution.
-//
-// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
-// with Rust peers are reclaimed:
-//
-// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
-// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
-// 3. The memory is reclaimed when the process terminates.
-//
-// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
-//
-
-
 public interface WebDav {
     
     fun `get`(`path`: kotlin.String): kotlin.ByteArray?
@@ -4251,28 +3743,19 @@ public object FfiConverterTypeSyncSummary: FfiConverterRustBuffer<SyncSummary> {
 
 
 
-data class VaultInit (
-    var `vault`: Vault
+/**
+ * One person's save space on a shared server (`users/<slug>/`).
+ */
+data class User (
+    var `slug`: kotlin.String
     , 
-    var `recoveryHex`: kotlin.String
-    , 
-    var `keysJson`: kotlin.ByteArray
+    var `name`: kotlin.String
     
-): Disposable{
+){
     
 
     
 
-    
-    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
-    override fun destroy() {
-        
-    Disposable.destroy(
-        this.`vault`,
-        this.`recoveryHex`,
-        this.`keysJson`
-    )
-    }
     
     companion object
 }
@@ -4280,25 +3763,22 @@ data class VaultInit (
 /**
  * @suppress
  */
-public object FfiConverterTypeVaultInit: FfiConverterRustBuffer<VaultInit> {
-    override fun read(buf: ByteBuffer): VaultInit {
-        return VaultInit(
-            FfiConverterTypeVault.read(buf),
+public object FfiConverterTypeUser: FfiConverterRustBuffer<User> {
+    override fun read(buf: ByteBuffer): User {
+        return User(
             FfiConverterString.read(buf),
-            FfiConverterByteArray.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
-    override fun allocationSize(value: VaultInit) = (
-            FfiConverterTypeVault.allocationSize(value.`vault`) +
-            FfiConverterString.allocationSize(value.`recoveryHex`) +
-            FfiConverterByteArray.allocationSize(value.`keysJson`)
+    override fun allocationSize(value: User) = (
+            FfiConverterString.allocationSize(value.`slug`) +
+            FfiConverterString.allocationSize(value.`name`)
     )
 
-    override fun write(value: VaultInit, buf: ByteBuffer) {
-            FfiConverterTypeVault.write(value.`vault`, buf)
-            FfiConverterString.write(value.`recoveryHex`, buf)
-            FfiConverterByteArray.write(value.`keysJson`, buf)
+    override fun write(value: User, buf: ByteBuffer) {
+            FfiConverterString.write(value.`slug`, buf)
+            FfiConverterString.write(value.`name`, buf)
     }
 }
 
@@ -4364,40 +3844,6 @@ public object FfiConverterTypeConflictPolicy: FfiConverterRustBuffer<ConflictPol
     override fun allocationSize(value: ConflictPolicy) = 4UL
 
     override fun write(value: ConflictPolicy, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
-
-
-
-
-enum class KeysMode {
-    
-    PLAIN,
-    ENCRYPTED;
-
-    
-
-
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeKeysMode: FfiConverterRustBuffer<KeysMode> {
-    override fun read(buf: ByteBuffer) = try {
-        KeysMode.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: KeysMode) = 4UL
-
-    override fun write(value: KeysMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -4659,14 +4105,6 @@ public object FfiConverterTypeSyncPhase: FfiConverterRustBuffer<SyncPhase> {
 
 sealed class WaystoneException: kotlin.Exception() {
     
-    class Crypto(
-        
-        val `msg`: kotlin.String
-        ) : WaystoneException() {
-        override val message
-            get() = "msg=${ `msg` }"
-    }
-    
     class Packaging(
         
         val `msg`: kotlin.String
@@ -4734,6 +4172,17 @@ sealed class WaystoneException: kotlin.Exception() {
             get() = "msg=${ `msg` }"
     }
     
+    /**
+     * An argument refused before any request (e.g. a blank user name).
+     */
+    class Invalid(
+        
+        val `msg`: kotlin.String
+        ) : WaystoneException() {
+        override val message
+            get() = "msg=${ `msg` }"
+    }
+    
 
     
 
@@ -4753,31 +4202,31 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
         
 
         return when(buf.getInt()) {
-            1 -> WaystoneException.Crypto(
+            1 -> WaystoneException.Packaging(
                 FfiConverterString.read(buf),
                 )
-            2 -> WaystoneException.Packaging(
+            2 -> WaystoneException.WebDav(
                 FfiConverterString.read(buf),
                 )
-            3 -> WaystoneException.WebDav(
+            3 -> WaystoneException.Json(
                 FfiConverterString.read(buf),
                 )
-            4 -> WaystoneException.Json(
+            4 -> WaystoneException.BlobNotFound(
                 FfiConverterString.read(buf),
                 )
-            5 -> WaystoneException.BlobNotFound(
+            5 -> WaystoneException.InvalidSystem(
                 FfiConverterString.read(buf),
                 )
-            6 -> WaystoneException.InvalidSystem(
+            6 -> WaystoneException.InvalidFlavor(
                 FfiConverterString.read(buf),
                 )
-            7 -> WaystoneException.InvalidFlavor(
+            7 -> WaystoneException.Restore(
                 FfiConverterString.read(buf),
                 )
-            8 -> WaystoneException.Restore(
+            8 -> WaystoneException.Callback(
                 FfiConverterString.read(buf),
                 )
-            9 -> WaystoneException.Callback(
+            9 -> WaystoneException.Invalid(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -4786,11 +4235,6 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
 
     override fun allocationSize(value: WaystoneException): ULong {
         return when(value) {
-            is WaystoneException.Crypto -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-                + FfiConverterString.allocationSize(value.`msg`)
-            )
             is WaystoneException.Packaging -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
@@ -4831,52 +4275,57 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
                 4UL
                 + FfiConverterString.allocationSize(value.`msg`)
             )
+            is WaystoneException.Invalid -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`msg`)
+            )
         }
     }
 
     override fun write(value: WaystoneException, buf: ByteBuffer) {
         when(value) {
-            is WaystoneException.Crypto -> {
+            is WaystoneException.Packaging -> {
                 buf.putInt(1)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
             }
-            is WaystoneException.Packaging -> {
+            is WaystoneException.WebDav -> {
                 buf.putInt(2)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
             }
-            is WaystoneException.WebDav -> {
+            is WaystoneException.Json -> {
                 buf.putInt(3)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
             }
-            is WaystoneException.Json -> {
-                buf.putInt(4)
-                FfiConverterString.write(value.`msg`, buf)
-                Unit
-            }
             is WaystoneException.BlobNotFound -> {
-                buf.putInt(5)
+                buf.putInt(4)
                 FfiConverterString.write(value.`path`, buf)
                 Unit
             }
             is WaystoneException.InvalidSystem -> {
-                buf.putInt(6)
+                buf.putInt(5)
                 FfiConverterString.write(value.`system`, buf)
                 Unit
             }
             is WaystoneException.InvalidFlavor -> {
-                buf.putInt(7)
+                buf.putInt(6)
                 FfiConverterString.write(value.`flavor`, buf)
                 Unit
             }
             is WaystoneException.Restore -> {
-                buf.putInt(8)
+                buf.putInt(7)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
             }
             is WaystoneException.Callback -> {
+                buf.putInt(8)
+                FfiConverterString.write(value.`msg`, buf)
+                Unit
+            }
+            is WaystoneException.Invalid -> {
                 buf.putInt(9)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
@@ -5361,13 +4810,40 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
         }
     }
 }
-    @Throws(WaystoneException::class) fun `engineExecute`(`vault`: Vault, `plan`: List<SyncPlanEntry>, `deviceId`: kotlin.String, `dav`: WebDav, `io`: SaveIo, `progress`: SyncProgressSink): SyncSummary {
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeUser: FfiConverterRustBuffer<List<User>> {
+    override fun read(buf: ByteBuffer): List<User> {
+        val len = buf.getInt()
+        return List<User>(len) {
+            FfiConverterTypeUser.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<User>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeUser.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<User>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeUser.write(it, buf)
+        }
+    }
+}
+    @Throws(WaystoneException::class) fun `engineExecute`(`plan`: List<SyncPlanEntry>, `deviceId`: kotlin.String, `dav`: WebDav, `io`: SaveIo, `progress`: SyncProgressSink): SyncSummary {
             return FfiConverterTypeSyncSummary.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_engine_execute(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterSequenceTypeSyncPlanEntry.lower(`plan`),
         FfiConverterString.lower(`deviceId`),
         FfiConverterTypeWebDav.lower(`dav`),
@@ -5390,13 +4866,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `enginePlan`(`vault`: Vault, `saves`: List<NormalizedSave>, `deviceId`: kotlin.String, `policy`: ConflictPolicy, `dav`: WebDav): List<SyncPlanEntry> {
+    @Throws(WaystoneException::class) fun `enginePlan`(`saves`: List<NormalizedSave>, `deviceId`: kotlin.String, `policy`: ConflictPolicy, `dav`: WebDav): List<SyncPlanEntry> {
             return FfiConverterSequenceTypeSyncPlanEntry.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_engine_plan(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterSequenceTypeNormalizedSave.lower(`saves`),
         FfiConverterString.lower(`deviceId`),
         FfiConverterTypeConflictPolicy.lower(`policy`),
@@ -5406,13 +4881,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `enginePlanOne`(`vault`: Vault, `save`: NormalizedSave, `deviceId`: kotlin.String, `policy`: ConflictPolicy, `dav`: WebDav): SyncPlanEntry {
+    @Throws(WaystoneException::class) fun `enginePlanOne`(`save`: NormalizedSave, `deviceId`: kotlin.String, `policy`: ConflictPolicy, `dav`: WebDav): SyncPlanEntry {
             return FfiConverterTypeSyncPlanEntry.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_engine_plan_one(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterString.lower(`deviceId`),
         FfiConverterTypeConflictPolicy.lower(`policy`),
@@ -5422,13 +4896,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `enginePullHash`(`vault`: Vault, `save`: NormalizedSave, `hash`: kotlin.String, `headMtime`: kotlin.String, `deviceId`: kotlin.String, `dav`: WebDav, `io`: SaveIo): kotlin.Boolean {
+    @Throws(WaystoneException::class) fun `enginePullHash`(`save`: NormalizedSave, `hash`: kotlin.String, `headMtime`: kotlin.String, `deviceId`: kotlin.String, `dav`: WebDav, `io`: SaveIo): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_engine_pull_hash(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterString.lower(`hash`),
         FfiConverterString.lower(`headMtime`),
@@ -5443,13 +4916,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
         /**
          * History restore: write `hash` through `io` WITHOUT touching this device's head.
          */
-    @Throws(WaystoneException::class) fun `engineRestoreHash`(`vault`: Vault, `save`: NormalizedSave, `hash`: kotlin.String, `dav`: WebDav, `io`: SaveIo): kotlin.Boolean {
+    @Throws(WaystoneException::class) fun `engineRestoreHash`(`save`: NormalizedSave, `hash`: kotlin.String, `dav`: WebDav, `io`: SaveIo): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_engine_restore_hash(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterString.lower(`hash`),
         FfiConverterTypeWebDav.lower(`dav`),
@@ -5459,13 +4931,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `remoteOnlySaves`(`vault`: Vault, `roms`: List<RomRef>, `localGroupKeys`: List<kotlin.String>, `dav`: WebDav): List<NormalizedSave> {
+    @Throws(WaystoneException::class) fun `remoteOnlySaves`(`roms`: List<RomRef>, `localGroupKeys`: List<kotlin.String>, `dav`: WebDav): List<NormalizedSave> {
             return FfiConverterSequenceTypeNormalizedSave.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_remote_only_saves(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterSequenceTypeRomRef.lower(`roms`),
         FfiConverterSequenceString.lower(`localGroupKeys`),
         FfiConverterTypeWebDav.lower(`dav`),_status)
@@ -5522,6 +4993,22 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
+        /**
+         * Creates the user called `name`, or joins it when it exists; `dav` is rooted at the server URL.
+         */
+    @Throws(WaystoneException::class) fun `createUser`(`dav`: WebDav, `name`: kotlin.String): User {
+            return FfiConverterTypeUser.lift(
+    uniffiRustCallWithError(WaystoneException) { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_create_user(
+    
+        
+        FfiConverterTypeWebDav.lower(`dav`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
     @Throws(WaystoneException::class) fun `decidePull`(`localHash`: kotlin.String?, `localMtime`: kotlin.String, `heads`: List<DeviceHead>, `deviceId`: kotlin.String, `policy`: ConflictPolicy): SyncDecision {
             return FfiConverterTypeSyncDecision.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
@@ -5538,13 +5025,27 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `fetchBlob`(`vault`: Vault, `save`: NormalizedSave, `hash`: kotlin.String, `dav`: WebDav): kotlin.ByteArray {
+        /**
+         * Makes sure `users/<slug>` exists; `dav` is rooted at the server URL.
+         */
+    @Throws(WaystoneException::class) fun `ensureUserSpace`(`dav`: WebDav, `slug`: kotlin.String)
+        = 
+    uniffiRustCallWithError(WaystoneException) { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_ensure_user_space(
+    
+        
+        FfiConverterTypeWebDav.lower(`dav`),
+        FfiConverterString.lower(`slug`),_status)
+}
+    
+    
+
+    @Throws(WaystoneException::class) fun `fetchBlob`(`save`: NormalizedSave, `hash`: kotlin.String, `dav`: WebDav): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_fetch_blob(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterString.lower(`hash`),
         FfiConverterTypeWebDav.lower(`dav`),_status)
@@ -5589,14 +5090,28 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `listHistory`(`vault`: Vault, `save`: NormalizedSave, `dav`: WebDav): List<HistoryEntry> {
+    @Throws(WaystoneException::class) fun `listHistory`(`save`: NormalizedSave, `dav`: WebDav): List<HistoryEntry> {
             return FfiConverterSequenceTypeHistoryEntry.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_list_history(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
+        FfiConverterTypeWebDav.lower(`dav`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Every user of the server; `dav` is rooted at the server URL.
+         */
+    @Throws(WaystoneException::class) fun `listUsers`(`dav`: WebDav): List<User> {
+            return FfiConverterSequenceTypeUser.lift(
+    uniffiRustCallWithError(WaystoneException) { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_list_users(
+    
+        
         FfiConverterTypeWebDav.lower(`dav`),_status)
 }
     )
@@ -5693,13 +5208,26 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `pullOne`(`vault`: Vault, `save`: NormalizedSave, `deviceId`: kotlin.String, `dav`: WebDav, `policy`: ConflictPolicy): PullOutcome {
+        /**
+         * One server path segment for `name` (cross-device contract, see `waystone_core::path`).
+         */ fun `pathSegment`(`name`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_path_segment(
+    
+        
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+    @Throws(WaystoneException::class) fun `pullOne`(`save`: NormalizedSave, `deviceId`: kotlin.String, `dav`: WebDav, `policy`: ConflictPolicy): PullOutcome {
             return FfiConverterTypePullOutcome.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_pull_one(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterString.lower(`deviceId`),
         FfiConverterTypeWebDav.lower(`dav`),
@@ -5709,13 +5237,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `pushOne`(`vault`: Vault, `save`: NormalizedSave, `deviceId`: kotlin.String, `dav`: WebDav): PushOutcome {
+    @Throws(WaystoneException::class) fun `pushOne`(`save`: NormalizedSave, `deviceId`: kotlin.String, `dav`: WebDav): PushOutcome {
             return FfiConverterTypePushOutcome.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_push_one(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterString.lower(`deviceId`),
         FfiConverterTypeWebDav.lower(`dav`),_status)
@@ -5724,13 +5251,12 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(WaystoneException::class) fun `readRemoteHeads`(`vault`: Vault, `save`: NormalizedSave, `dav`: WebDav): List<DeviceHead> {
+    @Throws(WaystoneException::class) fun `readRemoteHeads`(`save`: NormalizedSave, `dav`: WebDav): List<DeviceHead> {
             return FfiConverterSequenceTypeDeviceHead.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
     UniffiLib.uniffi_waystone_mobile_fn_func_read_remote_heads(
     
         
-        FfiConverterTypeVault.lower(`vault`),
         FfiConverterTypeNormalizedSave.lower(`save`),
         FfiConverterTypeWebDav.lower(`dav`),_status)
 }
@@ -5884,6 +5410,21 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     )
     }
     
+
+        /**
+         * WebDAV base URL of a user's save space: `<server_url>/users/<slug>`.
+         */ fun `userBaseUrl`(`serverUrl`: kotlin.String, `slug`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_user_base_url(
+    
+        
+        FfiConverterString.lower(`serverUrl`),
+        FfiConverterString.lower(`slug`),_status)
+}
+    )
+    }
+    
  fun `versionNewer`(`latest`: kotlin.String, `current`: kotlin.String): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
@@ -5903,52 +5444,6 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     
         
         FfiConverterTypeLogSink.lower(`sink`),_status)
-}
-    )
-    }
-    
-
-    @Throws(WaystoneException::class) fun `keysMode`(`keysJson`: kotlin.ByteArray): KeysMode {
-            return FfiConverterTypeKeysMode.lift(
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_func_keys_mode(
-    
-        
-        FfiConverterByteArray.lower(`keysJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(WaystoneException::class) fun `vaultFromMdk`(`mdk`: kotlin.ByteArray): Vault {
-            return FfiConverterTypeVault.lift(
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_func_vault_from_mdk(
-    
-        
-        FfiConverterByteArray.lower(`mdk`),_status)
-}
-    )
-    }
-    
-
-    @Throws(WaystoneException::class) fun `vaultInit`(`passphrase`: kotlin.String): VaultInit {
-            return FfiConverterTypeVaultInit.lift(
-    uniffiRustCallWithError(WaystoneException) { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_func_vault_init(
-    
-        
-        FfiConverterString.lower(`passphrase`),_status)
-}
-    )
-    }
-    
- fun `vaultPlain`(): Vault {
-            return FfiConverterTypeVault.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_waystone_mobile_fn_func_vault_plain(
-    
-        _status)
 }
     )
     }

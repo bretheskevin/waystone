@@ -2,11 +2,11 @@
 #include "sync_controller.h"
 #include "title_list_activity.h"
 #include "keymap_switch.h"
+#include "user_session.h"
 #include <cstdio>
 #include <cmath>
 
 extern "C" {
-struct Vault;
 #include "waystone.h"
 }
 
@@ -106,12 +106,15 @@ void LoadingActivity::on_worker_done() {
     // pushActivity is safe (adds on top, does not destroy us).
     // Pump cleanup happens in ~LoadingActivity().
 
-    if (result_.success) {
+    if (result_.success && result_.needs_user) {
+        printf("[ui] LoadingActivity success, account has no user -> user picker\n");
+        push_user_picker(session_, result_.users, false);
+    } else if (result_.success) {
         printf("[ui] LoadingActivity success -> push_dashboard\n");
         push_dashboard_deferred();
     } else {
         if (on_failure_) {
-            printf("[ui] LoadingActivity failure (on_failure cb) -> UnlockActivity\n");
+            printf("[ui] LoadingActivity failure (on_failure cb) -> log-in screen\n");
             on_failure_(result_.error);
         } else {
             printf("[ui] LoadingActivity failure -> show_error_ui: %s\n", result_.error.c_str());
@@ -136,7 +139,54 @@ void LoadingActivity::show_error_ui(const std::string& error) {
 }
 
 void LoadingActivity::push_dashboard_deferred() {
-    auto* ctrl = new SyncController(session_->vault, session_->uid, session_->device_id,
+    auto* ctrl = new SyncController(session_->uid, session_->device_id,
                                     &session_->dav, std::move(result_.titles), &session_->config);
     brls::Application::pushActivity(new TitleListActivity(ctrl, session_));
+}
+
+std::vector<TitleInfo> load_titles_after_sign_in(Session* session) {
+    printf("[saves] listing titles after sign-in\n");
+    std::vector<TitleInfo> titles = list_titles(session->dav.as_cfg(), session->uid);
+    printf("[saves] %zu title(s) listed after sign-in\n", titles.size());
+    return titles;
+}
+
+LoadingActivity::LoadResult open_user_session(Session* session) {
+    LoadingActivity::LoadResult r;
+    session->account_name = account_nickname(session->uid);
+    const WebDavCfg root = session_root_cfg(session);
+    WsUser user;
+    if (!lookup_account_user(session->uid, &user)) {
+        printf("[session] no Waystone user for this account -> listing users for the picker\n");
+        // Never leave the previous account's space as the sync URL (an account switch whose
+        // user list fails returns to the dashboard, which syncs session->uid's saves).
+        apply_session_user(session, WsUser());
+        if (!list_users(root, &r.users)) {
+            printf("[session] user list FAILED\n");
+            r.error = "Could not list the Waystone users on the server";
+            return r;
+        }
+        r.success    = true;
+        r.needs_user = true;
+        return r;
+    }
+    return open_session_as(session, user);
+}
+
+LoadingActivity::LoadResult open_session_as(Session* session, const WsUser& user) {
+    LoadingActivity::LoadResult r;
+    apply_session_user(session, user);
+    if (session->dav.server_url.empty()) {
+        r.error = USER_SPACE_URL_ERROR;
+        return r;
+    }
+    prepare_user_space(session_root_cfg(session), user.slug);
+    r.titles  = load_titles_after_sign_in(session);
+    r.success = true;
+    return r;
+}
+
+void push_dashboard(Session* session) {
+    auto worker = [session]() { return open_user_session(session); };
+    brls::Application::pushActivity(new LoadingActivity(session, worker));
 }

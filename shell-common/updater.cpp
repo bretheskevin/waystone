@@ -3,7 +3,6 @@
 #define JSMN_HEADER
 #include "jsmn.h"
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }

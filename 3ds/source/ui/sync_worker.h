@@ -10,14 +10,12 @@
 #include "sync_engine.h"
 #include "wsconfig.h"
 
-struct Vault;
-typedef Vault WsVault;
 
 enum class SyncPhase { Idle, Running, Done, Error };
 
 class SyncWorker {
 public:
-    SyncWorker(WsVault* vault, const std::string& device_id, const WebDavCfg& dav,
+    SyncWorker(const std::string& device_id, const WebDavCfg& dav,
                std::vector<TitleInfo> titles, const WaystoneShellConfig& config);
     ~SyncWorker();
 
@@ -35,7 +33,6 @@ public:
     const std::vector<TitleInfo>& titles() const;
 
 private:
-    WsVault* vault_;
     std::string device_id_;
     std::string dav_url_;
     std::string dav_user_;

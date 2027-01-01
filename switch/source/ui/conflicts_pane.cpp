@@ -73,7 +73,7 @@ void ConflictsPane::onShown() {
         return;
     }
     reap_worker(ctrl_);
-    ctrl_ = new ConflictController(session_->vault, session_->uid, session_->device_id,
+    ctrl_ = new ConflictController(session_->uid, session_->device_id,
                                    session_->dav.as_cfg(), titles_, session_->config);
     seen_version_ = UINT32_MAX;
     selected_id_  = 0;

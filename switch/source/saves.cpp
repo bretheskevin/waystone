@@ -88,11 +88,11 @@ static bool collect_local_save_app_ids(AccountUid uid, std::set<u64>& out) {
     return true;
 }
 
-std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, AccountUid uid) {
+std::vector<TitleInfo> list_titles(const WebDavCfg& dav, AccountUid uid) {
     std::vector<TitleInfo> titles;
 
     std::set<std::string> remote_games;
-    bool filter_active = fetch_remote_game_set(vault, dav, "switch", remote_games);
+    bool filter_active = fetch_remote_game_set(dav, "switch", remote_games);
     std::set<u64> local_ids;
     bool local_ok = collect_local_save_app_ids(uid, local_ids);
     int hidden = 0, via_remote = 0;
@@ -156,7 +156,7 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
             if (info.name.empty()) info.name = tid;
             index_titles.push_back(std::make_pair(std::string(tid), info.name));
 
-            if (filter_active) info.has_remote = is_in_remote_set(vault, info.name, remote_games);
+            if (filter_active) info.has_remote = is_in_remote_set(info.name, remote_games);
             bool has_local = !local_ok || local_ids.count(info.title_id) > 0;
             if (filter_active && !info.has_remote && !has_local) {
                 printf("[titles] hiding %s (tid=%016lX) -- no local save, no remote backup\n",
@@ -174,13 +174,11 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
 
     nsExit();
 
-    if (!vault) {
-        printf("[titles] no vault -- title index not published\n");
-    } else if (!records_complete) {
+    if (!records_complete) {
         printf("[titles] application list incomplete (%zu title(s)) -- title index not published\n",
                index_titles.size());
     } else {
-        int prc = publish_title_index(vault, dav, "switch", get_device_id(), index_titles);
+        int prc = publish_title_index(dav, "switch", get_device_id(), index_titles);
         if (prc != 0)
             printf("[titles] title index not published (err=%d) -- title list unaffected\n", prc);
     }
@@ -193,15 +191,11 @@ std::vector<TitleInfo> list_titles(const WsVault* vault, const WebDavCfg& dav, A
         int rom_hidden = 0, rom_kept = 0;
         for (size_t i = 0; i < roms.size(); i++) {
             TitleInfo& r = roms[i];
-            bool active = false;
-            if (vault) {
-                if (!rom_remote_ok.count(r.system))
-                    rom_remote_ok[r.system] =
-                        fetch_remote_game_set(vault, dav, r.system.c_str(), rom_remote[r.system]);
-                active = rom_remote_ok[r.system];
-            }
-            if (active) {
-                r.has_remote = is_key_in_remote_set(vault, r.rom_id, rom_remote[r.system]);
+            if (!rom_remote_ok.count(r.system))
+                rom_remote_ok[r.system] =
+                    fetch_remote_game_set(dav, r.system.c_str(), rom_remote[r.system]);
+            if (rom_remote_ok[r.system]) {
+                r.has_remote = is_key_in_remote_set(r.rom_id, rom_remote[r.system]);
                 if (!r.has_remote && r.save_paths.empty()) {
                     printf("[titles] hiding ROM %s -- no local save, no remote backup\n",
                            r.rom_file_name.c_str());
@@ -343,6 +337,65 @@ bool get_active_account(AccountUid* out_uid) {
         return false;
     }
     return true;
+}
+
+// Nickname of one account through an open account service; "" when unavailable.
+static std::string profile_nickname(AccountUid uid) {
+    AccountProfile profile;
+    Result rc = accountGetProfile(&profile, uid);
+    if (R_FAILED(rc)) {
+        printf("[user] accountGetProfile failed rc=0x%x\n", rc);
+        return "";
+    }
+    AccountProfileBase base;
+    memset(&base, 0, sizeof base);
+    rc = accountProfileGet(&profile, nullptr, &base);
+    accountProfileClose(&profile);
+    if (R_FAILED(rc)) {
+        printf("[user] accountProfileGet failed rc=0x%x\n", rc);
+        return "";
+    }
+    size_t len = 0;
+    while (len < sizeof base.nickname && base.nickname[len] != '\0') len++;
+    return std::string(base.nickname, len);
+}
+
+std::vector<SwitchAccount> list_accounts() {
+    std::vector<SwitchAccount> out;
+    Result rc = accountInitialize(AccountServiceType_Administrator);
+    if (R_FAILED(rc)) {
+        printf("[user] list accounts: accountInitialize failed rc=0x%x\n", rc);
+        return out;
+    }
+    AccountUid uids[ACC_USER_LIST_SIZE];
+    s32 total = 0;
+    rc = accountListAllUsers(uids, ACC_USER_LIST_SIZE, &total);
+    if (R_FAILED(rc)) {
+        printf("[user] accountListAllUsers failed rc=0x%x\n", rc);
+    } else {
+        for (s32 i = 0; i < total && i < ACC_USER_LIST_SIZE; i++) {
+            if (!accountUidIsValid(&uids[i])) continue;
+            SwitchAccount a;
+            a.uid = uids[i];
+            a.nickname = profile_nickname(uids[i]);
+            out.push_back(a);
+        }
+    }
+    accountExit();
+    printf("[user] %zu console account(s) listed\n", out.size());
+    return out;
+}
+
+std::string account_nickname(AccountUid uid) {
+    Result rc = accountInitialize(AccountServiceType_Administrator);
+    if (R_FAILED(rc)) {
+        printf("[user] account nickname: accountInitialize failed rc=0x%x\n", rc);
+        return "";
+    }
+    std::string name = profile_nickname(uid);
+    accountExit();
+    printf("[user] account nickname %s\n", name.empty() ? "unavailable" : "read");
+    return name;
 }
 
 std::string current_utc_time() {

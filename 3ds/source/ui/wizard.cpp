@@ -11,14 +11,9 @@ Wizard::Wizard(std::vector<WizardStepDef> steps, size_t num_values)
     recompute_layout(false);
 }
 Wizard::~Wizard() { zeroize_secrets(); }
-// Every value: the recovery key field is not masked (is_secret false) but is still a secret.
+// Every value is wiped, masked or not: the server URL and username come with the password.
 void Wizard::zeroize_secrets() {
     for (size_t i = 0; i < values_.size(); i++) zeroize_string(values_[i]);
-}
-void Wizard::reload_steps(std::vector<WizardStepDef> new_steps) {
-    steps_ = new_steps;
-    if (current_step_ >= steps_.size()) current_step_ = steps_.size()-1;
-    cursor_ = 0; recompute_layout(has_finish_);
 }
 size_t Wizard::interactive_count() const {
     size_t count = steps_[current_step_].fields.size();

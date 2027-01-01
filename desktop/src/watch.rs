@@ -35,7 +35,7 @@ enum ConfigChange {
 }
 
 fn config_change(old: &WaystoneConfig, new: &WaystoneConfig) -> ConfigChange {
-    if old.server_url != new.server_url || old.username != new.username {
+    if old.server_url != new.server_url || old.username != new.username || old.user != new.user {
         ConfigChange::Session
     } else if old.targets != new.targets {
         ConfigChange::Sources
@@ -86,11 +86,11 @@ impl AutoSyncHost for CliHost {
             return Ok(Some(HeldSession::new(creds.clone())));
         }
         let cfg = self.config.lock().await.clone();
-        log::info!("[vault] watch: opening a session");
+        log::info!("[session] watch: opening a session");
         let Some(creds) = cli_session::open_headless(&cfg, self.store.as_ref()).await? else {
             return Ok(None);
         };
-        log::info!("[vault] watch: session open and cached");
+        log::info!("[session] watch: session open and cached");
         *cached = Some(creds.clone());
         Ok(Some(HeldSession::new(creds)))
     }
@@ -150,11 +150,11 @@ impl CliHost {
         }
         if change == ConfigChange::Session {
             if let Some(old) = self.session.lock().await.take() {
-                log::info!("[vault] watch: server or user changed, session dropped");
+                log::info!("[session] watch: server or user changed, session dropped");
                 drop_off_runtime(old);
             }
             log::info!(
-                "[vault] watch: now syncing with {}",
+                "[session] watch: now syncing with {}",
                 redact_userinfo(&new.server_url)
             );
         }
@@ -383,6 +383,14 @@ mod tests {
     }
 
     #[test]
+    fn another_save_space_user_changes_the_session() {
+        let old = config();
+        let mut new = old.clone();
+        new.user = Some(crate::config::tests::user("eve", "Eve"));
+        assert_eq!(config_change(&old, &new), ConfigChange::Session);
+    }
+
+    #[test]
     fn other_settings_are_no_change() {
         let old = config();
         let mut new = old.clone();
@@ -393,7 +401,6 @@ mod tests {
 
     async fn creds(url: &str) -> SessionCreds {
         SessionCreds {
-            vault: Arc::new(waystone_core::crypto::Vault::plain()),
             dav: Arc::new(crate::webdav::WebDavClient::new(url, None, None)),
             blocking_dav: Arc::new(
                 crate::webdav::make_blocking_dav(url, None, None)

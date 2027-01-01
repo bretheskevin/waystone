@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
-import { api, logUi } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { api } from "@/lib/api";
+import { loggedFetch } from "@/lib/logged";
 import { keys } from "@/lib/queries";
 import type { DetectedLayout, FolderLayout, FolderRefusal } from "@/lib/types";
 import { useDebounced } from "@/lib/useDebounced";
@@ -20,20 +20,12 @@ type FolderCheck =
   | { state: "refused"; layout: FolderRefusal }
   | { state: "detected"; layout: DetectedLayout };
 
-async function detectFolderLayout(path: string): Promise<FolderLayout> {
-  try {
-    const layout = await api.detectFolderLayout(path);
-    if (layout.kind === "detected") {
-      logUi("info", `folder layout: detected ${layout.adapter} systems=${layout.systems.join(",")}`);
-    } else {
-      logUi("info", `folder layout: ${layout.kind}`);
-    }
-    return layout;
-  } catch (err) {
-    logUi("warn", `folder layout: check failed: ${errorMessage(err)}`);
-    throw err;
-  }
-}
+const detectFolderLayout = (path: string): Promise<FolderLayout> =>
+  loggedFetch(
+    "folder layout",
+    () => api.detectFolderLayout(path),
+    (layout) => (layout.kind === "detected" ? `detected ${layout.adapter} systems=${layout.systems.join(",")}` : layout.kind),
+  );
 
 // What the source folder `path` holds, read once the user changes it (`changed`) and until
 // `keepSeed`. `found`: the last detected layout, kept while the next folder is read.

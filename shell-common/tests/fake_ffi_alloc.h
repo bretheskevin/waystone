@@ -7,7 +7,6 @@
 #include <cstring>
 #include <string>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }

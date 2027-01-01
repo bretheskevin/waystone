@@ -10,7 +10,6 @@ import org.junit.Test
 import uniffi.waystone_mobile.Confidence
 import uniffi.waystone_mobile.FileEntry
 import uniffi.waystone_mobile.NormalizedSave
-import uniffi.waystone_mobile.vaultInit
 
 class RemoteOnlyProbeTest {
     private fun rom(system: String, id: String, name: String) =
@@ -25,9 +24,8 @@ class RemoteOnlyProbeTest {
 
     @Test
     fun `finds remote-only slots with one system PROPFIND and skips local or unknown ones`() = runBlocking {
-        val vault = vaultInit("p1").vault
         val dav = FakeWebDav()
-        val other = SyncRepository(vault, dav, "dev2")
+        val other = SyncRepository(dav, "dev2")
         other.pushOne(remoteSave("gba", "AXVE-01", "battery"))
         other.pushOne(remoteSave("nds", "AMCE-1A2B", "slot-2"))
         other.pushOne(remoteSave("nds", "AMCE-1A2B", "battery"))
@@ -38,7 +36,7 @@ class RemoteOnlyProbeTest {
         )
         dav.propfinds.clear()
 
-        val found = RemoteOnlyProbe(vault, dav).find(roms, localGroupKeys = setOf("nds/AMCE-1A2B/battery"))
+        val found = RemoteOnlyProbe(dav).find(roms, localGroupKeys = setOf("nds/AMCE-1A2B/battery"))
 
         assertEquals(listOf("gba/AXVE-01/battery", "nds/AMCE-1A2B/slot-2"), found.map { it.groupKey })
         assertTrue(found.all { it.isRemoteOnly && it.source == "rom_keyed" })
@@ -48,9 +46,8 @@ class RemoteOnlyProbeTest {
 
     @Test
     fun `non-NDS ROM whose only slot is local is never probed`() = runBlocking {
-        val vault = vaultInit("p2").vault
         val dav = FakeWebDav()
-        val found = RemoteOnlyProbe(vault, dav).find(listOf(rom("gba", "A-1", "A.gba")), setOf("gba/A-1/battery"))
+        val found = RemoteOnlyProbe(dav).find(listOf(rom("gba", "A-1", "A.gba")), setOf("gba/A-1/battery"))
         assertTrue(found.isEmpty())
         assertTrue(dav.propfinds.isEmpty())
     }

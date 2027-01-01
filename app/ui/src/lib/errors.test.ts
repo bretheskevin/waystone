@@ -7,6 +7,11 @@ describe("toCommandError", () => {
     expect(toCommandError(err)).toEqual(err);
   });
 
+  it("keeps a no_user error as is", () => {
+    const err = { code: "no_user", message: "pick a user first" };
+    expect(toCommandError(err)).toEqual(err);
+  });
+
   it("wraps an Error into a failed command error", () => {
     expect(toCommandError(new Error("boom"))).toEqual({ code: "failed", message: "boom" });
   });
@@ -33,5 +38,14 @@ describe("isCommandError", () => {
   it("recognises the error shape", () => {
     expect(isCommandError({ code: "locked", message: "x" })).toBe(true);
     expect(isCommandError({ code: "weird", message: "x" })).toBe(false);
+  });
+
+  it("no longer knows the removed encryption codes", () => {
+    expect(isCommandError({ code: "vaultExists", message: "x" })).toBe(false);
+    expect(isCommandError({ code: "passphraseRequired", message: "x" })).toBe(false);
+  });
+
+  it("falls back to a sign-in message when not signed in", () => {
+    expect(errorMessage({ code: "locked", message: "" })).toBe("You are signed out. Sign in to continue.");
   });
 });

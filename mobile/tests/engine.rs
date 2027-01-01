@@ -11,7 +11,6 @@ use waystone_mobile::exports::{
     retroarch_boxart_path, rom_system_badge, twilight_boxart_paths, version_newer,
 };
 use waystone_mobile::types::{Confidence, FileEntry, NormalizedSave};
-use waystone_mobile::vault::vault_init;
 use waystone_mobile::webdav::WebDav;
 
 struct MockWebDav {
@@ -185,11 +184,9 @@ impl SyncProgressSink for FailingSink {
 
 #[test]
 fn engine_execute_survives_a_failing_progress_sink() {
-    let v = vault_init("e".into()).unwrap().vault;
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let save = make_mobile_save(b"data", "2026-01-01T00:00:00Z");
     let plan = engine_plan(
-        v.clone(),
         vec![save],
         "dev1".into(),
         ConflictPolicy::NewestWins,
@@ -197,7 +194,6 @@ fn engine_execute_survives_a_failing_progress_sink() {
     )
     .unwrap();
     let summary = engine_execute(
-        v,
         plan,
         "dev1".into(),
         dav,
@@ -211,20 +207,18 @@ fn engine_execute_survives_a_failing_progress_sink() {
 
 #[test]
 fn engine_plan_execute_pull_writes_own_head() {
-    let v = vault_init("e".into()).unwrap().vault;
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let old = make_mobile_save(b"old", "2026-01-01T00:00:00Z");
-    push_one(v.clone(), old.clone(), "dev1".into(), dav.clone()).unwrap();
+    push_one(old.clone(), "dev1".into(), dav.clone()).unwrap();
     let mut newer = old.clone();
     newer.files = vec![FileEntry {
         path: "save.dat".into(),
         content: b"new".to_vec(),
     }];
     newer.mtime = "2026-02-01T00:00:00Z".into();
-    push_one(v.clone(), newer, "dev2".into(), dav.clone()).unwrap();
+    push_one(newer, "dev2".into(), dav.clone()).unwrap();
 
     let plan = engine_plan(
-        v.clone(),
         vec![old.clone()],
         "dev1".into(),
         ConflictPolicy::Prompt,
@@ -234,18 +228,10 @@ fn engine_plan_execute_pull_writes_own_head() {
     assert_eq!(plan[0].action, PlanAction::Pull);
     let io = Arc::new(RecIo::default());
     let sink = Arc::new(RecSink::default());
-    let s = engine_execute(
-        v.clone(),
-        plan,
-        "dev1".into(),
-        dav.clone(),
-        io.clone(),
-        sink.clone(),
-    )
-    .unwrap();
+    let s = engine_execute(plan, "dev1".into(), dav.clone(), io.clone(), sink.clone()).unwrap();
     assert_eq!(s.pulled, 1);
     assert_eq!(io.count(), 1);
-    let heads = read_remote_heads(v.clone(), old.clone(), dav.clone()).unwrap();
+    let heads = read_remote_heads(old.clone(), dav.clone()).unwrap();
     assert!(
         heads
             .iter()
@@ -259,17 +245,16 @@ fn engine_plan_execute_pull_writes_own_head() {
 
 #[test]
 fn engine_restore_hash_writes_files_without_touching_own_head() {
-    let v = vault_init("r".into()).unwrap().vault;
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let save = make_mobile_save(b"history", "2026-01-01T00:00:00Z");
-    push_one(v.clone(), save.clone(), "dev2".into(), dav.clone()).unwrap();
+    push_one(save.clone(), "dev2".into(), dav.clone()).unwrap();
     let hash = local_hash(save.clone()).unwrap();
     let io = Arc::new(RecIo::default());
-    assert!(engine_restore_hash(v.clone(), save.clone(), hash, dav.clone(), io.clone()).unwrap());
+    assert!(engine_restore_hash(save.clone(), hash, dav.clone(), io.clone()).unwrap());
     assert_eq!(io.count(), 1);
-    let heads = read_remote_heads(v.clone(), save.clone(), dav.clone()).unwrap();
+    let heads = read_remote_heads(save.clone(), dav.clone()).unwrap();
     assert!(heads.iter().all(|h| h.device_id != "dev1"));
-    let missing = engine_restore_hash(v, save, "0000".into(), dav, io);
+    let missing = engine_restore_hash(save, "0000".into(), dav, io);
     assert!(matches!(missing, Err(WaystoneError::BlobNotFound { .. })));
 }
 
@@ -294,14 +279,13 @@ fn forced_push_and_headline() {
 
 #[test]
 fn remote_only_rejects_unknown_system() {
-    let v = vault_init("e".into()).unwrap().vault;
     let dav: Arc<dyn WebDav> = Arc::new(MockWebDav::new());
     let roms = vec![RomRef {
         system: "bogus".into(),
         rom_id: "X".into(),
         display_name: "X".into(),
     }];
-    assert!(remote_only_saves(v, roms, vec![], dav).is_err());
+    assert!(remote_only_saves(roms, vec![], dav).is_err());
 }
 
 #[test]

@@ -19,8 +19,5 @@ std::string swkbd_prompt(const char* header, const std::string& initial, bool ma
     if (h == "Server URL")          return "https://dav.example.com";
     if (h == "Username")            return "waystone";
     if (h == "WebDAV Password")     return "hunter2";
-    if (h == "Vault Passphrase")    return "correct-horse-battery-staple";
-    if (h == "Confirm Passphrase")  return "correct-horse-battery-staple";
-    if (h == "Recovery Key")        return "DEADBEEF00112233445566778899AABB";
     return "preview-value";
 }

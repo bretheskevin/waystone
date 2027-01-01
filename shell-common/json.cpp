@@ -61,7 +61,7 @@ std::string json_set_mtime(const std::string& json, const char* mtime) {
 
 // ---- JSON parsing ----
 
-// Max tokens for jsmn. Large JSON payloads (e.g. decrypted heads arrays) can
+// Max tokens for jsmn. Large JSON payloads (e.g. heads arrays) can
 // hold many tokens; 2048 handles them comfortably.
 static const int MAX_TOKENS = 2048;
 

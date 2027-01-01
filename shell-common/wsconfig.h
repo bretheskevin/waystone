@@ -12,6 +12,10 @@ struct WaystoneShellConfig {
     std::string username;
     WsConflictPolicy conflict_policy;
     bool safety_backup;
+    // Waystone user whose save space (users/<user_slug> on the server) this console syncs;
+    // empty = none chosen yet. 3DS only: the Switch maps each account in accounts.tsv.
+    std::string user_slug;
+    std::string user_name;
 
     WaystoneShellConfig()
         : conflict_policy(WsConflictPolicy::NewestWins),

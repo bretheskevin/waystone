@@ -337,7 +337,7 @@ void TitleListActivity::start_single_sync_or_gate(const TitleInfo& t) {
         single_ctrl_->join();
         delete single_ctrl_;
     }
-    single_ctrl_ = new SyncController(session_->vault, session_->uid, session_->device_id,
+    single_ctrl_ = new SyncController(session_->uid, session_->device_id,
                                       &session_->dav, { t }, &session_->config);
 
     if (!network_available()) {

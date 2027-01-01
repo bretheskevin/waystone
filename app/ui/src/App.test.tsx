@@ -1,7 +1,8 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { appInfo, detected, mockApi, resetApi } from "@/test/api-mock";
+import { useSelection } from "@/features/shell/selection";
+import { appInfo, detected, mockApi, resetApi, row, scan } from "@/test/api-mock";
 import { renderWithClient } from "@/test/render";
 import App from "./App";
 
@@ -10,43 +11,80 @@ vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule);
 beforeEach(() => resetApi());
 
 describe("first run", () => {
-  it("switches to unlock with the server URL kept when the server already has a vault", async () => {
+  it("goes from the setup form straight into the library", async () => {
     const user = userEvent.setup();
     mockApi.appInfo.mockResolvedValue(appInfo({ configured: false, unlocked: false, serverUrl: "" }));
-    mockApi.setup.mockRejectedValue({ code: "vaultExists", message: "This server already has saves." });
     renderWithClient(<App />);
 
     await user.type(await screen.findByLabelText("Server URL"), "https://dav.example.test/waystone");
     await user.type(screen.getByLabelText("WebDAV username"), "player");
     await user.type(screen.getByLabelText("WebDAV password"), "secret");
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: null }));
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await user.click(await screen.findByRole("radio", { name: "Kevin" }));
+    mockApi.appInfo.mockResolvedValue(appInfo());
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("button", { name: "Set up" }));
 
-    expect(await screen.findByRole("heading", { name: "Unlock Waystone" })).toBeInTheDocument();
-    expect(screen.getByText("dav.example.test/waystone")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Pokémon Emerald/ })).toBeInTheDocument();
+    expect(mockApi.setup).toHaveBeenCalledWith({
+      serverUrl: "https://dav.example.test/waystone",
+      username: "player",
+      webdavPassword: "secret",
+    });
   });
+});
 
-  it("rejects a mismatched passphrase confirmation without calling setup", async () => {
+describe("user", () => {
+  it("asks a signed-in session without a user who is playing before the library", async () => {
     const user = userEvent.setup();
-    mockApi.appInfo.mockResolvedValue(appInfo({ configured: false, unlocked: false, serverUrl: "" }));
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: null }));
     renderWithClient(<App />);
 
-    await user.type(await screen.findByLabelText("Server URL"), "https://dav.example.test");
-    await user.type(screen.getByLabelText("WebDAV username"), "player");
-    await user.type(screen.getByLabelText("WebDAV password"), "secret");
+    expect(await screen.findByRole("heading", { name: "Who's playing?" })).toBeInTheDocument();
+    expect(mockApi.scanAll).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("New user"), "Eve");
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: { slug: "eve", name: "Eve" } }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("switch", { name: "Encrypt saves with a passphrase" }));
-    await user.type(screen.getByLabelText("Passphrase"), "correct horse");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "correct hose");
-    await user.click(screen.getByRole("button", { name: "Set up" }));
 
-    expect(await screen.findByText("The passphrases don't match.")).toBeInTheDocument();
-    expect(mockApi.setup).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: /Pokémon Emerald/ })).toBeInTheDocument();
+    expect(mockApi.chooseUser).toHaveBeenCalledWith("Eve");
+  });
+
+  it("forgets the selected save of the previous space when the user step picks a user", async () => {
+    const user = userEvent.setup();
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: null }));
+    renderWithClient(<App />);
+    await user.click(await screen.findByRole("radio", { name: "Bob" }));
+    useSelection.setState({ selected: { targetId: 0, groupKey: "gba/EMERALD/battery" } });
+
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: { slug: "bob", name: "Bob" } }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() => expect(mockApi.chooseUser).toHaveBeenCalledWith("Bob"));
+    expect(useSelection.getState().selected).toBeNull();
+  });
+
+  it("changes the user from the settings and shows the new user's library", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<App />);
+    await screen.findByRole("button", { name: /Pokémon Emerald/ });
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Change user" }));
+    await user.click(await screen.findByRole("radio", { name: "Bob" }));
+    mockApi.scanAll.mockResolvedValue([scan([row({ name: "Kirby Squeak Squad", groupKey: "nds/KIRBY/battery" })])]);
+    mockApi.appInfo.mockResolvedValue(appInfo({ user: { slug: "bob", name: "Bob" } }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(mockApi.chooseUser).toHaveBeenCalledWith("Bob"));
+    await user.click(screen.getByRole("button", { name: "Library" }));
+
+    expect(await screen.findByRole("button", { name: /Kirby Squeak Squad/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pokémon Emerald/ })).not.toBeInTheDocument();
   });
 });
 
 describe("settings", () => {
-  it("routes to unlock when saving clears the session", async () => {
+  it("routes to sign in when saving clears the session", async () => {
     const user = userEvent.setup();
     mockApi.saveSettings.mockResolvedValue({ effect: "clearSession" });
     renderWithClient(<App />);
@@ -58,7 +96,7 @@ describe("settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(mockApi.saveSettings).toHaveBeenCalled());
-    expect(await screen.findByRole("heading", { name: "Unlock Waystone" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });
 

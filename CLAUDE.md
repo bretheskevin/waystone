@@ -14,13 +14,13 @@ shells can only be observed through their stdout stream (nxlink / 3dslink), so i
 isn't logged, on-hardware failures are invisible.
 
 - **Log both success and failure paths** of every fallible operation — network I/O, save-data
-  mount/commit, FFI calls across the Rust⇄C++ boundary, vault unlock/create, and each state
+  mount/commit, FFI calls across the Rust⇄C++ boundary, login/session restore, and each state
   transition (sync phases, wizard steps, activity push/pop).
 - **Tag every console log line** with a bracketed subsystem prefix so streams are greppable:
-  `[vault]`, `[sync]`, `[net]`, `[saves]`, `[titles]`, `[ui]`. These print via `printf` and
+  `[session]`, `[sync]`, `[net]`, `[saves]`, `[titles]`, `[ui]`. These print via `printf` and
   surface over nxlink/3dslink.
 - **Log entry + key parameters + outcome** for anything that can hang or crash (blocking network
-  calls, Argon2 KDF, save walks) — a trailing "done"/"failed (err=N)" line turns a silent hang
+  calls, save walks) — a trailing "done"/"failed (err=N)" line turns a silent hang
   into a located one.
 - In Rust `core`/`ffi`, log through the crate's existing facility (don't invent a second one —
   DRY). On the console shells, keep the tagged-`printf` pattern already in use.

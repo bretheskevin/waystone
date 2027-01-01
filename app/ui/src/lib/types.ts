@@ -3,38 +3,37 @@
 
 export type OfflineInfo = { headline: string; detail: string };
 
+// A person's save space on the shared server (`users/<slug>/`).
+export type User = { slug: string; name: string };
+
 export type AppInfo = {
   version: string;
   deviceId: string;
   configured: boolean;
   serverUrl: string;
   username: string | null;
+  // The save space this install syncs; null until one is picked.
+  user: User | null;
   unlocked: boolean;
   logDir: string;
 };
 
 export type SessionState = { unlocked: boolean; offline: OfflineInfo | null };
 
-export type UnlockInfo = {
-  encrypted: boolean | null;
+export type SignInInfo = {
   needsWebdavPassword: boolean;
   offline: OfflineInfo | null;
 };
 
-export type UnlockArgs = {
-  secret: string | null;
+export type SignInArgs = {
   webdavPassword: string | null;
-  recovery: boolean;
 };
 
 export type SetupArgs = {
   serverUrl: string;
   username: string;
-  password: string;
-  passphrase: string | null;
+  webdavPassword: string;
 };
-
-export type SetupOutcome = { recoveryKey: string | null; joined: boolean; encrypted: boolean };
 
 export type Target = {
   id: number;
@@ -44,9 +43,14 @@ export type Target = {
   system: string;
   preset: string | null;
   saveDir: string | null;
+  // Lichii only: the profile synced (raw id); null or absent = the first profile.
+  profile?: string | null;
 };
 
 export type TargetInput = Omit<Target, "id">;
+
+// A Lichii profile of the data folder's profiles.dat.
+export type LichiiProfile = { id: string; name: string };
 
 export type DetectedSource = {
   emulator: string;
@@ -204,12 +208,12 @@ export type SyncSummary = {
 };
 
 export type ErrorCode =
-  | "vaultExists"
-  | "passphraseRequired"
   | "locked"
   | "offline"
   | "invalid"
   | "notFound"
+  // Signed in, but no user picked on the server yet.
+  | "no_user"
   | "failed";
 
 export type CommandError = { code: ErrorCode; message: string };

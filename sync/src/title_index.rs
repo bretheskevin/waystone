@@ -1,18 +1,13 @@
 use crate::orchestration::json_children;
 use crate::{Result, WebDav};
 use std::collections::BTreeMap;
-use waystone_core::crypto::Vault;
 use waystone_core::model::SystemId;
 use waystone_core::title_index::{TitleIndex, decode, index_dir, merge};
 
 /// Merged title id -> game name map of every device index under `<system>/_titles`.
 /// No index dir is an empty map; a PROPFIND failure is an error (callers keep their cache).
-pub fn fetch_title_index(
-    vault: &Vault,
-    dav: &dyn WebDav,
-    system: SystemId,
-) -> Result<BTreeMap<String, String>> {
-    let dir = index_dir(vault, system);
+pub fn fetch_title_index(dav: &dyn WebDav, system: SystemId) -> Result<BTreeMap<String, String>> {
+    let dir = index_dir(system);
     let sys = system.as_str();
     let hrefs = dav.propfind(&dir).inspect_err(|e| {
         log::warn!("[titles] PROPFIND {sys} index dir failed: {e}");
@@ -35,7 +30,7 @@ pub fn fetch_title_index(
                 continue;
             }
         };
-        match decode(vault, &bytes) {
+        match decode(&bytes) {
             Ok(index) => {
                 log::info!(
                     "[titles] index {name}: {} title(s) from device {}",
@@ -78,19 +73,17 @@ mod tests {
             .collect()
     }
 
-    fn publish(vault: &Vault, dav: &MemoryDav, device: &str, pairs: &[(&str, &str)]) {
-        let body = encode(vault, device, titles(pairs)).unwrap();
-        dav.put(&index_path(vault, SystemId::Switch, device), body)
+    fn publish(dav: &MemoryDav, device: &str, pairs: &[(&str, &str)]) {
+        let body = encode(device, titles(pairs)).unwrap();
+        dav.put(&index_path(SystemId::Switch, device), body)
             .unwrap();
     }
 
     #[test]
-    fn merges_every_device_index_of_an_encrypted_vault() {
-        let vault = Vault::from_mdk([3u8; 32]);
+    fn merges_every_device_index() {
         let dav = MemoryDav::new();
-        publish(&vault, &dav, "dev-a", &[("0100000000010000", "Mario")]);
+        publish(&dav, "dev-a", &[("0100000000010000", "Mario")]);
         publish(
-            &vault,
             &dav,
             "dev-b",
             &[
@@ -98,7 +91,7 @@ mod tests {
                 ("01007EF00011E000", "Zelda"),
             ],
         );
-        let map = fetch_title_index(&vault, &dav, SystemId::Switch).unwrap();
+        let map = fetch_title_index(&dav, SystemId::Switch).unwrap();
         assert_eq!(
             map,
             titles(&[("0100000000010000", "Mario"), ("01007EF00011E000", "Zelda")])
@@ -107,20 +100,19 @@ mod tests {
 
     #[test]
     fn a_corrupt_index_file_is_skipped() {
-        let vault = Vault::plain();
         let dav = MemoryDav::new();
-        publish(&vault, &dav, "dev-a", &[("0100000000010000", "Mario")]);
+        publish(&dav, "dev-a", &[("0100000000010000", "Mario")]);
         dav.put(
-            &format!("{}/broken.json", index_dir(&vault, SystemId::Switch)),
+            &format!("{}/broken.json", index_dir(SystemId::Switch)),
             b"not json".to_vec(),
         )
         .unwrap();
         dav.put(
-            &format!("{}/notes.txt", index_dir(&vault, SystemId::Switch)),
+            &format!("{}/notes.txt", index_dir(SystemId::Switch)),
             b"ignored".to_vec(),
         )
         .unwrap();
-        let map = fetch_title_index(&vault, &dav, SystemId::Switch).unwrap();
+        let map = fetch_title_index(&dav, SystemId::Switch).unwrap();
         assert_eq!(map, titles(&[("0100000000010000", "Mario")]));
     }
 
@@ -129,7 +121,7 @@ mod tests {
         let dav = MemoryDav::new();
         dav.put("switch/mario/main/heads/dev.json", b"{}".to_vec())
             .unwrap();
-        let map = fetch_title_index(&Vault::plain(), &dav, SystemId::Switch).unwrap();
+        let map = fetch_title_index(&dav, SystemId::Switch).unwrap();
         assert!(map.is_empty());
     }
 }

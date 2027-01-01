@@ -26,7 +26,6 @@ import uniffi.waystone_mobile.SyncDecision
 import uniffi.waystone_mobile.SyncPhase
 import uniffi.waystone_mobile.SyncPlanEntry
 import uniffi.waystone_mobile.SyncProgressSink
-import uniffi.waystone_mobile.Vault
 import uniffi.waystone_mobile.WebDav
 import uniffi.waystone_mobile.engineExecute
 import uniffi.waystone_mobile.enginePlan
@@ -61,7 +60,6 @@ data class ConflictEntry(
 
 /** Mirrors desktop/src/tui/action.rs sync flows over the UniFFI binding. */
 class SyncRepository(
-    private val vault: Vault,
     val dav: WebDav,
     private val deviceId: String,
     private val io: CoroutineContext = Dispatchers.IO,
@@ -69,7 +67,7 @@ class SyncRepository(
 
     private val log = Logger.getLogger("WS:SYNC")
 
-    fun remoteOnlyProbe(): RemoteOnlyProbe = RemoteOnlyProbe(vault, dav)
+    fun remoteOnlyProbe(): RemoteOnlyProbe = RemoteOnlyProbe(dav)
 
     suspend fun hashOf(save: NormalizedSave): String = withContext(io) { ffiLocalHash(save) }
 
@@ -85,7 +83,7 @@ class SyncRepository(
     }
 
     suspend fun pushOne(save: NormalizedSave): PushOutcome = withContext(io) {
-        ffiPushOne(vault, save, deviceId, dav).also { log.info("push ${save.groupKey} -> $it") }
+        ffiPushOne(save, deviceId, dav).also { log.info("push ${save.groupKey} -> $it") }
     }
 
     /** History restore through [write] (engine restore_hash); this device's head is left untouched. */
@@ -94,16 +92,16 @@ class SyncRepository(
         hash: String,
         write: suspend (List<FileEntry>) -> Boolean,
     ): Boolean = withContext(io) {
-        engineRestoreHash(vault, save, hash, dav, saveIo { _, _, files -> write(files) })
+        engineRestoreHash(save, hash, dav, saveIo { _, _, files -> write(files) })
             .also { log.info("history restore ${save.groupKey} @ ${hash.take(12)} -> $it") }
     }
 
     suspend fun history(save: NormalizedSave): List<HistoryEntry> = withContext(io) {
-        ffiListHistory(vault, save, dav).also { log.info("history ${save.groupKey}: ${it.size} entries") }
+        ffiListHistory(save, dav).also { log.info("history ${save.groupKey}: ${it.size} entries") }
     }
 
     suspend fun planOne(save: NormalizedSave, policy: ConflictPolicy): SyncPlanEntry = withContext(io) {
-        runCatchingCancellable { enginePlanOne(vault, save, deviceId, policy, dav) }.getOrElse { e ->
+        runCatchingCancellable { enginePlanOne(save, deviceId, policy, dav) }.getOrElse { e ->
             log.log(Level.WARNING, "plan failed for ${save.groupKey}", e)
             SyncPlanEntry(
                 save = save, action = PlanAction.ERROR, decision = null, localHash = null, ownHeadHash = null,
@@ -114,7 +112,7 @@ class SyncRepository(
 
     /** The engine logs plan start/done (`[sync]`, counts + timing) through the shared log sink. */
     suspend fun plan(saves: List<NormalizedSave>, policy: ConflictPolicy): List<SyncPlanEntry> = withContext(io) {
-        enginePlan(vault, saves, deviceId, policy, dav)
+        enginePlan(saves, deviceId, policy, dav)
     }
 
     /** Keep-remote: restore through [write] then record this device's head (engine pull_hash). */
@@ -124,7 +122,7 @@ class SyncRepository(
         headMtime: String,
         write: suspend (List<FileEntry>) -> Boolean,
     ): Boolean = withContext(io) {
-        enginePullHash(vault, save, hash, headMtime, deviceId, dav, saveIo { _, _, files -> write(files) })
+        enginePullHash(save, hash, headMtime, deviceId, dav, saveIo { _, _, files -> write(files) })
             .also { log.info("keep-remote ${save.groupKey} -> $it") }
     }
 
@@ -146,7 +144,7 @@ class SyncRepository(
             override fun isCancelled(): Boolean = closed.get() || cancelled()
         }
         launch(io) {
-            val summary = runCatchingCancellable { engineExecute(vault, plan, deviceId, dav, saveIo(write), sink) }
+            val summary = runCatchingCancellable { engineExecute(plan, deviceId, dav, saveIo(write), sink) }
                 .getOrElse { e ->
                     log.log(Level.WARNING, "execute failed", e)
                     failedSummary(e.message ?: "Sync failed")

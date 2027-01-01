@@ -1,20 +1,17 @@
 #include "unlock_activity.h"
 #include "loading_activity.h"
-#include "vault_helpers.h"
 #include "session_store.h"
-#include "ffi_err.h"
 #include "setup_activity.h"
-#include "keys_file.h"
+#include "user_session.h"
 #include "keymap_switch.h"
-#include "vault_remote.h"
 #include "kit/confirm_dialog.h"
 #include "kit/overlay.h"
 #include <cstdio>
 
-UnlockActivity::UnlockActivity(Session* session, const uint8_t* keys_data, size_t keys_len)
-    : WizardActivity(NUM_VALUES), session_(session), keys_data_(keys_data), keys_len_(keys_len),
-      plain_(ffi_keys_plain(keys_data, keys_len)) {
-    printf("[unlock] local keys mode=%s (len=%zu)\n", keys_mode_name(plain_), keys_len);
+UnlockActivity::UnlockActivity(Session* session)
+    : WizardActivity(NUM_VALUES), session_(session) {
+    printf("[session] log-in screen (server %s)\n",
+           session->config.server_url.empty() ? "unset" : "set");
     add_ticker([this] { run_forget(); });
 }
 
@@ -23,23 +20,16 @@ UnlockActivity::~UnlockActivity() {
 }
 
 std::vector<WizardStepDef> UnlockActivity::get_steps() const {
-    WizardFieldDef password_field = {FIELD_PASSWORD, "WebDAV Password", true, "not set",
-                                     unlock_password_hint(plain_)};
-    if (plain_) return {{unlock_title(true), "", {password_field}}};
-    return {{unlock_title(false), "",
-             {vault_secret_field(FIELD_PASSPHRASE, recovery_mode_), password_field}}};
+    return {{login_title(), "",
+             {{FIELD_PASSWORD, "WebDAV Password", true, "not set", login_password_hint()}}}};
 }
 
-std::string UnlockActivity::finish_label() const { return unlock_finish_label(plain_); }
+std::string UnlockActivity::finish_label() const { return login_finish_label(); }
 
-std::string UnlockActivity::wizard_title() const { return unlock_title(plain_); }
+std::string UnlockActivity::wizard_title() const { return login_title(); }
 
 bool UnlockActivity::validate_step(size_t /*step*/) {
     error_.clear();
-    if (!plain_ && values_[FIELD_PASSPHRASE].empty()) {
-        error_ = vault_secret_required(recovery_mode_);
-        return false;
-    }
     if (values_[FIELD_PASSWORD].empty()) {
         error_ = "WebDAV password is required";
         return false;
@@ -47,7 +37,7 @@ bool UnlockActivity::validate_step(size_t /*step*/) {
     return true;
 }
 
-void UnlockActivity::on_finish() { do_unlock(); }
+void UnlockActivity::on_finish() { do_login(); }
 
 void UnlockActivity::register_extra_actions() {
     registerAction(ws_label(WsAction::ForgetServer), ws_brls(WsAction::ForgetServer),
@@ -55,33 +45,30 @@ void UnlockActivity::register_extra_actions() {
         request_forget();
         return true;
     });
-    register_update_check(&update_, "unlock", [] { return true; });
-    if (plain_) return;
-    register_recovery_toggle(&recovery_mode_, FIELD_PASSPHRASE,
-                             [this] { return current_step_ == 0; });
+    register_update_check(&update_, "login", [] { return true; });
 }
 
 std::vector<WsAction> UnlockActivity::extra_hint_actions() const {
-    return unlock_extra_actions();
+    return login_extra_actions();
 }
 
 void UnlockActivity::request_forget() {
     if (forget_pending_ || forget_done_) {
-        printf("[ui] unlock: forget ignored (already %s)\n", forget_done_ ? "done" : "pending");
+        printf("[ui] login: forget ignored (already %s)\n", forget_done_ ? "done" : "pending");
         return;
     }
     if (update_.busy()) {
-        printf("[ui] unlock: forget ignored: update in progress\n");
+        printf("[ui] login: forget ignored: update in progress\n");
         return;
     }
-    printf("[ui] unlock: forget requested -> confirm dialog\n");
+    printf("[ui] login: forget requested -> confirm dialog\n");
     OverlayActivity::push(new ConfirmDialog(
         forget_server_title(), forget_server_detail(),
         ws_if_alive(alive_, "forget", [this] {
-            printf("[ui] unlock: forget confirmed (runs next frame)\n");
+            printf("[ui] login: forget confirmed (runs next frame)\n");
             forget_pending_ = true;
         }),
-        ws_if_alive(alive_, "forget cancel", [] { printf("[ui] unlock: forget cancelled\n"); }),
+        ws_if_alive(alive_, "forget cancel", [] { printf("[ui] login: forget cancelled\n"); }),
         WsAction::Confirm, forget_server_confirm_label(), nullptr));
 }
 
@@ -90,56 +77,39 @@ void UnlockActivity::run_forget() {
     if (!forget_pending_ || forget_done_) return;
     forget_pending_ = false;
     forget_done_    = true;
-    printf("[ui] unlock: forgetting server (device=%s)\n", session_->device_id.c_str());
-    bool ok = vault_forget_local(WS_KEYS_PATH, ws_recovery_path(session_->device_id),
-                                 session_->vault, session_->dav.user, session_->dav.pass);
+    printf("[ui] login: forgetting server (device=%s)\n", session_->device_id.c_str());
+    bool ok = forget_server_login(session_->config, session_->config_path.c_str(),
+                                  session_->dav.user, session_->dav.pass);
+    forget_account_users();
     zeroize_secrets();
-    printf("[ui] unlock: forget %s -> SetupActivity (pushed, unlock stays below)\n",
+    printf("[ui] login: forget %s -> SetupActivity (pushed, login stays below)\n",
            ok ? "done" : "partially FAILED");
     brls::Application::pushActivity(new SetupActivity(session_));
 }
 
-// Task 5 + 7b: run Argon2 KDF + title listing off the render thread; persist session.
-void UnlockActivity::do_unlock() {
-    std::string passphrase_copy = values_[FIELD_PASSPHRASE];
-    std::string password_copy   = values_[FIELD_PASSWORD];
-    bool recovery = recovery_mode_;
-    bool plain    = plain_;
-    std::vector<uint8_t> keys_copy(keys_data_, keys_data_ + keys_len_);
+// The login check + title listing block on the network: they run on LoadingActivity's worker.
+void UnlockActivity::do_login() {
+    std::string password_copy = values_[FIELD_PASSWORD];
     Session* session = session_;
 
-    auto worker = [session, pass = std::move(passphrase_copy),
-                   pwd = std::move(password_copy),
-                   keys = std::move(keys_copy), recovery, plain]() mutable
+    auto worker = [session, pwd = std::move(password_copy)]() mutable
         -> LoadingActivity::LoadResult {
-        const char* kind = plain ? "plain login" : (recovery ? "recovery unlock" : "unlock");
-        printf("[unlock] %s start\n", kind);
-        WsVault* vault = ws_vault_open(keys.data(), keys.size(), plain ? nullptr : pass.c_str(),
-                                       !plain && recovery);
-        zeroize_string(pass);
-
-        if (!vault) {
-            const char* err = ws_last_error();
-            printf("[unlock] %s failed (err=%s)\n", kind, ffi_err());
-            std::string msg = unlock_failed_message(plain, err);
-            zeroize_string(pwd);
-            return {false, std::move(msg), {}};
-        }
-        printf("[unlock] %s ok\n", kind);
-
-        session->vault          = vault;
-        session->dav.server_url = session->config.server_url;
+        printf("[session] log in start\n");
         session->dav.user       = session->config.username;
         session->dav.pass       = std::move(pwd);
         zeroize_string(pwd);
 
-        persist_session(session->vault, session->dav.pass);
-
-        return {true, "", load_titles_after_unlock(session)};
+        int rc = webdav_check_login(session_root_cfg(session));
+        if (rc != 0) {
+            printf("[session] log in failed (rc=%d)\n", rc);
+            zeroize_string(session->dav.pass);
+            return {false, login_failed_message(rc), {}};
+        }
+        printf("[session] log in ok\n");
+        persist_session(session->dav.pass);
+        return open_user_session(session);
     };
 
-    // Zeroize originals — copies moved into the lambda above.
-    zeroize_string(values_[FIELD_PASSPHRASE]);
     zeroize_string(values_[FIELD_PASSWORD]);
 
     brls::Application::pushActivity(new LoadingActivity(session_, std::move(worker)));

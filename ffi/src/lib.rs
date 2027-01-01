@@ -54,12 +54,13 @@ mod console_runtime {
 pub mod adapter_abi;
 pub mod buffer;
 pub mod conflict_abi;
-pub mod crypto_abi;
 pub mod dto;
 pub mod error;
 pub mod packaging_abi;
+pub mod path_abi;
 pub mod rom_abi;
 pub mod title_index_abi;
 pub mod url_abi;
+pub mod users_abi;
 pub mod version_abi;
 pub mod wire;

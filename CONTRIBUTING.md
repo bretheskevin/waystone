@@ -3,7 +3,7 @@
 ## Workspace layout
 
 ```
-core/        Pure-logic library: model, canonical ZIP, sha256, E2EE, conflict engine, adapters.
+core/        Pure-logic library: model, canonical ZIP, sha256, path slugs, conflict engine, adapters.
              No I/O of any kind — bytes in, decisions out. Compiles to any target.
 desktop/     Desktop library: config, filesystem I/O, WebDAV client, sync runs, CLI commands.
 app/         Tauri desktop app (binary `waystone`: GUI without arguments, CLI with them).
@@ -54,7 +54,7 @@ All CI gates must pass before a PR is merged.
 ## Golden test vectors
 
 `core/tests/golden_vectors.rs` encodes byte-exact behavior for the canonical
-ZIP format, sha256 hashing, and E2EE encrypt/decrypt. The expected values are
+ZIP format, sha256 hashing, and the path slug rule. The expected values are
 hardcoded — not derived at test time.
 
 **These vectors are the cross-platform determinism contract.** Every future

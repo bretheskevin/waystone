@@ -1,11 +1,10 @@
-// Pre-kit preview modes: setup-welcome, setup-field, creating-vault, unlock, unlock-plain,
-// recovery, no-internet, transition, loading.
+// Pre-kit preview modes: setup-welcome, setup-field, setup-checking, unlock, no-internet,
+// transition, loading.
 #include "registry.h"
 #include "kit_preview.h"
 #include <borealis.hpp>
 #include "setup_activity.h"
 #include "unlock_activity.h"
-#include "recovery_key_activity.h"
 #include "no_internet_activity.h"
 #include "loading_activity.h"
 #include "session.h"
@@ -25,13 +24,12 @@ public:
         error_.clear();
     }
 
-    void preset_creating_vault() {
-        values_[0]       = "https://dav.example.com";  // FIELD_SERVER
-        values_[1]       = "waystone";                  // FIELD_USERNAME
-        current_step_    = 3;
-        mode_            = SetupVaultMode::Create;
-        busy_            = true;
-        status_          = setup_work_status(SetupVaultMode::Create);
+    void preset_checking_login() {
+        values_[FIELD_SERVER]   = "https://dav.example.com";
+        values_[FIELD_USERNAME] = "waystone";
+        current_step_           = STEP_LOGIN;
+        busy_                   = true;
+        status_                 = setup_work_status();
     }
 };
 
@@ -60,28 +58,15 @@ static void run_setup_field(Session& session) {
     brls::Application::pushActivity(act);
 }
 
-static void run_creating_vault(Session& session) {
+static void run_setup_checking(Session& session) {
     auto* act = new PreviewSetupActivity(&session);
-    act->preset_creating_vault();
+    act->preset_checking_login();
     brls::Application::pushActivity(act);
 }
 
 static void run_unlock(Session& session) {
-    brls::Application::pushActivity(new UnlockActivity(&session, nullptr, 0));
-}
-
-static void run_unlock_plain(Session& session) {
-    size_t len = 0;
-    const uint8_t* keys = preview_plain_keys(&len);
-    brls::Application::pushActivity(new UnlockActivity(&session, keys, len));
-}
-
-static void run_recovery(Session& session) {
-    static const std::string hex =
-        "DEAD001100000001DEAD002200000002"
-        "DEAD003300000003DEAD004400000004";
-    brls::Application::pushActivity(
-        new RecoveryKeyActivity(&session, hex, "/preview/recovery.txt"));
+    preview_seed_session(session);
+    brls::Application::pushActivity(new UnlockActivity(&session));
 }
 
 static void run_no_internet(Session&) {
@@ -103,10 +88,8 @@ static void run_loading(Session& session) {
 
 static PreviewModeReg reg_setup_welcome("setup-welcome", &run_setup_welcome);
 static PreviewModeReg reg_setup_field("setup-field", &run_setup_field);
-static PreviewModeReg reg_creating_vault("creating-vault", &run_creating_vault);
+static PreviewModeReg reg_setup_checking("setup-checking", &run_setup_checking);
 static PreviewModeReg reg_unlock("unlock", &run_unlock);
-static PreviewModeReg reg_unlock_plain("unlock-plain", &run_unlock_plain);
-static PreviewModeReg reg_recovery("recovery", &run_recovery);
 static PreviewModeReg reg_no_internet("no-internet", &run_no_internet);
 static PreviewModeReg reg_transition("transition", &run_transition);
 static PreviewModeReg reg_loading("loading", &run_loading);

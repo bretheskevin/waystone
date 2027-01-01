@@ -57,7 +57,7 @@ WebDavSession* webdav_session_begin(const WebDavCfg&) {
 }
 void webdav_session_end(WebDavSession*) { g_events.push_back("end"); }
 
-std::vector<SaveDecision> sync_scan_title(const WsVault*, const void*, const char* title_name,
+std::vector<SaveDecision> sync_scan_title(const void*, const char* title_name,
                                           const ShellOps&, const SyncEngineCfg&, int policy,
                                           WebDavSession* dav, bool*, const SyncProgress*) {
     assert(g_depth == 0 && dav && policy == 1);
@@ -66,14 +66,14 @@ std::vector<SaveDecision> sync_scan_title(const WsVault*, const void*, const cha
     if (g_on_scan) g_on_scan(name);
     return g_scan[name];
 }
-int sync_push_group(const WsVault*, const void*, const char*, const ShellOps&,
+int sync_push_group(const void*, const char*, const ShellOps&,
                     const SyncEngineCfg&, const std::string& group_key, WebDavSession* dav,
                     const SyncProgress*) {
     assert(g_depth == 0 && dav);
     g_events.push_back("push:" + group_key);
     return g_push_rc;
 }
-int sync_pull_hash(const WsVault*, const void*, const ShellOps&, const SyncEngineCfg&,
+int sync_pull_hash(const void*, const ShellOps&, const SyncEngineCfg&,
                    const std::string& base_path, const std::string& group_key,
                    const std::string& hash, const std::string& head_mtime,
                    const std::vector<uint8_t>& raw_tree, WebDavSession* dav,
@@ -118,7 +118,7 @@ static Core* make_core(const std::vector<FakeTitle>& titles) {
     WebDavCfg dav = {"http://dav", "user", "secret"};
     WaystoneShellConfig cfg;
     ConflictLockOps lk = {t_lock, t_unlock, 0};
-    g_core = new Core(0, "me", dav, titles, cfg, &ops, lk, prepare);
+    g_core = new Core("me", dav, titles, cfg, &ops, lk, prepare);
     return g_core;
 }
 static int find_event(const std::string& e) {

@@ -1,8 +1,7 @@
 use waystone_core::conflict::SyncDecision;
-use waystone_core::crypto::Vault;
 use waystone_core::model::*;
-use waystone_sync::PushOutcome;
 use waystone_sync::testing::MemoryDav;
+use waystone_sync::{PushOutcome, WebDav};
 
 fn make_test_save(content: &[u8], mtime: &str) -> NormalizedSave {
     NormalizedSave {
@@ -29,11 +28,10 @@ fn make_test_save(content: &[u8], mtime: &str) -> NormalizedSave {
 
 #[test]
 fn push_one_creates_blob_head_and_history() {
-    let (vault, _) = Vault::init("test-pass").unwrap();
     let dav = MemoryDav::new();
     let save = make_test_save(b"hello-world", "2026-01-01T00:00:00Z");
 
-    let outcome = waystone_sync::push_one(&vault, &save, "dev1", &dav).unwrap();
+    let outcome = waystone_sync::push_one(&save, "dev1", &dav).unwrap();
     assert!(matches!(outcome, PushOutcome::Pushed));
 
     let keys = dav.keys();
@@ -53,31 +51,28 @@ fn push_one_creates_blob_head_and_history() {
 
 #[test]
 fn read_remote_heads_after_push() {
-    let (vault, _) = Vault::init("test-pass").unwrap();
     let dav = MemoryDav::new();
     let save = make_test_save(b"content-a", "2026-01-01T00:00:00Z");
 
-    waystone_sync::push_one(&vault, &save, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&save, "dev1", &dav).unwrap();
 
-    let heads = waystone_sync::read_remote_heads(&vault, &save, &dav).unwrap();
+    let heads = waystone_sync::read_remote_heads(&save, &dav).unwrap();
     assert_eq!(heads.len(), 1);
     assert_eq!(heads[0].device_id, "dev1");
 }
 
 #[test]
 fn pull_one_returns_files_when_remote_is_newer() {
-    let (vault, _) = Vault::init("test-pass").unwrap();
     let dav = MemoryDav::new();
 
     let save_v1 = make_test_save(b"old-content", "2026-01-01T00:00:00Z");
-    waystone_sync::push_one(&vault, &save_v1, "dev1", &dav).unwrap();
-    waystone_sync::push_one(&vault, &save_v1, "dev2", &dav).unwrap();
+    waystone_sync::push_one(&save_v1, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&save_v1, "dev2", &dav).unwrap();
 
     let save_v2 = make_test_save(b"new-content", "2026-01-02T00:00:00Z");
-    waystone_sync::push_one(&vault, &save_v2, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&save_v2, "dev1", &dav).unwrap();
 
     let outcome = waystone_sync::pull_one(
-        &vault,
         &save_v1,
         "dev2",
         waystone_core::conflict::ConflictPolicy::NewestWins,
@@ -100,21 +95,17 @@ fn pull_one_returns_files_when_remote_is_newer() {
 
 #[test]
 fn two_device_push_pull_round_trip() {
-    let (vault1, _) = Vault::init("round-trip-pass").unwrap();
-    let keys_json = vault1.keys_json().unwrap();
-    let vault2 = Vault::unlock_with_passphrase("round-trip-pass", &keys_json).unwrap();
     let dav = MemoryDav::new();
 
     let save_old = make_test_save(b"shared-initial-save", "2026-01-01T00:00:00Z");
 
-    waystone_sync::push_one(&vault1, &save_old, "device-1", &dav).unwrap();
-    waystone_sync::push_one(&vault2, &save_old, "device-2", &dav).unwrap();
+    waystone_sync::push_one(&save_old, "device-1", &dav).unwrap();
+    waystone_sync::push_one(&save_old, "device-2", &dav).unwrap();
 
     let save_new = make_test_save(b"device1-progress-content", "2026-01-02T00:00:00Z");
-    waystone_sync::push_one(&vault1, &save_new, "device-1", &dav).unwrap();
+    waystone_sync::push_one(&save_new, "device-1", &dav).unwrap();
 
     let outcome = waystone_sync::pull_one(
-        &vault2,
         &save_old,
         "device-2",
         waystone_core::conflict::ConflictPolicy::NewestWins,
@@ -128,7 +119,7 @@ fn two_device_push_pull_round_trip() {
             winner: waystone_core::conflict::ConflictWinner::Remote,
             ..
         } => {
-            let heads = waystone_sync::read_remote_heads(&vault2, &save_old, &dav).unwrap();
+            let heads = waystone_sync::read_remote_heads(&save_old, &dav).unwrap();
             waystone_core::conflict::fold_heads(&heads).unwrap().hash
         }
         other => panic!("expected Pull or ConflictResolved(Remote), got {:?}", other),
@@ -148,20 +139,18 @@ fn two_device_push_pull_round_trip() {
 
 #[test]
 fn conflict_needs_input_when_both_devices_diverged() {
-    let (vault, _) = Vault::init("conflict-pass").unwrap();
     let dav = MemoryDav::new();
 
     let base_save = make_test_save(b"base-content", "2026-01-01T00:00:00Z");
-    waystone_sync::push_one(&vault, &base_save, "dev1", &dav).unwrap();
-    waystone_sync::push_one(&vault, &base_save, "dev2", &dav).unwrap();
+    waystone_sync::push_one(&base_save, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&base_save, "dev2", &dav).unwrap();
 
     let dev1_save = make_test_save(b"dev1-changed", "2026-01-02T00:00:00Z");
-    waystone_sync::push_one(&vault, &dev1_save, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&dev1_save, "dev1", &dav).unwrap();
 
     let dev2_save = make_test_save(b"dev2-changed", "2026-01-03T00:00:00Z");
 
     let outcome = waystone_sync::pull_one(
-        &vault,
         &dev2_save,
         "dev2",
         waystone_core::conflict::ConflictPolicy::Prompt,
@@ -179,18 +168,17 @@ fn conflict_needs_input_when_both_devices_diverged() {
 
 #[test]
 fn list_history_after_push() {
-    let (vault, _) = Vault::init("test-pass").unwrap();
     let dav = MemoryDav::new();
 
     // Use distinct device_ids so the history filenames ({ts}-{device_id}.json) differ
     // even when both pushes land within the same clock-second.
     let save_v1 = make_test_save(b"content-v1", "2026-01-01T00:00:00Z");
-    waystone_sync::push_one(&vault, &save_v1, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&save_v1, "dev1", &dav).unwrap();
 
     let save_v2 = make_test_save(b"content-v2", "2026-01-02T00:00:00Z");
-    waystone_sync::push_one(&vault, &save_v2, "dev2", &dav).unwrap();
+    waystone_sync::push_one(&save_v2, "dev2", &dav).unwrap();
 
-    let entries = waystone_sync::list_history(&vault, &save_v1, &dav).unwrap();
+    let entries = waystone_sync::list_history(&save_v1, &dav).unwrap();
     assert_eq!(
         entries.len(),
         2,
@@ -241,19 +229,18 @@ impl waystone_sync::WebDav for MountedDav {
 
 #[test]
 fn heads_and_history_are_read_on_a_server_url_with_a_path() {
-    let (vault, _) = Vault::init("test-pass").unwrap();
     let dav = MountedDav(MemoryDav::new());
     let save = make_test_save(b"content-a", "2026-01-01T00:00:00Z");
-    waystone_sync::push_one(&vault, &save, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&save, "dev1", &dav).unwrap();
 
-    let heads = waystone_sync::read_remote_heads(&vault, &save, &dav).unwrap();
+    let heads = waystone_sync::read_remote_heads(&save, &dav).unwrap();
     assert_eq!(
         heads.len(),
         1,
         "the absolute head href must resolve under the server URL"
     );
     assert_eq!(heads[0].device_id, "dev1");
-    let history = waystone_sync::list_history(&vault, &save, &dav).unwrap();
+    let history = waystone_sync::list_history(&save, &dav).unwrap();
     assert_eq!(
         history.len(),
         1,
@@ -286,12 +273,33 @@ fn json_children_keep_the_collection_and_the_href_name_only() {
 }
 
 #[test]
+fn unparseable_head_and_history_files_are_skipped() {
+    let dav = MemoryDav::new();
+    let save = plain_switch_save(b"content");
+    waystone_sync::push_one(&save, "dev1", &dav).unwrap();
+    let base = waystone_sync::orchestration::remote_path(&save);
+    dav.put(&format!("{base}/heads/dev2.json"), b"not json".to_vec())
+        .unwrap();
+    dav.put(
+        &format!("{base}/history/20260101T000000Z-dev2.json"),
+        b"\x00garbage".to_vec(),
+    )
+    .unwrap();
+
+    let heads = waystone_sync::read_remote_heads(&save, &dav).unwrap();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].device_id, "dev1");
+    let history = waystone_sync::list_history(&save, &dav).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].device_id, "dev1");
+}
+
+#[test]
 fn list_history_empty_when_no_push() {
-    let (vault, _) = Vault::init("test-pass").unwrap();
     let dav = MemoryDav::new();
     let save = make_test_save(b"content", "2026-01-01T00:00:00Z");
 
-    let entries = waystone_sync::list_history(&vault, &save, &dav).unwrap();
+    let entries = waystone_sync::list_history(&save, &dav).unwrap();
     assert!(entries.is_empty(), "no push means no history");
 }
 
@@ -305,13 +313,12 @@ fn plain_switch_save(content: &[u8]) -> NormalizedSave {
 
 #[test]
 fn plain_push_writes_readable_layout() {
-    let vault = Vault::plain();
     let dav = MemoryDav::new();
     let save = plain_switch_save(b"plain-save");
     let (entry, zip_bytes) = waystone_core::packaging::package(&save);
     let hash = entry.content.hash;
 
-    waystone_sync::push_one(&vault, &save, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&save, "dev1", &dav).unwrap();
 
     let blob = dav
         .read(&format!("switch/0100ABC000123000/main/blobs/{hash}.zip"))
@@ -327,21 +334,19 @@ fn plain_push_writes_readable_layout() {
 
 #[test]
 fn plain_fetch_and_pull_round_trip() {
-    let vault = Vault::plain();
     let dav = MemoryDav::new();
     let old = plain_switch_save(b"old");
-    waystone_sync::push_one(&vault, &old, "dev1", &dav).unwrap();
-    waystone_sync::push_one(&vault, &old, "dev2", &dav).unwrap();
+    waystone_sync::push_one(&old, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&old, "dev2", &dav).unwrap();
     let mut new = plain_switch_save(b"new");
     new.mtime = "2026-01-02T00:00:00Z".into();
-    waystone_sync::push_one(&vault, &new, "dev1", &dav).unwrap();
+    waystone_sync::push_one(&new, "dev1", &dav).unwrap();
 
     let (entry, zip_bytes) = waystone_core::packaging::package(&new);
-    let fetched = waystone_sync::fetch_blob(&vault, &old, &entry.content.hash, &dav).unwrap();
+    let fetched = waystone_sync::fetch_blob(&old, &entry.content.hash, &dav).unwrap();
     assert_eq!(fetched, zip_bytes);
 
     let outcome = waystone_sync::pull_one(
-        &vault,
         &old,
         "dev2",
         waystone_core::conflict::ConflictPolicy::NewestWins,

@@ -16,7 +16,7 @@ import type { Settings, SettingsEffect } from "@/lib/types";
 const EFFECT_TOAST: Record<Exclude<SettingsEffect, "clearSession">, string> = {
   none: "Settings saved.",
   rebuildCreds: "Settings saved. The new WebDAV password is in use.",
-  passwordNotApplied: "Settings saved, but the WebDAV password was not changed. Unlock first, then set it again.",
+  passwordNotApplied: "Settings saved, but the WebDAV password was not changed. Sign in first, then set it again.",
 };
 
 export function SettingsForm({ settings, onSessionCleared }: { settings: Settings; onSessionCleared: () => void }) {
@@ -48,7 +48,7 @@ export function SettingsForm({ settings, onSessionCleared }: { settings: Setting
       qc.invalidateQueries({ queryKey: keys.settings });
       qc.invalidateQueries({ queryKey: keys.appInfo });
       if (effect === "clearSession") {
-        toast.info("Your server or sign-in changed. Unlock again to continue.");
+        toast.info("Your server or sign-in changed. Sign in again to continue.");
         onSessionCleared();
       } else if (effect === "passwordNotApplied") {
         toast.warning(EFFECT_TOAST[effect]);

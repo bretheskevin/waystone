@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-std::vector<TitleInfo> list_titles(const WsVault*, const WebDavCfg&, AccountUid)
+std::vector<TitleInfo> list_titles(const WebDavCfg&, AccountUid)
 {
     return {};
 }
@@ -37,4 +37,17 @@ std::string get_device_id()
 int write_save_files(u64 /*title_id*/, AccountUid /*uid*/, SwitchSaveKind /*kind*/, const uint8_t* /*ft_ptr*/, size_t /*ft_len*/)
 {
     return 0;
+}
+
+std::vector<SwitchAccount> list_accounts()
+{
+    SwitchAccount a;
+    a.uid = {};
+    a.nickname = "Preview";
+    return {a};
+}
+
+std::string account_nickname(AccountUid /*uid*/)
+{
+    return "Preview";
 }

@@ -6,6 +6,7 @@ import java.util.logging.Logger
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import uniffi.waystone_mobile.userBaseUrl
 
 @Serializable
 data class SourceFolder(
@@ -29,7 +30,32 @@ data class Settings(
     val username: String? = null,
     val safetyBackup: Boolean = true,
     val sources: List<SourceFolder> = emptyList(),
+    /** Save space `users/<slug>/` on the server; null until a user is picked (sync is blocked). */
+    val userSlug: String? = null,
+    /** Display name of [userSlug], from its `user.json`. */
+    val userName: String? = null,
 )
+
+/** Settings for the server [serverUrl] (trimmed) and login [username]; another server drops the user (its list is per server). */
+fun Settings.withServer(serverUrl: String, username: String?): Settings {
+    val url = serverUrl.trim()
+    val keepUser = url == this.serverUrl.trim()
+    return copy(
+        serverUrl = url,
+        username = username,
+        userSlug = userSlug.takeIf { keepUser },
+        userName = userName.takeIf { keepUser },
+    )
+}
+
+/**
+ * WebDAV base URL: the server root for a null [userSlug] (login check, user list),
+ * else the user's save space `<server>/users/<slug>`, where every sync path lives.
+ */
+fun davBaseUrl(serverUrl: String, userSlug: String?): String {
+    val root = serverUrl.trim()
+    return if (userSlug == null) root else userBaseUrl(root, userSlug)
+}
 
 object SettingsCodec {
     private val log = Logger.getLogger(SettingsCodec::class.java.name)

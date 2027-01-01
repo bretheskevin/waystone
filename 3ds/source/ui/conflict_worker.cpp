@@ -20,10 +20,10 @@ static ConflictLockOps init_light_lock(LightLock* mu) {
 // TitleInfo is copied into each conflict item; the SMDH icon is not needed to push/restore.
 static void drop_icon(TitleInfo& t) { t.icon.clear(); }
 
-ConflictWorker::ConflictWorker(WsVault* vault, const std::string& device_id,
+ConflictWorker::ConflictWorker(const std::string& device_id,
                                const WebDavCfg& dav, std::vector<TitleInfo> titles,
                                const WaystoneShellConfig& config)
-    : core_(vault, device_id.c_str(), dav, std::move(titles), config, &ctr_shell_ops(),
+    : core_(device_id.c_str(), dav, std::move(titles), config, &ctr_shell_ops(),
             init_light_lock(&mu_), drop_icon),
       thread_(0),
       pending_resolve_(0) {}

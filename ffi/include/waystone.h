@@ -8,16 +8,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define WS_KEYS_MODE_PLAIN 0
-
-#define WS_KEYS_MODE_ENCRYPTED 1
-
 typedef struct WsBuf {
     uint8_t *ptr;
     uintptr_t len;
 } WsBuf;
-
-typedef Vault WsVault;
 
 /**
  * Random-access reader for PSX images: read up to `len` bytes at `offset` into
@@ -125,61 +119,6 @@ char *ws_decide_pull(const char *local_hash,
                      int policy);
 
 /**
- * Returns WS_KEYS_MODE_PLAIN / WS_KEYS_MODE_ENCRYPTED, or -1 (last error set)
- * on NULL or unrecognized keys.json.
- */
- int32_t ws_keys_mode(const uint8_t *keys_json, uintptr_t len);
-
- WsVault *ws_vault_plain(void);
-
-/**
- * Opens a vault from keys.json. `secret` may be NULL for an unencrypted vault;
- * it is the passphrase, or the recovery hex when `recovery` is true.
- * Returns NULL with the last error set on failure.
- */
- WsVault *ws_vault_open(const uint8_t *keys_json, uintptr_t len, const char *secret, bool recovery);
-
-/**
- * NULL vault -> false.
- */
- bool ws_vault_is_encrypted(const WsVault *vault);
-
-/**
- * Blob file extension without the dot ("zip" plain, "bin" encrypted; NULL vault -> "bin").
- * The returned string is static: do not free it.
- */
- const char *ws_vault_blob_ext(const WsVault *vault);
-
- struct WsBuf ws_vault_keys_json(const WsVault *vault);
-
-
-WsVault *ws_vault_init(const char *passphrase,
-                       struct WsBuf *out_recovery_hex,
-                       struct WsBuf *out_keys_json);
-
- WsVault *ws_vault_unlock_pass(const char *passphrase, const uint8_t *keys_json, uintptr_t n);
-
- WsVault *ws_vault_unlock_recovery(const char *recovery_hex, const uint8_t *keys_json, uintptr_t n);
-
- struct WsBuf ws_vault_encrypt_blob(const WsVault *vault, const uint8_t *data, uintptr_t len);
-
- struct WsBuf ws_vault_decrypt_blob(const WsVault *vault, const uint8_t *data, uintptr_t len);
-
- struct WsBuf ws_vault_encrypt_heads(const WsVault *vault, const uint8_t *data, uintptr_t len);
-
- struct WsBuf ws_vault_decrypt_heads(const WsVault *vault, const uint8_t *data, uintptr_t len);
-
- char *ws_vault_blob_name(const WsVault *vault, const char *hash);
-
- char *ws_vault_path_segment(const WsVault *vault, const char *name);
-
- struct WsBuf ws_vault_export_mdk(const WsVault *vault);
-
- WsVault *ws_vault_from_mdk(const uint8_t *mdk, uintptr_t mdk_len);
-
- void ws_vault_free(WsVault *vault);
-
-/**
  * # Safety
  * The returned pointer is valid until the next call that modifies `LAST_ERROR`
  * (process-global since the `thread_local!` -> `spin::Mutex` migration).
@@ -200,6 +139,12 @@ char *ws_package(const char *meta_json,
                  const uint8_t *files,
                  uintptr_t files_len,
                  struct WsBuf *out_zip);
+
+/**
+ * Server path segment for `name` (kept when safe, else a readable slug plus a hash suffix).
+ * Free with `ws_string_free`. Returns null (last error set) on a null pointer or bad UTF-8.
+ */
+ char *ws_path_segment(const char *name);
 
  uint32_t ws_crc32_update(uint32_t crc, const uint8_t *data, uintptr_t len);
 
@@ -282,22 +227,47 @@ char *ws_rom_psx_identity(WsReadAtFn read_cb,
                           uint32_t sample_crc32);
 
 /**
- * Seals a title index from `lines` (UTF-8, one `"<TID>\t<name>\n"` per title).
- * Returns a null buffer (last error set) on a null pointer, bad UTF-8 or a crypto failure.
+ * Encodes a title index from `lines` (UTF-8, one `"<TID>\t<name>\n"` per title) as JSON.
+ * Returns a null buffer (last error set) on a null pointer or bad UTF-8.
  */
- struct WsBuf ws_title_index_encode(const WsVault *vault, const char *device_id, const char *lines);
+ struct WsBuf ws_title_index_encode(const char *device_id, const char *lines);
 
 /**
  * Remote path of `device_id`'s title index for `system`. Free with `ws_string_free`.
  * Returns null (last error set) on a null pointer, bad UTF-8 or an unknown system.
  */
- char *ws_title_index_path(const WsVault *vault, const char *system, const char *device_id);
+ char *ws_title_index_path(const char *system, const char *device_id);
 
 /**
  * `url` with any `user:pass@` replaced by `***@`, for log lines; free with `ws_string_free`.
  * NULL or non-UTF-8 input returns NULL.
  */
  char *ws_redact_url(const char *url);
+
+/**
+ * Folder name (`users/<slug>`) of the user called `name` (trimmed). Free with `ws_string_free`.
+ * Returns null (last error set) on a blank name, a null pointer or bad UTF-8.
+ */
+ char *ws_user_slug(const char *name);
+
+/**
+ * WebDAV base URL of a user's save space: `<server_url>/users/<slug>`. Free with
+ * `ws_string_free`. Returns null (last error set) on a null pointer or bad UTF-8.
+ */
+ char *ws_user_base_url(const char *server_url, const char *slug);
+
+/**
+ * Contents of a user's `user.json` (`{"name":"<trimmed name>"}`). Free with `ws_buf_free`.
+ * Returns a null buffer (last error set) on a null pointer or bad UTF-8.
+ */
+ struct WsBuf ws_user_json(const char *name);
+
+/**
+ * Display name stored in a `user.json` of `len` bytes at `ptr`. Free with `ws_string_free`.
+ * Returns null when the bytes hold no name (unreadable JSON or a blank name); a null `ptr`
+ * also sets the last error.
+ */
+ char *ws_user_name_from_json(const uint8_t *ptr, uintptr_t len);
 
 /**
  * NULL or non-UTF-8 arguments compare as "".

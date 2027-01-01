@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 
-struct Vault;
 extern "C" {
 #include "waystone.h"
 }
@@ -19,7 +18,7 @@ static int g_propfind_rc = 0;
 static std::vector<std::string> g_hrefs;
 
 extern "C" {
-char* ws_vault_path_segment(const WsVault*, const char* name) {
+char* ws_path_segment(const char* name) {
     std::string s = std::string("obf_") + name;
     char* p = (char*)malloc(s.size() + 1);
     memcpy(p, s.c_str(), s.size() + 1);
@@ -41,19 +40,17 @@ int main() {
     remote_set_from_hrefs(hrefs, "obf_switch", out);
     assert(out.size() == 2 && out.count("obf_zelda") && out.count("obf_mario"));
 
-    const WsVault* fake_vault = reinterpret_cast<const WsVault*>(0x1);
     WebDavCfg cfg = {"http://x", "u", "p"};
     g_hrefs = hrefs; g_propfind_rc = 0;
     std::set<std::string> games;
-    assert(fetch_remote_game_set(fake_vault, cfg, "switch", games));
+    assert(fetch_remote_game_set(cfg, "switch", games));
     assert(games.size() == 2);
-    assert(is_in_remote_set(fake_vault, "Zelda!", games));        // normalize_game_name -> "zelda"
-    assert(!is_in_remote_set(fake_vault, "Metroid", games));
-    assert(is_key_in_remote_set(fake_vault, "mario", games));
+    assert(is_in_remote_set("Zelda!", games));        // normalize_game_name -> "zelda"
+    assert(!is_in_remote_set("Metroid", games));
+    assert(is_key_in_remote_set("mario", games));
 
     g_propfind_rc = -1;                                           // transport error -> fail-open
-    assert(!fetch_remote_game_set(fake_vault, cfg, "switch", games));
-    assert(!fetch_remote_game_set(nullptr, cfg, "switch", games)); // no vault -> fail-open
+    assert(!fetch_remote_game_set(cfg, "switch", games));
     printf("ALL PASSED\n");
     return 0;
 }

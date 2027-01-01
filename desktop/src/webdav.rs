@@ -37,6 +37,12 @@ impl WebDavClient {
         format!("{}/{}", self.base_url, path.trim_start_matches('/'))
     }
 
+    /// The (username, password) this client signs in with, to build another client for the
+    /// same login (another base URL).
+    pub(crate) fn login(&self) -> (Option<String>, Option<String>) {
+        (self.username.clone(), self.password.clone())
+    }
+
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let mut req = self.client.request(method, self.url(path));
         if let (Some(u), Some(p)) = (&self.username, &self.password) {
@@ -107,7 +113,6 @@ impl WebDavClient {
     }
 
     /// Issue a PROPFIND Depth:1 against a collection and return all `<href>` values.
-    #[allow(dead_code)]
     pub async fn propfind(&self, path: &str) -> Result<Vec<String>> {
         let resp = self
             .request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), path)

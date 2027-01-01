@@ -16,7 +16,7 @@ export function seed(dir, kib, ...games) {
 
 // A device already set up on the run's server, with one JKSV source: `waystone init` through the
 // CLI, then the source written into its config.json. For 'main' (the GUI's device) the app then
-// opens on the Unlock screen, not the library: no keychain on this VM, so unlockMain() on camera.
+// opens on the Sign in screen, not the library: no keychain on this VM, so signInMain() on camera.
 export function configure(ctx, device, { saves, name = 'Switch (JKSV)' }) {
   console.log(ctx.cli(device, ['init', '--server', ctx.davUrl, '--username', 'proof']));
   const home = device === 'main' ? path.join(ctx.run, 'home') : path.join(ctx.run, 'devices', device, 'home');
@@ -49,8 +49,8 @@ export async function twoDevices(ctx, { games, theirs = [], mine = [], other = '
   }
 }
 
-// On camera: the Unlock screen of an unencrypted server asks for the WebDAV password again.
-export async function unlockMain(rec) {
+// On camera: the Sign in screen asks for the WebDAV password again.
+export async function signInMain(rec) {
   await rec.waitFor({ label: 'WebDAV password' }, { timeout: 30000 });
   await rec.fill({ label: 'WebDAV password' }, 'proof');
   await rec.click({ css: 'button[type=submit]' });

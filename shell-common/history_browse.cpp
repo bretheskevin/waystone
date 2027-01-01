@@ -6,16 +6,6 @@
 #include <cstdio>
 #include <cstring>
 
-// Forward-declare the FFI symbols needed here. Do NOT include waystone.h —
-// the struct Vault forward-decl + typedef in history_browse.h is sufficient,
-// and avoids pulling in platform headers. Struct layout matches
-// ffi/include/waystone.h exactly.
-extern "C" {
-    struct WsBuf { uint8_t* ptr; uintptr_t len; };
-    WsBuf ws_vault_decrypt_heads(const WsVault* vault, const uint8_t* data, uintptr_t len);
-    void ws_buf_free(WsBuf buf);
-}
-
 // Parse the {ts} and {device} fields out of a history filename.
 // Format: "{ts}-{device}.json" where ts is "YYYYMMDDTHHMMSSZ" (16 chars, no '-')
 // and device is a UUID (may itself contain '-'). Returns false if it doesn't match.
@@ -41,10 +31,8 @@ static bool parse_entry_filename(const std::string& href,
     return true;
 }
 
-std::vector<HistoryEntry> list_history(const WsVault* vault,
-                                       const std::string& base_path,
+std::vector<HistoryEntry> list_history(const std::string& base_path,
                                        const WebDavCfg& dav) {
-    (void)vault; // heads are decrypted lazily in fetch_history_hash, not here
     std::vector<HistoryEntry> entries;
 
     std::string history_path = base_path + "/history/";
@@ -87,8 +75,7 @@ std::vector<HistoryEntry> list_history(const WsVault* vault,
     return entries;
 }
 
-std::string fetch_history_hash(const WsVault* vault,
-                               const HistoryEntry& entry,
+std::string fetch_history_hash(const HistoryEntry& entry,
                                const WebDavCfg& dav) {
     if (entry.get_path.empty()) {
         printf("[history] fetch_history_hash: empty get_path for ts=%s\n",
@@ -97,22 +84,14 @@ std::string fetch_history_hash(const WsVault* vault,
     }
     printf("[history] fetching head %s\n", entry.get_path.c_str());
 
-    std::vector<uint8_t> encrypted;
-    int grc = webdav_get(dav, entry.get_path.c_str(), &encrypted);
-    if (grc != 0 || encrypted.empty()) {
+    std::vector<uint8_t> body;
+    int grc = webdav_get(dav, entry.get_path.c_str(), &body);
+    if (grc != 0 || body.empty()) {
         printf("[history] head GET failed (rc=%d) %s\n", grc, entry.get_path.c_str());
         return "";
     }
 
-    WsBuf decrypted = ws_vault_decrypt_heads(vault, encrypted.data(), encrypted.size());
-    if (!decrypted.ptr || decrypted.len == 0) {
-        printf("[history] head decrypt failed %s\n", entry.get_path.c_str());
-        ws_buf_free(decrypted);
-        return "";
-    }
-
-    std::string json_str((const char*)decrypted.ptr, decrypted.len);
-    ws_buf_free(decrypted);
+    std::string json_str(body.begin(), body.end());
 
     std::string hash = json_get_string(json_str.c_str(), "hash");
     if (hash.empty()) {

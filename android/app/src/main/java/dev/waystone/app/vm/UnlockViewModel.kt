@@ -17,13 +17,13 @@ data object UnlockReady
 class UnlockViewModel(
     application: Application,
     settings: SettingsProvider,
-    private val sessionVaultStore: SessionVaultStore,
+    private val sessionCredStore: SessionCredStore,
     davProvider: DavProvider,
     davFactory: DavFactory,
     private val session: SessionViewModel,
 ) : AndroidViewModel(application) {
 
-    private val engine = UnlockEngine(settings, sessionVaultStore, davProvider, davFactory)
+    private val engine = UnlockEngine(settings, sessionCredStore, davProvider, davFactory)
 
     private val _uiState = MutableStateFlow<UiState<UnlockReady>>(UiState.Loading)
     val uiState: StateFlow<UiState<UnlockReady>> = _uiState.asStateFlow()
@@ -31,8 +31,6 @@ class UnlockViewModel(
     private val _navigateTo = MutableStateFlow<NavEvent?>(null)
     val navigateTo: StateFlow<NavEvent?> = _navigateTo.asStateFlow()
 
-    val passphrase = MutableStateFlow("")
-    val useRecoveryKey = MutableStateFlow(false)
     val needsWebdavPassword: StateFlow<Boolean> = engine.needsWebdavPassword
 
     init {
@@ -45,21 +43,21 @@ class UnlockViewModel(
         viewModelScope.launch {
             when (val result = engine.attemptAutoUnlock()) {
                 is UnlockResult.Unlocked -> {
-                    passphrase.value = ""
-                    session.attach(result.vault, result.dav, result.sync)
+                    session.attach(result.dav, result.sync)
                     _navigateTo.value = NavEvent(Routes.DASHBOARD)
-                    Log.i(TAG, "auto-unlock succeeded (${if (result.vault.isEncrypted()) "keystore MDK" else "plain server"})")
+                    Log.i(TAG, "[session] auto sign-in succeeded (stored creds)")
                 }
+                UnlockResult.NeedsUser -> toUserStep("auto sign-in")
                 is UnlockResult.Form -> {
                     if (result.clearedStoredSession) {
-                        Log.e(TAG, "auto-unlock failed; server rejected stored creds, cleared MDK+creds")
+                        Log.e(TAG, "[session] auto sign-in failed; server rejected stored creds, cleared them")
                     } else {
-                        Log.i(TAG, "auto-unlock unavailable (no stored creds, or no MDK for an encrypted server), waiting for input")
+                        Log.i(TAG, "[session] auto sign-in unavailable (no stored creds), waiting for the password")
                     }
                     _uiState.value = UiState.Ready(UnlockReady)
                 }
                 is UnlockResult.Failed -> {
-                    Log.e(TAG, "auto-unlock failed: ${result.message}")
+                    Log.e(TAG, "[session] auto sign-in failed: ${result.message}")
                     _uiState.value = UiState.Error(result.message)
                 }
             }
@@ -67,19 +65,17 @@ class UnlockViewModel(
     }
 
     fun submit() {
-        val secret = passphrase.value
-        val recovery = useRecoveryKey.value
         viewModelScope.launch {
             _uiState.value = UiState.Loading
-            when (val result = engine.submit(secret, recovery)) {
+            when (val result = engine.submit()) {
                 is UnlockResult.Unlocked -> {
-                    passphrase.value = ""
-                    session.attach(result.vault, result.dav, result.sync)
+                    session.attach(result.dav, result.sync)
                     _navigateTo.value = NavEvent(Routes.DASHBOARD)
-                    Log.i(TAG, "unlock succeeded (${if (recovery) "recovery key" else "passphrase"})")
+                    Log.i(TAG, "[session] sign-in succeeded")
                 }
+                UnlockResult.NeedsUser -> toUserStep("sign-in")
                 is UnlockResult.Failed -> {
-                    Log.e(TAG, "unlock failed: ${result.message}")
+                    Log.e(TAG, "[session] sign-in failed: ${result.message}")
                     _uiState.value = UiState.Error(result.message)
                 }
                 is UnlockResult.Form -> Log.w(TAG, "unexpected Form result from submit; ignoring")
@@ -93,9 +89,8 @@ class UnlockViewModel(
             Log.i(TAG, "forget server requested")
             _uiState.value = UiState.Loading
             runCatchingCancellable {
-                forgetSession(sessionVaultStore, session::clear) { Log.i(TAG, it) }
+                forgetSession(sessionCredStore, session::clear) { Log.i(TAG, it) }
             }.onSuccess {
-                passphrase.value = ""
                 engine.zeroizeWebdavPassword()
                 Log.i(TAG, "forget server done, navigating to setup (back stack cleared)")
                 _navigateTo.value = NavEvent(Routes.SETUP, clearBackStack = true)
@@ -104,6 +99,11 @@ class UnlockViewModel(
                 _uiState.value = UiState.Error(e.message ?: "Could not forget this server")
             }
         }
+    }
+
+    private fun toUserStep(how: String) {
+        Log.i(TAG, "[user] $how succeeded but no user is picked: user step")
+        _navigateTo.value = NavEvent(Routes.USER, clearBackStack = true)
     }
 
     fun consumeNavigation() {

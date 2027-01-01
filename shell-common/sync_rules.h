@@ -17,8 +17,8 @@ int effective_policy(int cfg_policy, bool have_local_mtime);
 
 enum class HeadsOutcome { Decide, Push, InSync, Failed };
 
-// json_hrefs: head files listed by PROPFIND; decrypted: heads fetched and decrypted.
-HeadsOutcome classify_heads(size_t json_hrefs, size_t decrypted, bool have_local);
+// json_hrefs: head files listed by PROPFIND; readable: heads fetched and parsed.
+HeadsOutcome classify_heads(size_t json_hrefs, size_t readable, bool have_local);
 
 bool is_head_href(const std::string& href);
 
@@ -28,7 +28,7 @@ std::string utc_iso_from_epoch(long long secs);
 // "" when the file mtime is unusable (before 2017-01-01 or > 1 day ahead of now_secs).
 std::string plausible_mtime_iso(long long file_secs, long long now_secs);
 
-// Hash of this device's own head in a decrypted heads JSON array; "" when absent.
+// Hash of this device's own head in a heads JSON array; "" when absent.
 std::string own_head_hash(const std::string& heads_array, const std::string& device_id);
 
 // In-sync save whose own head is missing/stale: rewrite it so a later local-only edit is a

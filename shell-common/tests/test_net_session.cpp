@@ -9,13 +9,18 @@
 // Requires a local dufs server (same as the desktop webdav tests):
 //   docker run --rm -d --name waystone-dufs-test -p 5099:5000 \
 //     -v /tmp/waystone-dufs-test-data:/data sigoden/dufs:v0.43.0 /data --allow-all
-// Skips with a printed notice (exit 0) when the server is unreachable.
+// Skips the dufs tests with a printed notice when the server is unreachable; the refused-login
+// test runs against a forked one-shot stub server and needs no dufs.
 // Re-runs are idempotent: MKCOL 405 maps to 0, PUT overwrites.
 #include "net.h"
 #include <curl/curl.h>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static const char* BASE = "http://localhost:5099";
 
@@ -107,8 +112,54 @@ static void test_session_end_nullptr() {
     printf("test_session_end_nullptr PASSED\n");
 }
 
+static void test_check_login() {
+    assert(webdav_check_login(test_cfg()) == 0);
+    printf("test_check_login PASSED\n");
+}
+
+// A forked one-shot HTTP server that answers every request with 401: the refused login keeps its
+// HTTP status (the setup / log-in screens show it); a server that is down gives -1.
+static void test_check_login_refused_and_down() {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    int one = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0);
+    assert(listen(srv, 1) == 0);
+    socklen_t len = sizeof addr;
+    assert(getsockname(srv, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int c = accept(srv, nullptr, nullptr);
+        char buf[4096];
+        ssize_t got = read(c, buf, sizeof buf);
+        (void)got;
+        const char* resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        ssize_t sent = write(c, resp, strlen(resp));
+        (void)sent;
+        close(c);
+        _exit(0);
+    }
+    close(srv);
+    char url[64];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d", ntohs(addr.sin_port));
+    WebDavCfg refused = { url, "u", "wrong" };
+    assert(webdav_check_login(refused) == 401);
+    waitpid(pid, nullptr, 0);
+
+    WebDavCfg down = { "http://localhost:1", "u", "p" };
+    assert(webdav_check_login(down) == -1);
+    printf("test_check_login_refused_and_down PASSED\n");
+}
+
 int main() {
     curl_global_init(CURL_GLOBAL_DEFAULT);
+    test_check_login_refused_and_down();
     if (!server_reachable()) {
         printf("SKIP: no WebDAV server at %s (start dufs -- see header)\n", BASE);
         return 0;
@@ -117,6 +168,7 @@ int main() {
     test_no_option_leak_after_mkcol_and_head();
     test_compat_one_shot();
     test_session_end_nullptr();
+    test_check_login();
     printf("ALL TESTS PASSED\n");
     return 0;
 }

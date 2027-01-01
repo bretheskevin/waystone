@@ -13,18 +13,19 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, State};
 use waystone_core::conflict::ConflictPolicy;
 use waystone_core::url::redact_userinfo;
+use waystone_core::users::{User, user_slug};
 use waystone_desktop::actions::{HeldSession, drop_off_runtime};
 use waystone_desktop::config::{SyncTarget, WaystoneConfig};
 use waystone_desktop::helpers::non_empty;
 use waystone_desktop::model::{
-    ConflictEntry, DetectedSource, FolderLayout, HistoryView, SetupOutcome, SnapshotView,
+    ConflictEntry, DetectedSource, FolderLayout, HistoryView, LichiiProfileView, SnapshotView,
     SourceCatalog, TargetInput, TargetScan,
 };
 use waystone_desktop::net_status::NoInternetReason;
 use waystone_desktop::settings::{SettingsChange, SettingsEffect, apply_settings};
 use waystone_desktop::sources::{SourceError, target_at, with_upserted_target, without_target};
 use waystone_desktop::sync_run::{RunMode, Selection};
-use waystone_desktop::{SessionCreds, actions, cli_session, keychain, vault_ops};
+use waystone_desktop::{SessionCreds, actions, cli_session, keychain};
 use zeroize::Zeroize;
 
 type CmdResult<T> = Result<T, CmdError>;
@@ -49,6 +50,8 @@ pub struct AppInfo {
     pub configured: bool,
     pub server_url: String,
     pub username: Option<String>,
+    /// The save space this install syncs; None until one is picked.
+    pub user: Option<User>,
     pub unlocked: bool,
     pub log_dir: String,
 }
@@ -76,8 +79,7 @@ impl SessionState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UnlockInfo {
-    pub encrypted: Option<bool>,
+pub struct SignInInfo {
     pub needs_webdav_password: bool,
     pub offline: Option<OfflineInfo>,
 }
@@ -92,6 +94,7 @@ pub struct TargetView {
     pub system: String,
     pub preset: Option<String>,
     pub save_dir: Option<String>,
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -224,6 +227,7 @@ pub fn target_view(id: usize, target: &SyncTarget) -> TargetView {
         system: target.system.clone(),
         preset: target.preset.clone(),
         save_dir: target.save_dir.as_ref().map(|d| d.display().to_string()),
+        profile: target.profile.clone(),
     }
 }
 
@@ -333,8 +337,12 @@ fn picked_path(picked: Option<tauri_plugin_dialog::FilePath>, what: &str) -> Opt
         .map(|p: PathBuf| p.display().to_string())
 }
 
+/// The session of a command that syncs: signed in (else `locked`) with a user picked (else
+/// `no_user`, the sync clients would sit on the server root).
 async fn require_session(state: &AppState) -> CmdResult<HeldSession> {
-    state.held_session().await.ok_or_else(CmdError::locked)
+    let held = state.held_session().await.ok_or_else(CmdError::locked)?;
+    waystone_desktop::config::require_user(&*state.config.lock().await)?;
+    Ok(held)
 }
 
 /// The one-at-a-time slot syncs, conflict resolutions and restores share (`AppState::claim_busy`).
@@ -357,11 +365,17 @@ pub async fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
         configured: !config.server_url.is_empty(),
         server_url: config.server_url.clone(),
         username: config.username.clone(),
+        user: config.user.clone(),
         unlocked,
         log_dir: state.log_dir().display().to_string(),
     };
     done("app_info", Ok(info), |i| {
-        format!("configured={}, unlocked={}", i.configured, i.unlocked)
+        format!(
+            "configured={}, unlocked={}, user={:?}",
+            i.configured,
+            i.unlocked,
+            i.user.as_ref().map(|u| &u.slug)
+        )
     })
 }
 
@@ -380,17 +394,18 @@ pub async fn session_restore(state: State<'_, AppState>) -> CmdResult<SessionSta
 pub async fn restore_into(state: &AppState) -> CmdResult<SessionState> {
     let _restoring = state.restore_lock.lock().await;
     if state.session.read().await.is_some() {
-        log::info!("[vault] session restore: already unlocked");
+        log::info!("[session] session restore: already signed in");
         return Ok(SessionState::UNLOCKED);
     }
     let config = state.config.lock().await.clone();
     if config.server_url.is_empty() {
-        log::info!("[vault] session restore: no server configured");
+        log::info!("[session] session restore: no server configured");
         return Ok(SessionState::locked(None));
     }
     let restored = actions::restore_session(
         state.store.as_ref(),
         &config.server_url,
+        config.user.as_ref().map(|u| u.slug.as_str()),
         config.username.clone(),
     )
     .await;
@@ -412,8 +427,8 @@ fn webdav_identity(state: &AppState, config: &WaystoneConfig) -> (Option<String>
 }
 
 #[tauri::command]
-pub async fn unlock_info(state: State<'_, AppState>) -> CmdResult<UnlockInfo> {
-    log::info!("[ui] cmd unlock_info");
+pub async fn sign_in_info(state: State<'_, AppState>) -> CmdResult<SignInInfo> {
+    log::info!("[ui] cmd sign_in_info");
     let config = state.config.lock().await.clone();
     let (username, password) = webdav_identity(&state, &config);
     let needs_webdav_password =
@@ -423,79 +438,38 @@ pub async fn unlock_info(state: State<'_, AppState>) -> CmdResult<UnlockInfo> {
     } else {
         actions::offline_reason(config.server_url.clone()).await
     };
-    let encrypted = if offline.is_some() || config.server_url.is_empty() {
-        None
-    } else {
-        probe_encrypted(&config.server_url, username, password).await
-    };
-    let info = UnlockInfo {
-        encrypted,
+    let info = SignInInfo {
         needs_webdav_password,
         offline: offline.map(offline_info),
     };
-    done("unlock_info", Ok(info), |i| {
+    done("sign_in_info", Ok(info), |i| {
         format!(
-            "encrypted={:?}, needs_webdav_password={}, offline={}",
-            i.encrypted,
+            "needs_webdav_password={}, offline={}",
             i.needs_webdav_password,
             i.offline.is_some()
         )
     })
 }
 
-/// keys.json mode of the server; None when it cannot be read (no vault, auth, network).
-async fn probe_encrypted(
-    server_url: &str,
-    username: Option<String>,
-    password: Option<String>,
-) -> Option<bool> {
-    log::info!(
-        "[vault] probing /keys.json mode on {}",
-        redact_userinfo(server_url)
-    );
-    let dav = waystone_desktop::webdav::WebDavClient::new(server_url, username, password);
-    match dav.get("/keys.json").await {
-        Ok(Some(keys)) => match vault_ops::detect_mode(&keys) {
-            Ok(mode) => Some(mode == waystone_core::crypto::KeysMode::Encrypted),
-            Err(e) => {
-                log::warn!("[vault] keys.json mode probe: unreadable ({e:#})");
-                None
-            }
-        },
-        Ok(None) => {
-            log::info!("[vault] keys.json mode probe: no keys.json on the server");
-            None
-        }
-        Err(e) => {
-            log::warn!("[vault] keys.json mode probe failed: {e:#}");
-            None
-        }
-    }
-}
-
 #[tauri::command]
-pub async fn unlock(
+pub async fn sign_in(
     app: AppHandle,
     state: State<'_, AppState>,
-    secret: Option<String>,
     webdav_password: Option<String>,
-    recovery: bool,
 ) -> CmdResult<()> {
     log::info!(
-        "[ui] cmd unlock (recovery={recovery}, secret={}, webdav_password={})",
-        secret.is_some(),
+        "[ui] cmd sign_in (webdav_password={})",
         webdav_password.is_some()
     );
     let config = state.config.lock().await.clone();
     let result = async {
-        // The unlock form asks for the WebDAV password only when none is known (`unlock_info`).
+        // The sign-in form asks for the WebDAV password only when none is known (`sign_in_info`).
         let (username, known_password) = webdav_identity(&state, &config);
-        let creds = actions::unlock(
+        let creds = actions::sign_in(
             &config.server_url,
+            config.user.as_ref().map(|u| u.slug.as_str()),
             username,
-            non_empty(secret),
             non_empty(webdav_password).or(known_password),
-            recovery,
             state.store.as_ref(),
         )
         .await?;
@@ -506,7 +480,7 @@ pub async fn unlock(
     if result.is_ok() {
         auto_sync::retry_now(&app);
     }
-    done("unlock", result, ok_unit)
+    done("sign_in", result, ok_unit)
 }
 
 /// The setup form's first step checks the server URL with the same rule `setup` applies.
@@ -526,86 +500,147 @@ pub async fn setup(
     state: State<'_, AppState>,
     server_url: String,
     username: String,
-    mut password: String,
-    mut passphrase: Option<String>,
-) -> CmdResult<SetupOutcome> {
+    mut webdav_password: String,
+) -> CmdResult<()> {
     log::info!(
-        "[ui] cmd setup server={} user={:?} encrypt={}",
+        "[ui] cmd setup server={} user={:?}",
         redact_userinfo(&server_url),
-        username,
-        passphrase.is_some()
+        username
     );
     let result = async {
         if let Err(e) = server_url_rule(&server_url) {
-            password.zeroize();
-            passphrase.zeroize();
+            webdav_password.zeroize();
             return Err(e);
         }
         let server_url = server_url.trim().to_string();
-        let result = actions::setup(
+        let creds = actions::setup(
             &server_url,
             &username,
-            password,
-            non_empty(passphrase),
+            webdav_password,
             state.store.as_ref(),
         )
-        .await;
-        if keeps_server(&result) {
-            let mut config = state.config.lock().await;
-            let next = with_server(&config, server_url, username);
-            if let Err(e) = state.save_config(&next) {
-                // The new session must not be dropped here, on the async runtime.
-                if let Ok((creds, _)) = result {
-                    drop_off_runtime(creds);
-                }
-                return Err(e.into());
+        .await?;
+        let mut config = state.config.lock().await;
+        let next = with_server(&config, server_url, username);
+        // `setup` signs in on the root; a kept user (same server) syncs in its space. Moved
+        // before the save, so a failure leaves the config as it was.
+        let creds = match next.user.as_ref() {
+            Some(user) => {
+                let rebased =
+                    actions::rebase_creds(&creds, &next.server_url, Some(&user.slug)).await;
+                drop_off_runtime(creds);
+                rebased?
             }
-            *config = next;
+            None => creds,
+        };
+        if let Err(e) = state.save_config(&next) {
+            // The new session must not be dropped here, on the async runtime.
+            drop_off_runtime(creds);
+            return Err(e.into());
         }
-        let (creds, outcome) = result?;
+        *config = next;
+        drop(config);
         state.replace_session(Some(creds)).await;
-        Ok(outcome)
+        Ok(())
     }
     .await;
-    // The server (and so the session the service can use) may have changed, even on a refusal
-    // that kept the server (`keeps_server`).
+    // The server (and so the session the service can use) may have changed.
     auto_sync::reconfigure(&app).await;
-    done("setup", result, |o| {
-        format!("encrypted={}, joined={}", o.encrypted, o.joined)
-    })
+    done("setup", result, ok_unit)
 }
 
-/// Setup configures the server when it worked, and when the server already has a vault: the GUI
-/// then unlocks that server, which reads its URL and username from the config (as the CLI does).
-fn keeps_server<T>(result: &anyhow::Result<T>) -> bool {
-    match result {
-        Ok(_) => true,
-        Err(e) => e.is::<vault_ops::VaultExists>(),
-    }
-}
-
-/// The config pointed at `server_url`, with `username` (empty for an anonymous server).
+/// The config pointed at `server_url`, with `username` (empty for an anonymous server). The
+/// user is kept on the same server only: another server has other users.
 pub fn with_server(
     config: &WaystoneConfig,
     server_url: String,
     username: String,
 ) -> WaystoneConfig {
     WaystoneConfig {
+        user: config.user_for(&server_url),
         server_url,
         username: non_empty(Some(username)),
         ..config.clone()
     }
 }
 
+/// The config syncing in `user`'s space.
+pub fn with_user(config: &WaystoneConfig, user: User) -> WaystoneConfig {
+    WaystoneConfig {
+        user: Some(user),
+        ..config.clone()
+    }
+}
+
+/// The configured server's users (the setup's user step and the settings' picker), listed from
+/// its root with the session's login.
 #[tauri::command]
-pub async fn save_recovery_file(state: State<'_, AppState>, mut key: String) -> CmdResult<String> {
-    log::info!("[ui] cmd save_recovery_file");
-    let device_id = state.config.lock().await.device_id.clone();
-    let result = actions::save_recovery_file(&key, &device_id)
-        .map(|p| p.display().to_string())
-        .map_err(CmdError::from);
-    key.zeroize();
-    done("save_recovery_file", result, |p| p.clone())
+pub async fn list_users(state: State<'_, AppState>) -> CmdResult<Vec<User>> {
+    log::info!("[user] cmd list_users");
+    let result = async {
+        let held = state.held_session().await.ok_or_else(CmdError::locked)?;
+        let server_url = state.config.lock().await.server_url.clone();
+        Ok(actions::list_users_in(&held, &server_url).await?)
+    }
+    .await;
+    done("list_users", result, |u| format!("users={}", u.len()))
+}
+
+/// Creates or joins the user `name`, saves it in the config and moves the session to its space.
+#[tauri::command]
+pub async fn choose_user(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> CmdResult<User> {
+    log::info!("[user] cmd choose_user {name:?}");
+    let result = async {
+        if user_slug(&name).is_none() {
+            return Err(CmdError::invalid("Name the user."));
+        }
+        let held = state.held_session().await.ok_or_else(CmdError::locked)?;
+        // A sync or restore running now writes to the current user's space: refused until it ends.
+        let _busy = claim_busy(&state)?;
+        let server_url = state.config.lock().await.server_url.clone();
+        let user = actions::choose_user_in(&held, &server_url, &name).await?;
+        let creds = actions::rebase_creds(&held, &server_url, Some(&user.slug)).await?;
+        drop(held);
+        {
+            let mut config = state.config.lock().await;
+            let next = with_user(&config, user.clone());
+            if let Err(e) = state.save_config(&next) {
+                drop_off_runtime(creds);
+                return Err(e.into());
+            }
+            *config = next;
+        }
+        state.replace_session(Some(creds)).await;
+        log::info!("[user] now syncing as {} ({})", user.name, user.slug);
+        Ok(user)
+    }
+    .await;
+    auto_sync::reconfigure(&app).await;
+    if result.is_ok() {
+        auto_sync::retry_now(&app);
+    }
+    done("choose_user", result, |u| format!("user={}", u.slug))
+}
+
+/// The profiles of the Lichii data folder `path` (for the source form's profile select).
+#[tauri::command]
+pub async fn lichii_profiles(path: String) -> CmdResult<Vec<LichiiProfileView>> {
+    log::info!("[saves] cmd lichii_profiles {path}");
+    let result = async {
+        let folder = PathBuf::from(path);
+        Ok(run_blocking("lichii profiles task", move || {
+            actions::lichii_profiles(&folder)
+        })
+        .await??)
+    }
+    .await;
+    done("lichii_profiles", result, |p| {
+        format!("profiles={}", p.len())
+    })
 }
 
 #[tauri::command]
@@ -965,12 +1000,14 @@ pub async fn save_settings(
         match effect {
             SettingsEffect::ClearSession => state.forget_session().await,
             SettingsEffect::RebuildCreds(password) => {
-                let vault = require_session(&state).await?.vault.clone();
+                // Signed out since `apply_settings` saw a session: no new session behind its back.
+                // Not `require_session`: a new password needs no user.
+                state.held_session().await.ok_or_else(CmdError::locked)?;
                 let creds = actions::rebuild_creds(
                     &config.server_url,
+                    config.user.as_ref().map(|u| u.slug.as_str()),
                     config.username.clone(),
                     password,
-                    vault,
                     state.store.as_ref(),
                 )
                 .await?;
@@ -1249,7 +1286,7 @@ mod tests {
             serde_json::to_value(target_view(4, &t)).unwrap(),
             json!({
                 "id": 4, "name": "Roms", "path": "/roms", "adapter": "rom_keyed", "system": "",
-                "preset": "retroarch", "saveDir": "/saves"
+                "preset": "retroarch", "saveDir": "/saves", "profile": null
             })
         );
         let plain = SyncTarget::plain("JKSV", Path::new("/j"), "jksv", "switch");
@@ -1308,15 +1345,6 @@ mod tests {
     }
 
     #[test]
-    fn setup_keeps_the_server_when_it_worked_or_found_a_vault_to_unlock() {
-        assert!(keeps_server(&Ok::<(), anyhow::Error>(())));
-        assert!(keeps_server::<()>(&Err(vault_ops::VaultExists.into())));
-        assert!(!keeps_server::<()>(&Err(anyhow::anyhow!(
-            "401 Unauthorized"
-        ))));
-    }
-
-    #[test]
     fn with_server_sets_url_and_username_and_keeps_the_rest() {
         let config = WaystoneConfig {
             device_id: "dev".into(),
@@ -1329,5 +1357,42 @@ mod tests {
         assert_eq!((next.device_id.as_str(), next.targets.len()), ("dev", 1));
         let anonymous = with_server(&config, "http://nas".into(), String::new());
         assert_eq!(anonymous.username, None);
+    }
+
+    fn kevin() -> User {
+        User {
+            slug: "kevin".into(),
+            name: "Kevin".into(),
+        }
+    }
+
+    #[test]
+    fn with_server_keeps_the_user_on_the_same_server_only() {
+        let config = WaystoneConfig {
+            server_url: "https://dav.example.test".into(),
+            user: Some(kevin()),
+            ..Default::default()
+        };
+        let same = with_server(&config, "https://dav.example.test".into(), "kev".into());
+        assert_eq!(same.user, Some(kevin()));
+        let other = with_server(&config, "https://other.example.test".into(), "kev".into());
+        assert_eq!(other.user, None, "another server's users differ");
+    }
+
+    #[test]
+    fn target_view_carries_the_lichii_profile() {
+        let mut t = SyncTarget::plain("L", Path::new("/l"), "lichii", "switch");
+        t.profile = Some("00ff".into());
+        assert_eq!(
+            serde_json::to_value(target_view(0, &t)).unwrap()["profile"],
+            json!("00ff")
+        );
+    }
+
+    #[test]
+    fn with_user_sets_the_chosen_user() {
+        let config = WaystoneConfig::default();
+        let next = with_user(&config, kevin());
+        assert_eq!(next.user, Some(kevin()));
     }
 }

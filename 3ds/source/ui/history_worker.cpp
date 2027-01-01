@@ -80,7 +80,7 @@ void HistoryWorker::scan_worker() {
 
     bool had_error = false;
     std::vector<SaveLocation> locations =
-        resolve_save_locations(session_->vault, title_, &had_error);
+        resolve_save_locations(title_, &had_error);
 
     if (had_error) {
         printf("[history] normalize failed for %s\n", title_.name.c_str());
@@ -113,7 +113,7 @@ void HistoryWorker::scan_worker() {
     snprintf(status_buf_, sizeof(status_buf_), "Fetching history...");
     LightLock_Unlock(&mu_);
 
-    std::vector<HistoryEntry> results = list_history(session_->vault, base_path_, dav);
+    std::vector<HistoryEntry> results = list_history(base_path_, dav);
 
     {
         LightLock_Lock(&mu_);
@@ -177,7 +177,7 @@ void HistoryWorker::restore_worker(const HistoryEntry& entry, size_t index) {
 
     // Hash is resolved lazily (list_history only did a single PROPFIND), so fetch
     // this one entry's head now to learn which blob to restore.
-    std::string hash = fetch_history_hash(session_->vault, entry, dav);
+    std::string hash = fetch_history_hash(entry, dav);
     if (hash.empty()) {
         printf("[history] could not resolve hash for %s\n", title_.name.c_str());
         LightLock_Lock(&mu_);
@@ -201,7 +201,7 @@ void HistoryWorker::restore_worker(const HistoryEntry& entry, size_t index) {
         return;
     }
     SyncEngineCfg ecfg = sync_cfg_from(session_->config, session_->device_id.c_str());
-    int rc = sync_restore_hash(session_->vault, &title_, ctr_shell_ops(), ecfg,
+    int rc = sync_restore_hash(&title_, ctr_shell_ops(), ecfg,
                                base_path_, group_key_, hash, raw_tree_, sess, 0);
     webdav_session_end(sess);
     if (rc != 0) {

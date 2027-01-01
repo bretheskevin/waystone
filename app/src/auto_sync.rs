@@ -37,9 +37,13 @@ impl AutoSyncHost for GuiHost {
         self.state().auto_sync_on()
     }
 
-    /// The unlocked session, else the keychain's; None when locked or offline (never fatal).
+    /// The signed-in session, else the keychain's; None when signed out or offline (never fatal).
     async fn session(&self) -> anyhow::Result<Option<HeldSession>> {
         let state = self.state();
+        if state.config.lock().await.user.is_none() {
+            log::info!("[user] auto sync: no user picked yet; waiting");
+            return Ok(None);
+        }
         if let Some(held) = state.held_session().await {
             return Ok(Some(held));
         }
@@ -118,7 +122,7 @@ pub async fn reconfigure(app: &AppHandle) {
     );
 }
 
-/// Lifts a retry delay and wakes the runner (a session was just unlocked).
+/// Lifts a retry delay and wakes the runner (the user just signed in).
 pub fn retry_now(app: &AppHandle) {
     let Some(service) = app.try_state::<GuiAutoSync>() else {
         log::info!("[sync] auto sync retry: service not started");

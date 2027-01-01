@@ -8,6 +8,6 @@ Last proven: PR #16 · e86e8b0 · 31/12/2026 · 55 s video
 2. `PROOF_CALIBRATE=1 PROOF_SKIP_BUILD=1 PROOF_APP=<bin> bash scripts/record.sh <worktree> templates/auto-detect-save-layout/scenario.mjs <out> "<badge>"`, read calib/*.png, then the same without PROOF_CALIBRATE.
 
 ## Notes
-- seed.sh makes four folders under the run's saves dir: a JKSV tree (3 games), loose mGBA `.sav` files, a `.gba` ROM with its `.sav` beside it, and an empty folder. before() runs `init` with no targets; the scenario unlocks.
+- seed.sh makes four folders under the run's saves dir: a JKSV tree (3 games), loose mGBA `.sav` files, a `.gba` ROM with its `.sav` beside it, and an empty folder. before() runs `init` with no targets; the scenario signs in.
 - Folders are typed into Folder, not browsed: the hint appears 300 ms after typing stops, and the submit stays disabled until the folder is read (wait for the hint before clicking it).
 - Each scenario step fails with FeatureMismatch when a hint, the System or Emulator field, or the disabled submit is not as expected.

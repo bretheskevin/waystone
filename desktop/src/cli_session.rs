@@ -1,14 +1,13 @@
 use crate::actions::{self, SessionCreds};
-use crate::config::WaystoneConfig;
+use crate::config::{WaystoneConfig, require_user};
 use crate::keychain::{SecretStore, StoredSession, load_session, save_session};
 use crate::net_status::{self, NoInternetReason};
-use crate::vault_ops;
-use crate::webdav::{BlockingWebDav, WebDavClient, make_blocking_dav};
-use anyhow::{Context, Result};
+use crate::webdav::BlockingWebDav;
+use anyhow::Result;
 use std::sync::Arc;
-use waystone_core::crypto::{KeysMode, Vault};
 use waystone_core::url::redact_userinfo;
-use zeroize::{Zeroize, Zeroizing};
+use waystone_core::users::User;
+use zeroize::Zeroizing;
 
 /// The server (or the whole network) is unreachable; the CLI exits with code 2.
 #[derive(Debug)]
@@ -23,7 +22,6 @@ impl std::fmt::Display for Offline {
 impl std::error::Error for Offline {}
 
 pub struct CliSession {
-    pub vault: Arc<Vault>,
     /// Drop it on a blocking thread (reqwest::blocking panics when dropped inside the runtime).
     pub blocking: Arc<BlockingWebDav>,
 }
@@ -42,10 +40,6 @@ pub fn prompt_secret(label: &str) -> Result<String> {
 
 /// The WebDAV password's variable (or its `_FILE` form), read by every command.
 const WEBDAV_PASSWORD_VAR: &str = "WAYSTONE_WEBDAV_PASSWORD";
-/// The passphrase of an encrypted server, for a command that never prompts (`waystone watch`).
-const PASSPHRASE_VAR: &str = "WAYSTONE_PASSPHRASE";
-/// Or its recovery key.
-const RECOVERY_KEY_VAR: &str = "WAYSTONE_RECOVERY_KEY";
 
 fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -61,7 +55,7 @@ fn secret_from(
     if let Some(value) = lookup(name).map(Zeroizing::new)
         && !value.is_empty()
     {
-        log::info!("[vault] {name} taken from the environment");
+        log::info!("[session] {name} taken from the environment");
         return Ok(Some(value));
     }
     let file_var = format!("{name}_FILE");
@@ -69,7 +63,7 @@ fn secret_from(
         return Ok(None);
     };
     let mut content = Zeroizing::new(std::fs::read_to_string(&path).map_err(|e| {
-        log::warn!("[vault] reading {file_var} ({path}) failed: {e}");
+        log::warn!("[session] reading {file_var} ({path}) failed: {e}");
         anyhow::anyhow!("cannot read {file_var} ({path}): {e}")
     })?);
     let len = content.len();
@@ -79,10 +73,10 @@ fn secret_from(
         content.truncate(len - 1);
     }
     if content.is_empty() {
-        log::warn!("[vault] {file_var} ({path}) is empty");
+        log::warn!("[session] {file_var} ({path}) is empty");
         anyhow::bail!("{file_var} ({path}) is empty");
     }
-    log::info!("[vault] {name} read from {file_var}");
+    log::info!("[session] {name} read from {file_var}");
     Ok(Some(content))
 }
 
@@ -92,29 +86,8 @@ pub fn env_webdav_password() -> Option<String> {
     match secret_from(&process_env, WEBDAV_PASSWORD_VAR) {
         Ok(p) => p.map(|p| p.to_string()),
         Err(e) => {
-            log::warn!("[vault] WebDAV password from the environment ignored: {e:#}");
+            log::warn!("[session] WebDAV password from the environment ignored: {e:#}");
             None
-        }
-    }
-}
-
-/// The vault secret given without a prompt: WAYSTONE_PASSPHRASE[_FILE] (recovery false) or
-/// WAYSTONE_RECOVERY_KEY[_FILE] (recovery true), never both.
-fn headless_vault_secret_from(
-    lookup: &dyn Fn(&str) -> Option<String>,
-) -> Result<Option<(Zeroizing<String>, bool)>> {
-    let passphrase = secret_from(lookup, PASSPHRASE_VAR)?;
-    let recovery = secret_from(lookup, RECOVERY_KEY_VAR)?;
-    match (passphrase, recovery) {
-        (Some(_), Some(_)) => {
-            log::warn!("[vault] both a passphrase and a recovery key are set");
-            anyhow::bail!("set {PASSPHRASE_VAR} or {RECOVERY_KEY_VAR}, not both")
-        }
-        (Some(p), None) => Ok(Some((p, false))),
-        (None, Some(r)) => Ok(Some((r, true))),
-        (None, None) => {
-            log::info!("[vault] no passphrase or recovery key in the environment");
-            Ok(None)
         }
     }
 }
@@ -136,6 +109,7 @@ async fn open_headless_with(
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Option<SessionCreds>> {
     let url = require_server(cfg)?;
+    let slug = require_user(cfg)?.slug.as_str();
     log::info!("[net] headless open: probing {}", redact_userinfo(url));
     if let Some(reason) = actions::offline_reason(url.to_string()).await {
         log::info!(
@@ -144,8 +118,10 @@ async fn open_headless_with(
         );
         return Ok(None);
     }
-    if let Some(creds) = actions::restore_session(store, url, cfg.username.clone()).await {
-        log::info!("[vault] headless open: keychain session restored");
+    if let Some(creds) =
+        actions::restore_session(store, url, Some(slug), cfg.username.clone()).await
+    {
+        log::info!("[session] headless open: keychain session restored");
         return Ok(Some(creds));
     }
     let username = cfg.username.clone();
@@ -153,35 +129,21 @@ async fn open_headless_with(
     let password = secret_from(env, WEBDAV_PASSWORD_VAR)?.map(|p| p.to_string());
     if needs_webdav_password(username.as_deref(), password.as_deref()) {
         let user = username.unwrap_or_default();
-        log::error!("[vault] headless open: WebDAV user '{user}' has no password");
+        log::error!("[session] headless open: WebDAV user '{user}' has no password");
         anyhow::bail!(
             "WebDAV user '{user}' has no password: set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE"
         );
     }
-    let (secret, recovery) = match headless_vault_secret_from(env)? {
-        Some((s, recovery)) => (Some(s), recovery),
-        None => (None, false),
-    };
-    log::info!(
-        "[vault] headless open: unlocking (secret given={}, recovery={recovery})",
-        secret.is_some()
-    );
-    let secret = secret.map(|s| s.to_string());
-    match actions::unlock(url, username, secret, password, recovery, store).await {
+    log::info!("[session] headless open: signing in");
+    match actions::sign_in(url, Some(slug), username, password, store).await {
         Ok(creds) => {
-            log::info!("[vault] headless open: unlocked");
+            log::info!("[session] headless open: signed in");
             Ok(Some(creds))
-        }
-        Err(e) if vault_ops::is_passphrase_required(&e) => {
-            log::error!("[vault] headless open: encrypted server, no secret given");
-            anyhow::bail!(
-                "the server is encrypted: set {PASSPHRASE_VAR}(_FILE) or {RECOVERY_KEY_VAR}(_FILE)"
-            )
         }
         Err(e) => {
             if let Some(reason) = actions::offline_reason(url.to_string()).await {
                 log::info!(
-                    "[net] headless open: unlock failed while offline ({}), will retry",
+                    "[net] headless open: sign in failed while offline ({}), will retry",
                     reason.headline()
                 );
                 return Ok(None);
@@ -190,8 +152,8 @@ async fn open_headless_with(
                 log::warn!("[net] headless open: server trouble ({e:#}), will retry");
                 return Ok(None);
             }
-            log::error!("[vault] headless open: unlock failed: {e:#}");
-            Err(e.context("unlocking the vault"))
+            log::error!("[session] headless open: sign in failed: {e:#}");
+            Err(e.context("signing in to the server"))
         }
     }
 }
@@ -202,13 +164,13 @@ pub const NO_SERVER: &str = "no server configured: run `waystone init --server <
 /// The configured server URL; Err(NO_SERVER) when there is none.
 pub fn require_server(cfg: &WaystoneConfig) -> Result<&str> {
     if cfg.server_url.is_empty() {
-        log::error!("[vault] no server configured");
+        log::error!("[session] no server configured");
         anyhow::bail!(NO_SERVER);
     }
     Ok(&cfg.server_url)
 }
 
-/// Whether an unlock error is passing server or network trouble, retried rather than fatal: no
+/// Whether a sign-in error is passing server or network trouble, retried rather than fatal: no
 /// answer in time, or an HTTP 408, 429 or 5xx (e.g. a proxy in front of a restarting server).
 fn is_transient(e: &anyhow::Error) -> bool {
     e.chain().any(|c| match c.downcast_ref::<reqwest::Error>() {
@@ -218,29 +180,10 @@ fn is_transient(e: &anyhow::Error) -> bool {
     })
 }
 
-/// The status in a WebDAV error message (`GET /keys.json returned 503 Service Unavailable`).
+/// The status in a WebDAV error message (`PROPFIND / returned 503 Service Unavailable`).
 fn http_status_of(message: &str) -> Option<u16> {
     let (_, rest) = message.rsplit_once(" returned ")?;
     rest.get(..3)?.parse().ok()
-}
-
-/// The keychain session for `server_url` and its vault; None when absent, foreign or unusable.
-pub fn keychain_vault(store: &dyn SecretStore, server_url: &str) -> Option<(Vault, StoredSession)> {
-    let session = load_session(store, server_url)?;
-    match session.mdk() {
-        Ok(Some(mdk)) => {
-            log::info!("[vault] unlocked from keychain session");
-            Some((Vault::from_mdk(mdk), session))
-        }
-        Ok(None) => {
-            log::info!("[vault] unlocked from keychain session (unencrypted server)");
-            Some((Vault::plain(), session))
-        }
-        Err(e) => {
-            log::warn!("[vault] keychain session unusable ({e:#}); falling back to prompts");
-            None
-        }
-    }
 }
 
 /// (username, stored WebDAV password) for a keychain session, shared by CLI and GUI: the
@@ -254,7 +197,7 @@ pub fn session_identity(
         session.webdav_password.clone()
     } else {
         log::info!(
-            "[vault] keychain session belongs to another WebDAV user; ignoring its password"
+            "[session] keychain session belongs to another WebDAV user; ignoring its password"
         );
         None
     };
@@ -304,32 +247,29 @@ pub fn remember(
     store: &dyn SecretStore,
     server_url: &str,
     username: Option<String>,
-    vault: &Vault,
     webdav_password: Option<String>,
 ) {
-    let mut mdk = vault.export_mdk();
     let session = StoredSession {
         server_url: server_url.to_string(),
         username,
-        mdk_hex: mdk.map(hex::encode),
         webdav_password,
     };
-    mdk.zeroize();
     log::info!(
-        "[vault] remembering session (encrypted={})",
-        vault.is_encrypted()
+        "[session] remembering session for {}",
+        redact_userinfo(server_url)
     );
     if let Err(e) = save_session(store, &session) {
-        log::warn!("[vault] could not save keychain session ({e:#}); it will not be remembered");
+        log::warn!("[session] could not save keychain session ({e:#}); it will not be remembered");
     }
 }
 
-/// Online check, then keychain session > prompts; saves the session after a prompted unlock.
+/// Online check, then keychain session > prompts; saves the session after a prompted sign-in.
 pub async fn open(
     cfg: &WaystoneConfig,
     username_override: Option<String>,
     store: &dyn SecretStore,
 ) -> Result<CliSession> {
+    require_user(cfg)?;
     ensure_online(&cfg.server_url).await?;
     open_with(cfg, username_override, store, &prompt_secret).await
 }
@@ -340,104 +280,186 @@ pub async fn open_with(
     store: &dyn SecretStore,
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<CliSession> {
-    let mut username = username_override.or_else(|| cfg.username.clone());
-    let (vault, password) = match keychain_vault(store, &cfg.server_url) {
-        Some((vault, s)) => {
-            let (user, stored) = session_identity(&s, username);
-            username = user;
+    let slug = require_user(cfg)?.slug.as_str();
+    let stored = load_session(store, &cfg.server_url);
+    let had_session = stored.is_some();
+    let (username, password) = webdav_login(cfg, stored, username_override, store, prompt)?;
+    let creds = if had_session {
+        let creds = actions::open_session(&cfg.server_url, Some(slug), username, password).await?;
+        log::info!("[session] CLI session opened from the keychain (user {slug})");
+        creds
+    } else {
+        let creds =
+            actions::sign_in(&cfg.server_url, Some(slug), username, password, store).await?;
+        log::info!("[session] CLI session opened after signing in (user {slug})");
+        creds
+    };
+    let blocking = Arc::clone(&creds.blocking_dav);
+    actions::drop_off_runtime(creds);
+    Ok(CliSession { blocking })
+}
+
+/// The WebDAV login for `cfg`'s server, without checking it: the keychain session's (`stored`)
+/// identity (`session_identity`) or the configured username, and its password
+/// (`resolve_webdav_password`, prompting when unknown). A password typed for a keychain session
+/// that had none is remembered.
+pub fn webdav_login(
+    cfg: &WaystoneConfig,
+    stored: Option<StoredSession>,
+    username_override: Option<String>,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(Option<String>, Option<String>)> {
+    let username = username_override.or_else(|| cfg.username.clone());
+    match stored {
+        Some(s) => {
+            let (username, stored) = session_identity(&s, username);
             let had_stored = stored.is_some();
-            let pw = resolve_webdav_password(username.as_deref(), stored, prompt)?;
-            if !had_stored && pw.is_some() {
-                remember(store, &cfg.server_url, username.clone(), &vault, pw.clone());
+            let password = resolve_webdav_password(username.as_deref(), stored, prompt)?;
+            if !had_stored && password.is_some() {
+                remember(store, &cfg.server_url, username.clone(), password.clone());
             }
-            (vault, pw)
+            Ok((username, password))
         }
         None => {
-            let pw = resolve_webdav_password(username.as_deref(), None, prompt)?;
-            let vault = unlock_from_server(&cfg.server_url, &username, &pw, false, || {
-                prompt("Passphrase: ")
-            })
-            .await?;
-            remember(store, &cfg.server_url, username.clone(), &vault, pw.clone());
-            (vault, pw)
+            let password = resolve_webdav_password(username.as_deref(), None, prompt)?;
+            Ok((username, password))
         }
-    };
-    let blocking = make_blocking_dav(&cfg.server_url, username, password).await?;
-    Ok(CliSession {
-        vault: Arc::new(vault),
-        blocking: Arc::new(blocking),
-    })
+    }
 }
 
-/// Fetches `/keys.json` once and opens it; `secret` (passphrase or recovery key) is asked
-/// only for an encrypted server. CLI + GUI.
-pub async fn unlock_from_server(
-    server_url: &str,
-    username: &Option<String>,
-    password: &Option<String>,
-    recovery: bool,
-    mut secret: impl FnMut() -> Result<String>,
-) -> Result<Vault> {
-    log::info!(
-        "[vault] unlock: fetching /keys.json from {}",
-        redact_userinfo(server_url)
-    );
-    let dav = WebDavClient::new(server_url, username.clone(), password.clone());
-    let keys = dav.get("/keys.json").await.inspect_err(|e| {
-        log::warn!("[vault] unlock: fetching /keys.json failed: {e:#}");
-    })?;
-    open_keys(keys, recovery, &mut secret)
+/// The configured server and its WebDAV login (`webdav_login` with the keychain session), for
+/// the user commands that talk to the server root.
+fn root_login<'a>(
+    cfg: &'a WaystoneConfig,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(&'a str, Option<String>, Option<String>)> {
+    let url = require_server(cfg)?;
+    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
+    Ok((url, username, password))
 }
 
-fn open_keys(
-    keys: Option<Vec<u8>>,
-    recovery: bool,
-    secret: &mut dyn FnMut() -> Result<String>,
-) -> Result<Vault> {
-    let keys = keys.context("no keys.json on server -- run `waystone init` first")?;
-    let opened = match crate::vault_ops::detect_mode(&keys)? {
-        KeysMode::Plain => Vault::open(&keys, None, recovery),
-        KeysMode::Encrypted => {
-            let mut s = secret()?;
-            let r = Vault::open(&keys, Some(&s), recovery);
-            s.zeroize();
-            r
-        }
+/// `waystone users`: the server's users, listed from its root.
+pub async fn list_users_with(
+    cfg: &WaystoneConfig,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<Vec<User>> {
+    let (url, username, password) = root_login(cfg, store, prompt)?;
+    actions::list_users(url, username, password).await
+}
+
+/// `waystone user <name>`: creates or joins `name` (the caller saves it in the config).
+pub async fn choose_user_with(
+    cfg: &WaystoneConfig,
+    name: &str,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<User> {
+    let (url, username, password) = root_login(cfg, store, prompt)?;
+    actions::choose_user(url, username, password, name).await
+}
+
+/// The lines of `waystone users`: `name (slug)`, the configured user marked with `*`.
+pub fn user_lines(users: &[User], current: Option<&User>) -> Vec<String> {
+    if users.is_empty() {
+        return vec!["No users yet.".to_string()];
+    }
+    users
+        .iter()
+        .map(|u| {
+            let mark = if current.is_some_and(|c| c.slug == u.slug) {
+                '*'
+            } else {
+                ' '
+            };
+            format!("{mark} {} ({})", u.name, u.slug)
+        })
+        .collect()
+}
+
+/// The user `waystone init` ends with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitUser {
+    /// `--user <name>`: created when new, joined when it exists.
+    Choose(String),
+    /// No `--user`: the configured user, on the same server.
+    Keep(User),
+}
+
+/// `waystone init`'s user, decided before any request: `--user`, else the one `cfg` keeps on
+/// `server` (`WaystoneConfig::user_for`); neither is an error.
+pub fn init_user(
+    cfg: &WaystoneConfig,
+    server: &str,
+    user_name: Option<String>,
+) -> Result<InitUser> {
+    if let Some(name) = user_name {
+        return Ok(InitUser::Choose(name));
+    }
+    let Some(kept) = cfg.user_for(server) else {
+        log::warn!("[user] init refused: no --user and none configured for this server");
+        anyhow::bail!("pick a user with --user <name> (created when new, joined when it exists)");
     };
-    let vault = opened.map_err(|e| {
-        log::warn!("[vault] unlock failed (recovery={recovery}): {e}");
-        anyhow::Error::from(e)
-    })?;
-    log::info!(
-        "[vault] unlocked (recovery={recovery}, encrypted={})",
-        vault.is_encrypted()
-    );
-    Ok(vault)
+    log::info!("[user] init keeps user {} ({})", kept.name, kept.slug);
+    Ok(InitUser::Keep(kept))
+}
+
+/// `waystone init`: checks the login on `server` (remembering it), then creates or joins the
+/// user (`init_user`). Returns the config to save and its user.
+pub async fn init_with(
+    mut cfg: WaystoneConfig,
+    server: &str,
+    username: Option<String>,
+    user: InitUser,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(WaystoneConfig, User)> {
+    let password = resolve_webdav_password(username.as_deref(), None, prompt)?;
+    let creds = actions::setup(
+        server,
+        username.as_deref().unwrap_or_default(),
+        password.clone().unwrap_or_default(),
+        store,
+    )
+    .await
+    .inspect_err(|e| log::warn!("[session] cli init failed: {e:#}"))?;
+    actions::drop_off_runtime(creds);
+    cfg.server_url = server.to_string();
+    cfg.username = username.clone();
+    let user = match user {
+        InitUser::Choose(name) => actions::choose_user(server, username, password, &name).await?,
+        InitUser::Keep(kept) => kept,
+    };
+    cfg.user = Some(user.clone());
+    Ok((cfg, user))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::is_no_user;
+    use crate::config::tests::user;
     use crate::keychain::MemoryStore;
-    use waystone_core::crypto::PLAIN_KEYS_JSON;
+    use crate::webdav::WebDavClient;
 
     fn cfg(url: &str) -> WaystoneConfig {
         WaystoneConfig {
             server_url: url.into(),
+            user: Some(user("kevin", "Kevin")),
             ..Default::default()
         }
     }
 
     fn seed(store: &MemoryStore, url: &str) {
-        let vault = Vault::init("pw").unwrap().0;
-        remember(store, url, None, &vault, None);
+        remember(store, url, None, None);
     }
 
     fn stored(username: Option<&str>, password: Option<&str>) -> StoredSession {
         StoredSession {
             server_url: "http://a".into(),
             username: username.map(String::from),
-            mdk_hex: None,
             webdav_password: password.map(String::from),
         }
     }
@@ -482,34 +504,6 @@ mod tests {
         tokio::task::spawn_blocking(move || drop(s)).await.unwrap();
     }
 
-    #[test]
-    fn keychain_vault_of_plain_session_is_unencrypted() {
-        let store = MemoryStore::default();
-        remember(
-            &store,
-            "http://a",
-            Some("bob".into()),
-            &Vault::plain(),
-            Some("dav".into()),
-        );
-        let (vault, s) = keychain_vault(&store, "http://a").expect("plain session restores");
-        assert!(!vault.is_encrypted());
-        assert_eq!(s.webdav_password.as_deref(), Some("dav"));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn plain_session_for_same_server_never_prompts() {
-        let store = MemoryStore::default();
-        remember(&store, "http://127.0.0.1:1", None, &Vault::plain(), None);
-        let s = open_with(&cfg("http://127.0.0.1:1"), None, &store, &|_| {
-            panic!("must not prompt")
-        })
-        .await
-        .unwrap();
-        assert!(!s.vault.is_encrypted());
-        tokio::task::spawn_blocking(move || drop(s)).await.unwrap();
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn session_for_other_server_falls_back_to_prompt() {
         let store = MemoryStore::default();
@@ -529,14 +523,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn prompted_webdav_password_is_remembered_for_next_run() {
         let store = MemoryStore::default();
-        let vault = Vault::init("pw").unwrap().0;
-        remember(
-            &store,
-            "http://127.0.0.1:1",
-            Some("bob".into()),
-            &vault,
-            None,
-        );
+        remember(&store, "http://127.0.0.1:1", Some("bob".into()), None);
         let c = WaystoneConfig {
             username: Some("bob".into()),
             ..cfg("http://127.0.0.1:1")
@@ -547,39 +534,6 @@ mod tests {
         tokio::task::spawn_blocking(move || drop(s)).await.unwrap();
         let stored = load_session(&store, "http://127.0.0.1:1").unwrap();
         assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
-    }
-
-    #[test]
-    fn open_keys_on_plain_server_never_asks_for_a_secret() {
-        let vault = open_keys(Some(PLAIN_KEYS_JSON.to_vec()), false, &mut || {
-            panic!("must not ask for a secret")
-        })
-        .unwrap();
-        assert!(!vault.is_encrypted());
-    }
-
-    #[test]
-    fn open_keys_on_encrypted_server_asks_exactly_once() {
-        let keys = Vault::init("pw").unwrap().0.keys_json().unwrap();
-        let mut calls = 0;
-        let vault = open_keys(Some(keys), false, &mut || {
-            calls += 1;
-            Ok("pw".into())
-        })
-        .unwrap();
-        assert_eq!(calls, 1);
-        assert!(vault.is_encrypted());
-    }
-
-    #[test]
-    fn open_keys_without_keys_json_says_run_init() {
-        let err = open_keys(None, false, &mut || panic!("no secret"))
-            .err()
-            .unwrap();
-        assert!(
-            err.to_string().contains("run `waystone init` first"),
-            "{err}"
-        );
     }
 
     fn lookup(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
@@ -644,37 +598,6 @@ mod tests {
         assert!(secret_from(&lookup(&[]), "S").unwrap().is_none());
     }
 
-    fn vault_secret(vars: &[(&str, &str)]) -> Result<Option<(String, bool)>> {
-        headless_vault_secret_from(&lookup(vars)).map(|o| o.map(|(s, r)| (s.to_string(), r)))
-    }
-
-    #[test]
-    fn headless_vault_secret_is_the_passphrase_or_the_recovery_key() {
-        assert_eq!(
-            vault_secret(&[("WAYSTONE_PASSPHRASE", "pp")]).unwrap(),
-            Some(("pp".into(), false))
-        );
-        assert_eq!(
-            vault_secret(&[("WAYSTONE_RECOVERY_KEY", "rk")]).unwrap(),
-            Some(("rk".into(), true))
-        );
-        assert_eq!(vault_secret(&[]).unwrap(), None);
-    }
-
-    #[test]
-    fn headless_vault_secret_refuses_both() {
-        let err = vault_secret(&[
-            ("WAYSTONE_PASSPHRASE", "pp"),
-            ("WAYSTONE_RECOVERY_KEY", "rk"),
-        ])
-        .unwrap_err()
-        .to_string();
-        assert_eq!(
-            err,
-            "set WAYSTONE_PASSPHRASE or WAYSTONE_RECOVERY_KEY, not both"
-        );
-    }
-
     #[tokio::test]
     async fn open_headless_without_a_server_says_run_init() {
         let store = MemoryStore::default();
@@ -696,46 +619,70 @@ mod tests {
 
     #[test]
     fn server_errors_and_rate_limits_are_transient_credential_refusals_are_not() {
-        let unlock_error = |m: &str| anyhow::anyhow!(m.to_string()).context("unlocking the vault");
+        let sign_in_error =
+            |m: &str| anyhow::anyhow!(m.to_string()).context("signing in to the server");
         for transient in [
-            "GET /keys.json returned 502 Bad Gateway",
-            "GET /keys.json returned 503 Service Unavailable",
-            "GET /keys.json returned 429 Too Many Requests",
-            "GET /keys.json returned 408 Request Timeout",
+            "PROPFIND / returned 502 Bad Gateway",
+            "PROPFIND / returned 503 Service Unavailable",
+            "PROPFIND / returned 429 Too Many Requests",
+            "PROPFIND / returned 408 Request Timeout",
         ] {
-            assert!(is_transient(&unlock_error(transient)), "{transient}");
+            assert!(is_transient(&sign_in_error(transient)), "{transient}");
         }
         for fatal in [
-            "GET /keys.json returned 401 Unauthorized",
-            "GET /keys.json returned 403 Forbidden",
-            "no keys.json on server -- run `waystone init` first",
-            vault_ops::PASSPHRASE_REQUIRED,
-            "wrong passphrase",
+            "PROPFIND / returned 401 Unauthorized",
+            "PROPFIND / returned 403 Forbidden",
         ] {
-            assert!(!is_transient(&unlock_error(fatal)), "{fatal}");
+            assert!(!is_transient(&sign_in_error(fatal)), "{fatal}");
         }
     }
 
     #[tokio::test]
     async fn an_unanswered_connection_is_transient() {
         let dav = WebDavClient::new("http://127.0.0.1:1", None, None);
-        let err = dav.get("/keys.json").await.unwrap_err();
+        let err = dav.propfind("/").await.unwrap_err();
         assert!(is_transient(&err), "{err:#}");
     }
 
+    /// Request lines (`PROPFIND / HTTP/1.1`) a stub server received.
+    type RequestLog = Arc<std::sync::Mutex<Vec<String>>>;
+
     /// A server answering every request with `status` and `body`; returns its URL.
     fn stub_server(status: &'static str, body: Vec<u8>) -> String {
+        logged_stub_server(status, body).0
+    }
+
+    /// `stub_server` that also records each request line.
+    fn logged_stub_server(status: &'static str, body: Vec<u8>) -> (String, RequestLog) {
+        routed_stub_server(move |_| (status, body.clone()))
+    }
+
+    /// A server answering each request with what `route` gives for its request line
+    /// (`GET /users/kevin/user.json HTTP/1.1`); records the request lines.
+    fn routed_stub_server(
+        route: impl Fn(&str) -> (&'static str, Vec<u8>) + Send + 'static,
+    ) -> (String, RequestLog) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let log = RequestLog::default();
+        let requests = Arc::clone(&log);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
                 let mut request = [0u8; 8192];
                 // The reachability probe connects and closes without a request.
-                if !matches!(stream.read(&mut request), Ok(n) if n > 0) {
-                    continue;
-                }
+                let n = match stream.read(&mut request) {
+                    Ok(n) if n > 0 => n,
+                    _ => continue,
+                };
+                let text = String::from_utf8_lossy(&request[..n]);
+                let line = text.lines().next().unwrap_or_default().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(line.clone());
+                let (status, body) = route(&line);
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
@@ -744,13 +691,17 @@ mod tests {
                 let _ = stream.write_all(&body);
             }
         });
-        url
+        (url, log)
     }
 
-    fn encrypted_server() -> String {
-        let keys = Vault::init("pw").unwrap().0.keys_json().unwrap();
-        stub_server("200 OK", keys)
+    fn requests(log: &RequestLog) -> Vec<String> {
+        log.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
+
+    const EMPTY_MULTISTATUS: &[u8] =
+        br#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"></D:multistatus>"#;
 
     async fn headless(cfg: &WaystoneConfig, vars: &[(&str, &str)]) -> Result<Option<SessionCreds>> {
         open_headless_with(cfg, &MemoryStore::default(), &lookup(vars)).await
@@ -764,37 +715,112 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn open_headless_unlocks_an_encrypted_server_with_the_passphrase() {
-        let url = encrypted_server();
-        let creds = headless(&cfg(&url), &[(PASSPHRASE_VAR, "pw")])
+    async fn open_headless_signs_in_with_the_webdav_password_only() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let config = WaystoneConfig {
+            username: Some("bob".into()),
+            ..cfg(&url)
+        };
+        let creds = headless(&config, &[("WAYSTONE_WEBDAV_PASSWORD", "dav-pw")])
             .await
             .unwrap()
-            .expect("unlocked");
-        assert!(creds.vault.is_encrypted());
+            .expect("signed in");
         tokio::task::spawn_blocking(move || drop(creds))
             .await
             .unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("PROPFIND / ")),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|r| r.contains("keys.json")), "{seen:?}");
     }
 
     #[tokio::test]
-    async fn open_headless_on_an_encrypted_server_without_a_secret_is_fatal() {
-        let url = encrypted_server();
-        assert_eq!(
-            fatal(headless(&cfg(&url), &[]).await),
-            "the server is encrypted: set WAYSTONE_PASSPHRASE(_FILE) or WAYSTONE_RECOVERY_KEY(_FILE)"
+    async fn setup_checks_the_login_without_keys_json_and_remembers_the_session() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        let creds = actions::setup(&url, "bob", "dav-pw".into(), &store)
+            .await
+            .expect("set up");
+        tokio::task::spawn_blocking(move || drop(creds))
+            .await
+            .unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("PROPFIND / ")),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|r| r.contains("keys.json")), "{seen:?}");
+        assert!(!seen.iter().any(|r| r.starts_with("PUT ")), "{seen:?}");
+        let stored = load_session(&store, &url).expect("remembered");
+        assert_eq!(stored.username.as_deref(), Some("bob"));
+        assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
+    }
+
+    #[tokio::test]
+    async fn setup_with_a_refused_login_fails_and_remembers_nothing() {
+        let url = stub_server("401 Unauthorized", Vec::new());
+        let store = MemoryStore::default();
+        let err = match actions::setup(&url, "bob", "wrong".into(), &store).await {
+            Ok(_) => panic!("expected the login to be refused"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(err.starts_with("PROPFIND / returned 401"), "{err}");
+        assert!(load_session(&store, &url).is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_in_checks_the_login_without_keys_json() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        let creds = actions::sign_in(&url, None, None, None, &store)
+            .await
+            .expect("signed in");
+        tokio::task::spawn_blocking(move || drop(creds))
+            .await
+            .unwrap();
+        let seen = requests(&log);
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert!(seen[0].starts_with("PROPFIND / "), "{seen:?}");
+        assert!(load_session(&store, &url).is_some());
+    }
+
+    #[tokio::test]
+    async fn open_headless_with_a_refused_login_is_fatal() {
+        let url = stub_server("401 Unauthorized", Vec::new());
+        let err = fatal(headless(&cfg(&url), &[]).await);
+        assert!(
+            err.starts_with("signing in to the server: PROPFIND / returned 401"),
+            "{err}"
         );
     }
 
-    #[tokio::test]
-    async fn open_headless_with_a_wrong_passphrase_is_fatal() {
-        let url = encrypted_server();
-        let err = fatal(headless(&cfg(&url), &[(PASSPHRASE_VAR, "nope")]).await);
-        assert!(err.starts_with("unlocking the vault: "), "{err}");
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_with_without_a_keychain_session_checks_the_login_and_remembers_it() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        let c = WaystoneConfig {
+            username: Some("bob".into()),
+            ..cfg(&url)
+        };
+        let s = open_with(&c, None, &store, &|_| Ok("dav-pw".into()))
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || drop(s)).await.unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("PROPFIND / ")),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|r| r.contains("keys.json")), "{seen:?}");
+        let stored = load_session(&store, &url).expect("remembered");
+        assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
     }
 
     #[tokio::test]
     async fn open_headless_for_a_webdav_user_without_a_password_is_fatal() {
-        let url = stub_server("200 OK", PLAIN_KEYS_JSON.to_vec());
+        let url = stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
         let config = WaystoneConfig {
             username: Some("bob".into()),
             ..cfg(&url)
@@ -807,7 +833,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_headless_with_an_unreadable_webdav_password_file_names_it() {
-        let url = stub_server("200 OK", PLAIN_KEYS_JSON.to_vec());
+        let url = stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
         let config = WaystoneConfig {
             username: Some("bob".into()),
             ..cfg(&url)
@@ -828,8 +854,283 @@ mod tests {
     #[tokio::test]
     async fn open_headless_retries_a_failing_server() {
         let url = stub_server("503 Service Unavailable", Vec::new());
-        let opened = headless(&cfg(&url), &[(PASSPHRASE_VAR, "pw")]).await;
+        let opened = headless(&cfg(&url), &[]).await;
         assert!(matches!(opened, Ok(None)), "retried, not fatal");
+    }
+
+    #[tokio::test]
+    async fn sign_in_for_a_user_checks_the_root_and_syncs_under_its_space() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        let creds = actions::sign_in(&url, Some("kevin"), None, None, &store)
+            .await
+            .expect("signed in");
+        creds.dav.get("probe.json").await.unwrap();
+        let blocking = Arc::clone(&creds.blocking_dav);
+        tokio::task::spawn_blocking(move || {
+            waystone_sync::WebDav::get(blocking.as_ref(), "blocking.json").unwrap();
+            drop(blocking);
+            drop(creds);
+        })
+        .await
+        .unwrap();
+        let seen = requests(&log);
+        assert!(seen[0].starts_with("PROPFIND / "), "{seen:?}");
+        assert!(
+            seen.iter().any(|r| r.starts_with("MKCOL /users/kevin ")),
+            "the user space is ensured: {seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("GET /users/kevin/probe.json ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("GET /users/kevin/blocking.json ")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn session_base_url_is_the_user_space_or_the_root() {
+        assert_eq!(
+            actions::session_base_url("http://nas/dav/", Some("kevin")),
+            "http://nas/dav/users/kevin"
+        );
+        assert_eq!(
+            actions::session_base_url("http://nas/dav", None),
+            "http://nas/dav"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_with_without_a_user_fails_with_no_user() {
+        let store = MemoryStore::default();
+        seed(&store, "http://127.0.0.1:1");
+        let c = WaystoneConfig {
+            user: None,
+            ..cfg("http://127.0.0.1:1")
+        };
+        let err = match open_with(&c, None, &store, &|_| panic!("must not prompt")).await {
+            Ok(_) => panic!("expected NO_USER"),
+            Err(e) => e,
+        };
+        assert!(is_no_user(&err), "{err:#}");
+        assert!(err.to_string().contains("pick a user first"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn open_headless_without_a_user_is_fatal_with_no_user() {
+        let url = stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let c = WaystoneConfig {
+            user: None,
+            ..cfg(&url)
+        };
+        let err = match headless(&c, &[]).await {
+            Err(e) => e,
+            Ok(s) => panic!("expected NO_USER, got a session: {}", s.is_some()),
+        };
+        assert!(is_no_user(&err), "{err:#}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_with_a_keychain_session_syncs_under_the_user_space() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let s = open_with(&cfg(&url), None, &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || {
+            waystone_sync::WebDav::get(s.blocking.as_ref(), "x.json").unwrap();
+            drop(s);
+        })
+        .await
+        .unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("MKCOL /users/kevin ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("GET /users/kevin/x.json ")),
+            "{seen:?}"
+        );
+    }
+
+    fn users_server() -> (String, RequestLog) {
+        routed_stub_server(|line| {
+            let body = |s: &str| s.as_bytes().to_vec();
+            if line.starts_with("PROPFIND /users ") {
+                (
+                    "207 Multi-Status",
+                    body(
+                        r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/users/</D:href></D:response><D:response><D:href>/users/kevin/</D:href></D:response><D:response><D:href>/users/bob/</D:href></D:response></D:multistatus>"#,
+                    ),
+                )
+            } else if line.starts_with("GET /users/kevin/user.json ") {
+                ("200 OK", body(r#"{"name":"Kevin"}"#))
+            } else if line.starts_with("GET /users/bob/user.json ") {
+                ("200 OK", body(r#"{"name":"Bob"}"#))
+            } else if line.starts_with("GET ") {
+                ("404 Not Found", Vec::new())
+            } else if line.starts_with("PUT ") || line.starts_with("MKCOL ") {
+                ("201 Created", Vec::new())
+            } else {
+                ("207 Multi-Status", EMPTY_MULTISTATUS.to_vec())
+            }
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn users_lists_the_server_users_from_its_root() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let users = list_users_with(&cfg(&url), &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        assert_eq!(users, vec![user("bob", "Bob"), user("kevin", "Kevin")]);
+        assert!(
+            requests(&log)
+                .iter()
+                .any(|r| r.starts_with("PROPFIND /users ")),
+            "listed at the root"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_lists_and_chooses_users_at_the_root_then_moves_to_the_chosen_space() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        let creds = actions::sign_in(&url, None, Some("alice".into()), Some("pw".into()), &store)
+            .await
+            .unwrap();
+        let users = actions::list_users_in(&creds, &url).await.unwrap();
+        assert_eq!(users, vec![user("bob", "Bob"), user("kevin", "Kevin")]);
+        let chosen = actions::choose_user_in(&creds, &url, "bob").await.unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        let moved = actions::rebase_creds(&creds, &url, Some("bob"))
+            .await
+            .unwrap();
+        moved.dav.get("x.json").await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            drop(creds);
+            drop(moved);
+        })
+        .await
+        .unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("GET /users/bob/x.json ")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn user_lines_mark_the_current_user() {
+        let current = user("kevin", "Kevin");
+        assert_eq!(
+            user_lines(
+                &[user("bob", "Bob"), user("kevin", "Kevin")],
+                Some(&current)
+            ),
+            vec!["  Bob (bob)".to_string(), "* Kevin (kevin)".to_string()]
+        );
+        assert_eq!(user_lines(&[], None), vec!["No users yet.".to_string()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn user_creates_a_new_user_with_its_user_json() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let chosen = choose_user_with(&cfg(&url), "Eve", &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        assert_eq!(chosen, user("Eve", "Eve"));
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("MKCOL /users/Eve ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("PUT /users/Eve/user.json ")),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn user_joins_an_existing_user() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let chosen = choose_user_with(&cfg(&url), "bob", &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        assert!(!requests(&log).iter().any(|r| r.starts_with("PUT ")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn init_with_a_user_signs_in_and_saves_server_login_and_user() {
+        let (url, _log) = users_server();
+        let store = MemoryStore::default();
+        let start = WaystoneConfig::default();
+        let (next, chosen) = init_with(
+            start,
+            &url,
+            Some("alice".into()),
+            InitUser::Choose("bob".into()),
+            &store,
+            &|_| Ok("dav-pw".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        assert_eq!(next.server_url, url);
+        assert_eq!(next.username.as_deref(), Some("alice"));
+        assert_eq!(next.user, Some(user("bob", "Bob")));
+        let stored = load_session(&store, &url).expect("remembered");
+        assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
+    }
+
+    #[test]
+    fn init_user_is_the_named_one_else_the_one_configured_for_that_server() {
+        let named = init_user(&WaystoneConfig::default(), "http://a", Some("Eve".into())).unwrap();
+        assert_eq!(named, InitUser::Choose("Eve".into()));
+        let kept = init_user(&cfg("http://a"), "http://a", None).unwrap();
+        assert_eq!(kept, InitUser::Keep(user("kevin", "Kevin")));
+        for (c, server) in [
+            (WaystoneConfig::default(), "http://a"),
+            (cfg("http://a"), "http://b"),
+        ] {
+            let err = init_user(&c, server, None).unwrap_err().to_string();
+            assert!(err.contains("--user"), "{err}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn init_without_a_user_keeps_the_configured_one() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        let kept = init_user(&cfg(&url), &url, None).unwrap();
+        let (next, chosen) = init_with(cfg(&url), &url, None, kept, &store, &|_| {
+            panic!("must not prompt")
+        })
+        .await
+        .unwrap();
+        assert_eq!(chosen, user("kevin", "Kevin"));
+        assert_eq!(next.user, Some(user("kevin", "Kevin")));
+        assert!(
+            !requests(&log)
+                .iter()
+                .any(|r| r.starts_with("PUT ") || r.contains("/users")),
+            "a kept user is neither created nor listed"
+        );
     }
 
     #[test]

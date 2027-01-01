@@ -968,7 +968,7 @@ mod tests {
 
         async fn session(&self) -> anyhow::Result<Option<Self::Session>> {
             if self.fatal {
-                anyhow::bail!("wrong passphrase");
+                anyhow::bail!("wrong WebDAV password");
             }
             Ok(None)
         }
@@ -1038,6 +1038,6 @@ mod tests {
             .await
             .expect("returned in time")
             .unwrap_err();
-        assert_eq!(err.to_string(), "wrong passphrase");
+        assert_eq!(err.to_string(), "wrong WebDAV password");
     }
 }

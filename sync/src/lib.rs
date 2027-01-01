@@ -3,37 +3,33 @@ pub mod orchestration;
 pub mod remote_only;
 pub mod testing;
 pub mod title_index;
+pub mod users;
 
 use std::fmt;
 
 #[derive(Debug)]
 pub enum SyncError {
     WebDav(String),
-    Crypto(waystone_core::crypto::CryptoError),
     Packaging(waystone_core::packaging::PackagingError),
     Json(serde_json::Error),
     BlobNotFound(String),
+    /// An argument the server is never asked about (e.g. a blank user name).
+    Invalid(String),
 }
 
 impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WebDav(msg) => write!(f, "webdav error: {msg}"),
-            Self::Crypto(e) => write!(f, "crypto error: {e}"),
             Self::Packaging(e) => write!(f, "packaging error: {e}"),
             Self::Json(e) => write!(f, "json error: {e}"),
             Self::BlobNotFound(path) => write!(f, "blob not found: {path}"),
+            Self::Invalid(msg) => write!(f, "invalid: {msg}"),
         }
     }
 }
 
 impl std::error::Error for SyncError {}
-
-impl From<waystone_core::crypto::CryptoError> for SyncError {
-    fn from(e: waystone_core::crypto::CryptoError) -> Self {
-        Self::Crypto(e)
-    }
-}
 
 impl From<waystone_core::packaging::PackagingError> for SyncError {
     fn from(e: waystone_core::packaging::PackagingError) -> Self {

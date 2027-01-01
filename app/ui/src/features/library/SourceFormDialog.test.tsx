@@ -375,4 +375,83 @@ describe("SourceFormDialog", () => {
     expect(within(dialog).queryByText("Found on this PC")).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Choose emulator app…" })).not.toBeInTheDocument();
   });
+
+  describe("Lichii profile", () => {
+    const lichiiCatalog: SourceCatalog = {
+      ...catalog,
+      adapters: [
+        ...catalog.adapters,
+        { id: "lichii", label: "Lichii", needsSystem: false, fixedSystem: "switch", usesPresets: false, systems: ["switch"] },
+      ],
+    };
+    const lichii = (profile: string | null = null) =>
+      target({ id: 2, name: "Lichii", path: "/lichii", adapter: "lichii", system: "switch", preset: null, saveDir: null, profile });
+    const KEVIN = { id: "11".repeat(16), name: "Kevin" };
+    const GUEST = { id: "42".repeat(16), name: "Guest" };
+
+    async function renderEdit(profile: string | null = null) {
+      mockApi.sourceCatalog.mockResolvedValue(lichiiCatalog);
+      renderWithClient(<SourceFormDialog open target={lichii(profile)} onOpenChange={() => {}} />);
+      return screen.findByRole("dialog");
+    }
+
+    it("offers the profiles when the folder holds several, the first by default", async () => {
+      const user = userEvent.setup();
+      mockApi.lichiiProfiles.mockResolvedValue([KEVIN, GUEST]);
+      const dialog = await renderEdit();
+
+      const select = await within(dialog).findByRole("combobox", { name: "Profile" });
+      expect(select).toHaveTextContent("Kevin");
+      expect(mockApi.lichiiProfiles).toHaveBeenCalledWith("/lichii");
+      await user.click(select);
+      await user.click(await screen.findByRole("option", { name: "Guest" }));
+      await user.click(within(dialog).getByRole("button", { name: "Save source" }));
+
+      await waitFor(() =>
+        expect(mockApi.upsertTarget).toHaveBeenCalledWith(2, expect.objectContaining({ adapter: "lichii", profile: GUEST.id })),
+      );
+    });
+
+    it("keeps the stored profile selected", async () => {
+      mockApi.lichiiProfiles.mockResolvedValue([KEVIN, GUEST]);
+      const dialog = await renderEdit(GUEST.id);
+
+      expect(await within(dialog).findByRole("combobox", { name: "Profile" })).toHaveTextContent("Guest");
+    });
+
+    it("keeps Save disabled while the folder's profiles are read", async () => {
+      let answer: (profiles: (typeof KEVIN)[]) => void = () => {};
+      mockApi.lichiiProfiles.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const dialog = await renderEdit(GUEST.id);
+
+      await waitFor(() => expect(mockApi.lichiiProfiles).toHaveBeenCalled());
+      expect(within(dialog).getByRole("button", { name: "Save source" })).toBeDisabled();
+      answer([KEVIN, GUEST]);
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save source" })).toBeEnabled());
+    });
+
+    it("shows no profile select for a single profile", async () => {
+      const user = userEvent.setup();
+      mockApi.lichiiProfiles.mockResolvedValue([KEVIN]);
+      const dialog = await renderEdit();
+
+      await waitFor(() => expect(mockApi.lichiiProfiles).toHaveBeenCalled());
+      const save = within(dialog).getByRole("button", { name: "Save source" });
+      await waitFor(() => expect(save).toBeEnabled());
+      expect(within(dialog).queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+      await user.click(save);
+      await waitFor(() =>
+        expect(mockApi.upsertTarget).toHaveBeenCalledWith(2, expect.objectContaining({ profile: null })),
+      );
+    });
+
+    it("never asks for profiles of another adapter", async () => {
+      renderWithClient(<SourceFormDialog open target={target()} onOpenChange={() => {}} />);
+      const dialog = await screen.findByRole("dialog");
+
+      await within(dialog).findByRole("button", { name: "Save source" });
+      expect(mockApi.lichiiProfiles).not.toHaveBeenCalled();
+      expect(within(dialog).queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+    });
+  });
 });

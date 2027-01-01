@@ -1,6 +1,9 @@
 #pragma once
 #include <borealis.hpp>
+#include <atomic>
 #include <string>
+#include <thread>
+#include <vector>
 #include "deferred_refresh_pump.h"
 #include "session.h"
 #include "update_flow.h"
@@ -26,7 +29,11 @@ class SettingsPane : public brls::Box {
     void toggle_policy();
     void toggle_backup();
     void save_settings();
-    // Workers borrow the vault (History also reads the Session's WebDAV strings): no logout
+    void switch_account();
+    // Lists the server's users on a worker, then opens the (cancellable) user picker.
+    void change_waystone_user();
+    void poll_users_worker();
+    // Workers borrow the session (History also reads the Session's WebDAV strings): no logout
     // or credential edit while one runs. Logs + toasts the refusal.
     bool refuse_while_busy(const char* what) const;
     void request_logout();
@@ -35,6 +42,8 @@ class SettingsPane : public brls::Box {
     Session* session_;
 
     MenuList* list_         = nullptr;
+    MenuRow*  account_row_  = nullptr;
+    MenuRow*  wsuser_row_   = nullptr;
     MenuRow*  server_row_   = nullptr;
     MenuRow*  user_row_     = nullptr;
     MenuRow*  password_row_ = nullptr;
@@ -45,7 +54,14 @@ class SettingsPane : public brls::Box {
 
     bool logout_pending_ = false;
 
+    // "Waystone user" listing worker (borrows the session's strings; joined in the destructor).
+    std::thread            users_worker_;
+    std::atomic<bool>      users_done_{false};
+    bool                   users_busy_ = false;  // main thread only
+    bool                   users_ok_   = false;
+    std::vector<WsUser>    users_;
+
     UpdateFlow update_;  // status sink = update_row_ detail
 
-    DeferredRefreshPump pump_{[this] { do_logout(); }, [this] { update_.tick(); }};
+    DeferredRefreshPump pump_{[this] { do_logout(); }, [this] { update_.tick(); poll_users_worker(); }};
 };

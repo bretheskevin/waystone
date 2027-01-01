@@ -68,7 +68,7 @@ Refused, with the line to write:
 - The self-update flow (Settings, update section): `Pas de vidéo : the updater needs a signed
   release on GitHub; the debug build has no update feed to reach` (UNVERIFIED: a local
   `latest.json` served next to dufs might work; not tried).
-- Native dialogs (the folder picker behind **Browse**, the recovery-key **Save to file** dialog):
+- Native dialogs (the folder picker behind **Browse**):
   not drivable through WebDriver; film the typed path instead (the Folder fields accept typing) and
   say so in the caption.
 
@@ -102,9 +102,9 @@ server URL is the run's `ctx.davUrl`, a sub-path of dufs (`http://127.0.0.1:<por
 by record.sh with MKCOL), like a real server.
 
 Session: there is no secret service on this VM, so the keychain write only logs a warning and the
-session lives in memory. An app started on an already set-up config opens on **Unlock** ("Unlock
-Waystone", the server URL, a "WebDAV password" field): fill `proof` and submit
-(`ctx.devices.unlockMain(rec)`), proven on the rehearsal.
+session lives in memory. An app started on an already set-up config opens on **Sign in** ("Sign in",
+the server host, a "WebDAV password" field): fill `proof` and submit
+(`ctx.devices.signInMain(rec)`), proven on the rehearsal.
 
 ## 5. Test data and reaching each state
 
@@ -122,7 +122,7 @@ fake devices).
 - **First run (setup wizard)**: the default: the run's HOME has no config.
 - **Already set up**: set up in the GUI on camera (library-sync does), or in `before(ctx)`:
   `ctx.devices.configure(ctx, 'main', { saves })` (`waystone init` through the CLI, then the
-  source written into `config.json`). The app then opens on Unlock: `ctx.devices.unlockMain(rec)`.
+  source written into `config.json`). The app then opens on Sign in: `ctx.devices.signInMain(rec)`.
 - **Push needed / Pull needed / Conflict, all at once** (`kit/devices.mjs`, proven on the rehearsal:
   Celeste "Pull needed", Hades "Conflict" with "Conflicts 1" in the nav, Hollow Knight "Push
   needed"):
@@ -141,8 +141,8 @@ fake devices).
 
 - Window 1280x800 (`app/tauri.conf.json`), maximized by openbox in the 1280x800 screen: its title
   bar ("Waystone") takes ~22 px at the top, the webview gets the rest.
-- Screens: Setup (`features/setup/SetupWizard.tsx`: "Connect your server" → "Encryption" →
-  "You're connected" or "Save your recovery key"), Unlock, then the main layout with a left nav
+- Screens: Setup (`features/setup/SetupWizard.tsx`: one step, "Connect your server", button
+  **Connect**), Sign in (`features/signin/SignInScreen.tsx`, WebDAV password only), then the main layout with a left nav
   (Library, Conflicts, History, Snapshots, Settings) and the sync strip at the bottom.
 - Library (`features/library/`): header "Add source", **Sync all** split button (menu: Sync all,
   Push all, Pull all); source chips; the grid of `[data-tile]` buttons (name span, status span); the

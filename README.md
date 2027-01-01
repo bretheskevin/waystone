@@ -2,8 +2,7 @@
 
 Cross-platform game-save sync tool. Back up and share saves across Nintendo
 Switch, Android, and 3DS — spanning emulator saves (mGBA, TWiLight++) and
-native installed-game saves. Self-hosted backend, mandatory client-side E2EE,
-open source.
+native installed-game saves. Self-hosted WebDAV backend, open source.
 
 ## Platform & source matrix
 
@@ -48,7 +47,7 @@ Other notes:
 
 - The app updates itself: Settings > Check for updates. Updates are signed, and the app
   refuses one whose signature does not match.
-- The vault session is kept in the OS keychain. On Linux this needs a Secret Service provider
+- The WebDAV login is kept in the OS keychain. On Linux this needs a Secret Service provider
   (GNOME Keyring or KWallet); without one the app prompts on every run.
 - Logs: `waystone.log` (rotated at 256 KiB) in the Waystone config directory.
 
@@ -65,6 +64,17 @@ window, with arguments it runs the command in the terminal (`waystone push …`,
 On a headless Linux server the `.deb` still installs the webview libraries, even though the
 CLI never opens a window.
 
+#### Server and user
+
+Several people can share one server: each has a Waystone user (a folder `users/<slug>/` on the
+server), and an install syncs one of them. They share the WebDAV login.
+
+```sh
+waystone init --server https://saves.example.com --username dav --user Kévin  # creates or joins Kévin
+waystone users                                       # the server's users, "*" marks this install's
+waystone user Alice                                  # switch to Alice (creates her if needed)
+```
+
 #### Sources
 
 The folders Waystone syncs live in `config.json`, shared with the app:
@@ -76,7 +86,8 @@ waystone source list                                  # "#<id>  name  adapter  s
 waystone source remove Lichii                         # by name or by number
 ```
 
-`add` also takes `--system`, `--name`, `--preset` and `--save-dir`.
+`add` also takes `--system`, `--name`, `--preset`, `--save-dir` and, for a Lichii source,
+`--lichii-profile <name>` (default: Lichii's first profile).
 
 #### Automatic sync on a server: `waystone watch`
 
@@ -92,8 +103,6 @@ Nobody types anything, so the secrets come from the environment. Each variable a
 | Variable | Use |
 |---|---|
 | `WAYSTONE_WEBDAV_PASSWORD` | the WebDAV password, when the config has a username (every command reads it) |
-| `WAYSTONE_PASSPHRASE` | the passphrase of an encrypted server |
-| `WAYSTONE_RECOVERY_KEY` | or its recovery key (not both) |
 | `WAYSTONE_NO_KEYCHAIN=1` | same as `--no-keychain`: never touch the OS keychain |
 
 Without `--no-keychain`, a session already in the keychain is used first. On a server, pass
@@ -101,7 +110,7 @@ Without `--no-keychain`, a session already in the keychain is used first. On a s
 
 Exit codes: 0 once stopped (SIGINT or SIGTERM stop it after the save being synced; a second
 signal exits at once with 130), 1 when it cannot go on without help: no server configured, a
-missing or wrong passphrase, a WebDAV user without a password, an unreadable or empty `_FILE`.
+wrong WebDAV password, a WebDAV user without a password, an unreadable or empty `_FILE`.
 An unreachable or failing server (no answer, HTTP 408, 429 or 5xx) is not an error: watch
 retries, waiting longer each time (up to 10 minutes).
 
@@ -117,8 +126,8 @@ Description=Waystone automatic save sync
 
 [Service]
 ExecStart=/usr/bin/waystone watch --no-keychain
-LoadCredential=waystone-passphrase:/home/me/.config/waystone/passphrase
-Environment=WAYSTONE_PASSPHRASE_FILE=%d/waystone-passphrase
+LoadCredential=waystone-webdav:/home/me/.config/waystone/webdav-password
+Environment=WAYSTONE_WEBDAV_PASSWORD_FILE=%d/waystone-webdav
 Restart=on-failure
 RestartSec=30
 
@@ -162,8 +171,8 @@ WebDAV over plain HTTP; Dokploy/Traefik supplies TLS + Let's Encrypt.
 # Build
 cargo build --workspace
 
-# Initialize vault (one-time per server)
-cargo run -p waystone-app -- init --server http://localhost:5000
+# Connect to the server (checks the login, stores it)
+cargo run -p waystone-app -- init --server http://localhost:5000 --user Kevin
 
 # Push saves
 cargo run -p waystone-app -- push --source ~/JKSV --adapter jksv --system switch
@@ -201,7 +210,7 @@ Cargo workspace members: `core`, `desktop`, `app`, `ffi`, `sync`, `mobile`.
 
 | Crate | Purpose |
 |---|---|
-| `core` | Pure Rust, no_std — model, crypto, packaging, conflict |
+| `core` | Pure Rust, no_std — model, packaging, conflict |
 | `ffi` | C ABI wrapper (cbindgen) for Switch/3DS shells |
 | `sync` | Shared sync orchestration (WebDav trait + push/pull) — used by desktop and mobile |
 | `mobile` | UniFFI 0.32 Kotlin binding layer (Android) |
@@ -230,7 +239,7 @@ apps can no longer update: their users have to download a new installer by hand.
 ## Architecture
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design: data model,
-canonical packaging, E2EE key hierarchy, sync algorithm, adapter API, and the
+canonical packaging, server data format, sync algorithm, adapter API, and the
 phased roadmap.
 
 ## License

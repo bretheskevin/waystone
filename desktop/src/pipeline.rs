@@ -8,23 +8,12 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn two_device_push_pull_round_trip() {
-        use std::sync::Arc;
         use waystone_core::conflict::{ConflictPolicy, ConflictWinner, SyncDecision, fold_heads};
-        use waystone_core::crypto::Vault;
         use waystone_core::model::{
             Confidence, GameRef, NormalizedSave, SaveId, SaveKind, SystemId, build_group_key,
         };
 
         let server = "http://localhost:5099";
-
-        let (vault1, _recovery) = Vault::init("integration-test").unwrap();
-        let keys_json = vault1.keys_json().unwrap();
-
-        let async_dav = crate::webdav::WebDavClient::new(server, None, None);
-        async_dav
-            .put("/keys.json", keys_json.clone())
-            .await
-            .unwrap();
 
         let game_id = SaveId {
             source: "jksv".into(),
@@ -42,16 +31,12 @@ mod tests {
         };
         let group_key = build_group_key(SystemId::Switch, "INTEGRATION_GAME_001", "main");
 
-        let vault2 = Vault::unlock_with_passphrase("integration-test", &keys_json).unwrap();
-
         let dav1 = crate::webdav::make_blocking_dav(server, None, None)
             .await
             .unwrap();
         let dav2 = crate::webdav::make_blocking_dav(server, None, None)
             .await
             .unwrap();
-        let vault1 = Arc::new(vault1);
-        let vault2 = Arc::new(vault2);
 
         let save_old = NormalizedSave {
             id: game_id.clone(),
@@ -60,8 +45,8 @@ mod tests {
             mtime: "2026-01-01T00:00:00Z".into(),
             files: vec![("save.dat".into(), b"shared-initial-save".to_vec())],
         };
-        waystone_sync::push_one(&vault1, &save_old, "integration-device-1", &dav1).unwrap();
-        waystone_sync::push_one(&vault2, &save_old, "integration-device-2", &dav2).unwrap();
+        waystone_sync::push_one(&save_old, "integration-device-1", &dav1).unwrap();
+        waystone_sync::push_one(&save_old, "integration-device-2", &dav2).unwrap();
 
         let save_new = NormalizedSave {
             id: game_id.clone(),
@@ -70,9 +55,9 @@ mod tests {
             mtime: "2026-01-02T00:00:00Z".into(),
             files: vec![("save.dat".into(), b"device1-progress-content".to_vec())],
         };
-        waystone_sync::push_one(&vault1, &save_new, "integration-device-1", &dav1).unwrap();
+        waystone_sync::push_one(&save_new, "integration-device-1", &dav1).unwrap();
 
-        let all_heads = waystone_sync::read_remote_heads(&vault2, &save_old, &dav2).unwrap();
+        let all_heads = waystone_sync::read_remote_heads(&save_old, &dav2).unwrap();
         assert_eq!(all_heads.len(), 2, "should find both device heads");
 
         let (entry2_old, _) = waystone_core::packaging::package(&save_old);
@@ -93,7 +78,7 @@ mod tests {
             other => panic!("expected Pull or ConflictResolved(Remote), got {:?}", other),
         };
 
-        let zip_bytes = waystone_sync::fetch_blob(&vault2, &save_old, &head_hash, &dav2).unwrap();
+        let zip_bytes = waystone_sync::fetch_blob(&save_old, &head_hash, &dav2).unwrap();
         let files = waystone_core::packaging::unzip(&zip_bytes).unwrap();
         let save_file = files
             .iter()

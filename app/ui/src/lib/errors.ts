@@ -1,14 +1,13 @@
 import type { CommandError, ErrorCode } from "./types";
 
-const CODES: ErrorCode[] = ["vaultExists", "passphraseRequired", "locked", "offline", "invalid", "notFound", "failed"];
+const CODES: ErrorCode[] = ["locked", "offline", "invalid", "notFound", "no_user", "failed"];
 
 const FALLBACK: Record<ErrorCode, string> = {
-  vaultExists: "This server already has saves. Enter its passphrase to join it.",
-  passphraseRequired: "Enter the passphrase for this server.",
-  locked: "Waystone is locked. Enter your passphrase to continue.",
+  locked: "You are signed out. Sign in to continue.",
   offline: "Can't reach the server. Check your connection and try again.",
   invalid: "Some fields need fixing.",
   notFound: "That item no longer exists. Rescan and try again.",
+  no_user: "Pick who is playing in Settings first.",
   failed: "Something went wrong. The details are in the log folder.",
 };
 

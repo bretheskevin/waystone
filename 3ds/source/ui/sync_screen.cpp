@@ -30,7 +30,7 @@ static u32 state_color(TitleState s) {
 
 SyncScreen::SyncScreen(Session* session, std::vector<TitleInfo> titles)
     : session_(session),
-      worker_(session->vault, session->device_id, session->dav.as_cfg(), titles, session->config),
+      worker_(session->device_id, session->dav.as_cfg(), titles, session->config),
       worker_started_(false), frame_ready_(false), spinner_angle_(0.0f),
       name_cache_(titles.size()), scroll_(0), finished_logged_(false)
 {
@@ -199,7 +199,7 @@ void SyncScreen::poll() {
     if (!finished_logged_) results_ = worker_.results();
 
     // Defer worker start until one frame has rendered so the spinner is visible
-    // before the heavy/crash-prone network + crypto work begins (mirrors LoadingScreen).
+    // before the heavy/crash-prone network + save work begins (mirrors LoadingScreen).
     if (!worker_started_) {
         if (!frame_ready_) {
             frame_ready_ = true;

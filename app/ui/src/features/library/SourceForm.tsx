@@ -18,6 +18,7 @@ import { DetectedNote } from "./DetectedNote";
 import { FolderField, type FolderChange } from "./FolderField";
 import { RomFolderChoices } from "./RomFolderChoices";
 import { useFolderLayout } from "./useFolderLayout";
+import { useLichiiProfile } from "./useLichiiProfile";
 
 // A ROM folder without an emulator preset keeps its saves next to the ROMs (preset null).
 const NO_PRESET = "none";
@@ -77,6 +78,9 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
   };
   const note = folderNote();
 
+  const folderReady = check.state === "seed" || check.state === "detected";
+  const lichii = useLichiiProfile(adapter, path.trim(), folderReady, seed?.profile ?? null);
+
   const save = useMutation({
     mutationFn: (input: TargetInput) => api.upsertTarget(target?.id ?? null, input),
     onSuccess: (list) => {
@@ -105,8 +109,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
     changed(value, how);
   };
 
-  const folderReady = check.state === "seed" || check.state === "detected";
-  const blocked = !path.trim() || !folderReady;
+  const blocked = !path.trim() || !folderReady || lichii.loading;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -118,6 +121,7 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       system: effectiveSystem,
       preset: presetInfo?.id ?? null,
       saveDir: presetInfo ? saveDir.trim() || null : null,
+      profile: lichii.profile,
     });
   };
 
@@ -139,6 +143,11 @@ export function SourceForm({ catalog, target, initial, onDone }: Props) {
       {systems.length > 1 && (
         <Field id={`${id}-system`} label="System">
           <OptionSelect id={`${id}-system`} value={effectiveSystem} onChange={setSystem} options={systemOptions} />
+        </Field>
+      )}
+      {lichii.options.length > 0 && lichii.profile && (
+        <Field id={`${id}-profile`} label="Profile" hint="The Lichii profile whose saves this source syncs.">
+          <OptionSelect id={`${id}-profile`} value={lichii.profile} onChange={lichii.choose} options={lichii.options} />
         </Field>
       )}
       {usesPresets && (

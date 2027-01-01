@@ -89,6 +89,7 @@ pub fn apply_settings(
     let password = Zeroizing::new(change.webdav_password.take().unwrap_or_default());
     let server_changed = change.server_url != config.server_url;
     let username_changed = username != config.username;
+    config.user = config.user_for(&change.server_url);
     config.server_url = std::mem::take(&mut change.server_url);
     config.username = username;
     config.conflict_policy = change.conflict_policy;
@@ -133,6 +134,7 @@ mod tests {
             server_url: "https://srv".into(),
             conflict_policy: ConflictPolicy::NewestWins,
             username: Some("bob".into()),
+            user: None,
             targets: vec![],
             safety_backup: true,
             auto_sync: true,
@@ -184,6 +186,19 @@ mod tests {
         .unwrap();
         assert_eq!(effect, SettingsEffect::ClearSession);
         assert_eq!(cfg.server_url, "https://other");
+    }
+
+    #[test]
+    fn settings_server_change_drops_the_user_and_same_server_keeps_it() {
+        let kevin = crate::config::tests::user("kevin", "Kevin");
+        let mut cfg = WaystoneConfig {
+            user: Some(kevin.clone()),
+            ..config()
+        };
+        apply_settings(&mut cfg, change("https://srv", Some("bob"), None), true).unwrap();
+        assert_eq!(cfg.user, Some(kevin));
+        apply_settings(&mut cfg, change("https://other", Some("bob"), None), true).unwrap();
+        assert_eq!(cfg.user, None, "another server has other users");
     }
 
     #[test]

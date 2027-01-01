@@ -6,7 +6,10 @@ import dev.waystone.app.log.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waystone.app.log.LogShare
+import dev.waystone.app.nav.Routes
 import dev.waystone.data.config.Settings
+import dev.waystone.data.config.SettingsStore
+import dev.waystone.data.config.withServer
 import dev.waystone.data.sync.runCatchingCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +20,8 @@ import uniffi.waystone_mobile.redactUrl
 data class SettingsReady(
     val serverUrl: String,
     val username: String,
+    /** Display name of the picked user; empty when none is picked yet. */
+    val userName: String,
     val deviceId: String,
     val conflictPolicy: String,
     val safetyBackup: Boolean,
@@ -26,7 +31,7 @@ data class SettingsReady(
 class SettingsViewModel(
     application: Application,
     private val settings: SettingsProvider,
-    private val sessionVaultStore: SessionVaultStore,
+    private val sessionCredStore: SessionCredStore,
     private val session: SessionViewModel,
     private val appVersion: String,
 ) : AndroidViewModel(application) {
@@ -75,22 +80,22 @@ class SettingsViewModel(
 
     fun setSafetyBackup(enabled: Boolean) = update { it.copy(safetyBackup = enabled) }
 
-    // Changing the server invalidates the wrapped MDK and stored WebDAV creds.
+    // Changing the server invalidates the stored WebDAV creds.
     fun changeServer(serverUrl: String, username: String, password: String) {
         viewModelScope.launch {
             runCatchingCancellable {
                 val old = settings.load()
-                val new = old.copy(serverUrl = serverUrl.trim(), username = username)
-                if (dev.waystone.data.config.SettingsStore.serverChanged(old, new)) {
-                    Log.i(TAG, "server changed: ${redactUrl(old.serverUrl)} -> ${redactUrl(new.serverUrl)}")
-                    forgetSession(sessionVaultStore, session::clear) { Log.i(TAG, it) }
+                val new = old.withServer(serverUrl, username)
+                if (SettingsStore.serverChanged(old, new)) {
+                    Log.i(TAG, "server changed: ${redactUrl(old.serverUrl)} -> ${redactUrl(new.serverUrl)} (user ${old.userSlug ?: "none"} -> ${new.userSlug ?: "none"})")
+                    forgetSession(sessionCredStore, session::clear) { Log.i(TAG, it) }
                 }
                 settings.save(new)
                 new.toReady()
             }.onSuccess { ready ->
                 _uiState.value = UiState.Ready(ready)
                 if (password.isNotEmpty()) {
-                    sessionVaultStore.saveCreds(username, password.toCharArray())
+                    sessionCredStore.saveCreds(username, password.toCharArray())
                 }
                 _navigateTo.value = "unlock"
             }.onFailure { e ->
@@ -100,11 +105,17 @@ class SettingsViewModel(
         }
     }
 
+    /** Opens the user picker; picking there saves the user and rebuilds the session on its space. */
+    fun changeUser() {
+        Log.i(TAG, "[user] change user requested (current=${(uiState.value as? UiState.Ready)?.data?.userName ?: "?"})")
+        _navigateTo.value = Routes.USER
+    }
+
     fun logout() {
         viewModelScope.launch {
             Log.i(TAG, "logout requested")
             runCatchingCancellable {
-                forgetSession(sessionVaultStore, session::clear) { Log.i(TAG, it) }
+                forgetSession(sessionCredStore, session::clear) { Log.i(TAG, it) }
             }.onSuccess {
                 Log.i(TAG, "logged out, session credentials cleared")
                 _navigateTo.value = "unlock"
@@ -143,6 +154,7 @@ class SettingsViewModel(
     private fun Settings.toReady() = SettingsReady(
         serverUrl = serverUrl,
         username = username.orEmpty(),
+        userName = userName ?: userSlug.orEmpty(),
         deviceId = deviceId,
         conflictPolicy = conflictPolicy,
         safetyBackup = safetyBackup,

@@ -1,11 +1,11 @@
 //! UI-agnostic async actions: each returns its result instead of messaging a UI loop.
-//! Blocking work (save walks, blocking WebDAV, Argon2) runs on `spawn_blocking`.
+//! Blocking work (save walks, blocking WebDAV) runs on `spawn_blocking`.
 
 use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
 use crate::keychain::SecretStore;
 use crate::model::{
-    ConflictEntry, HeadInfo, HistoryView, SaveRow, SetupOutcome, SnapshotView, TargetScan,
+    ConflictEntry, HeadInfo, HistoryView, LichiiProfileView, SaveRow, SnapshotView, TargetScan,
     TargetStatus,
 };
 use crate::net_status::{self, NoInternetReason};
@@ -15,17 +15,17 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::sync::Arc;
 use waystone_core::conflict::{self, ConflictPolicy, SyncDecision};
-use waystone_core::crypto::Vault;
 use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_core::url::redact_userinfo;
+use waystone_core::users::{User, user_base_url};
 use waystone_sync::engine::{self, PlanAction, PlanEntry, SyncProgressSink, SyncSummary};
+use waystone_sync::users::{create_user, ensure_user_space};
 use zeroize::{Zeroize, Zeroizing};
 
-/// An unlocked session. Drop the last `blocking_dav` on a blocking thread: reqwest's blocking
+/// A signed-in session. Drop the last `blocking_dav` on a blocking thread: reqwest's blocking
 /// client panics when dropped inside the async runtime.
 #[derive(Clone)]
 pub struct SessionCreds {
-    pub vault: Arc<Vault>,
     pub dav: Arc<WebDavClient>,
     pub blocking_dav: Arc<BlockingWebDav>,
 }
@@ -107,13 +107,10 @@ pub async fn run_sync(
         targets.len()
     );
     let result = tokio::task::spawn_blocking(move || -> Result<SyncSummary> {
-        let vault = creds.vault;
         let dav = creds.blocking_dav;
         let dav_ref: &dyn waystone_sync::WebDav = dav.as_ref();
-        let collected =
-            sync_run::collect_saves_online(&targets, &selection, mode, &vault, dav_ref)?;
+        let collected = sync_run::collect_saves_online(&targets, &selection, mode, dav_ref)?;
         let planned = sync_run::plan_run(
-            &vault,
             collected,
             &config.device_id,
             config.conflict_policy,
@@ -121,7 +118,6 @@ pub async fn run_sync(
             dav_ref,
         );
         Ok(sync_run::execute_run(
-            &vault,
             &planned,
             &targets,
             &config.device_id,
@@ -229,7 +225,6 @@ pub async fn scan_target(
     config: &WaystoneConfig,
 ) -> Result<TargetScan> {
     log::info!("[sync] scan target {target_id} ({})", target.name);
-    let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
     let device_id = config.device_id.clone();
     let target = target.clone();
@@ -241,12 +236,11 @@ pub async fn scan_target(
             &targets,
             &Selection::Target(0),
             RunMode::Sync,
-            &vault,
             dav_ref,
         )?;
         let scan_errors = collected.scan_errors.clone();
         let saves: Vec<NormalizedSave> = collected.saves.into_iter().map(|(_, s)| s).collect();
-        let entries = engine::plan(&vault, &saves, &device_id, ConflictPolicy::Prompt, dav_ref);
+        let entries = engine::plan(&saves, &device_id, ConflictPolicy::Prompt, dav_ref);
         let (rows, conflicts) = rows_from_plan(&entries, &device_id, target_id);
         Ok((rows, conflicts, scan_errors))
     })
@@ -333,7 +327,6 @@ pub async fn scan_conflicts(
     config: &WaystoneConfig,
 ) -> Result<(Vec<ConflictEntry>, Option<String>)> {
     log::info!("[sync] conflict scan start ({} target(s))", targets.len());
-    let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
     let device_id = config.device_id.clone();
     let result =
@@ -342,8 +335,7 @@ pub async fn scan_conflicts(
             let collected = sync_run::collect_saves(&targets, &Selection::All, None)?;
             let mut found = Vec::new();
             for (idx, save) in &collected.saves {
-                let entry =
-                    engine::plan_one(&vault, save, &device_id, ConflictPolicy::Prompt, dav_ref);
+                let entry = engine::plan_one(save, &device_id, ConflictPolicy::Prompt, dav_ref);
                 if let Some(c) = conflict_of(&entry, &device_id, *idx) {
                     log::info!("[sync] conflict found: {}", c.save_key);
                     found.push(c);
@@ -372,7 +364,6 @@ pub async fn resolve_keep_local(
     config: &WaystoneConfig,
 ) -> Result<()> {
     log::info!("[sync] keep-local {save_key} ({})", target.name);
-    let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
     let targets = vec![target.clone()];
     let selection = Selection::Save {
@@ -384,7 +375,6 @@ pub async fn resolve_keep_local(
         let dav_ref: &dyn waystone_sync::WebDav = dav.as_ref();
         let collected = sync_run::collect_saves(&targets, &selection, None)?;
         let planned = sync_run::plan_run(
-            &vault,
             collected,
             &device_id,
             ConflictPolicy::Prompt,
@@ -392,7 +382,6 @@ pub async fn resolve_keep_local(
             dav_ref,
         );
         Ok(sync_run::execute_run(
-            &vault,
             &planned,
             &targets,
             &device_id,
@@ -434,7 +423,6 @@ pub async fn resolve_keep_remote(
         helpers::short_hash(remote_hash)
     );
     let safety_backup = config.safety_backup;
-    let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
     let hash = remote_hash.to_string();
     let head_mtime = head_mtime.to_string();
@@ -443,16 +431,7 @@ pub async fn resolve_keep_remote(
     let device_id = config.device_id.clone();
     tokio::task::spawn_blocking(move || {
         crate::save_io::restore_one(&target, &key, safety_backup, |save, io| {
-            engine::pull_hash(
-                &vault,
-                0,
-                save,
-                &hash,
-                &head_mtime,
-                &device_id,
-                dav.as_ref(),
-                io,
-            )
+            engine::pull_hash(0, save, &hash, &head_mtime, &device_id, dav.as_ref(), io)
         })
     })
     .await?
@@ -471,14 +450,13 @@ pub async fn load_history(
         "[sync] load history for target {target_id} ({})",
         target.name
     );
-    let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
     let target = target.clone();
     let entries = tokio::task::spawn_blocking(move || -> Result<Vec<HistoryView>> {
         let saves = helpers::load_target_saves(&target)?;
         let mut result: Vec<HistoryView> = Vec::new();
         for save in &saves {
-            let history = waystone_sync::list_history(&vault, save, dav.as_ref())?;
+            let history = waystone_sync::list_history(save, dav.as_ref())?;
             for entry in history {
                 result.push(HistoryView {
                     target_id,
@@ -514,13 +492,12 @@ pub async fn restore_history(
         "[sync] restore history {save_key} <- {} (backup={safety_backup})",
         helpers::short_hash(&hash)
     );
-    let vault = Arc::clone(&creds.vault);
     let dav = Arc::clone(&creds.blocking_dav);
     let target = target.clone();
     let key = save_key.clone();
     tokio::task::spawn_blocking(move || {
         crate::save_io::restore_one(&target, &key, safety_backup, |save, io| {
-            engine::restore_hash(&vault, 0, save, &hash, dav.as_ref(), io)
+            engine::restore_hash(0, save, &hash, dav.as_ref(), io)
         })
     })
     .await?
@@ -584,238 +561,296 @@ pub async fn restore_snapshot(
     Ok(())
 }
 
-/// Rebuilds the session from the keychain (no prompt); None when absent/other server/unusable.
-pub async fn restore_session(
-    store: &dyn SecretStore,
-    server_url: &str,
-    config_username: Option<String>,
-) -> Option<SessionCreds> {
-    log::info!(
-        "[vault] restoring keychain session for {}",
-        redact_userinfo(server_url)
-    );
-    let (vault, session) = crate::cli_session::keychain_vault(store, server_url)?;
-    let (username, password) =
-        crate::cli_session::known_webdav_identity(Some(&session), config_username);
-    if crate::cli_session::needs_webdav_password(username.as_deref(), password.as_deref()) {
-        log::info!("[vault] keychain session has no WebDAV password for {username:?}; prompting");
-        return None;
+/// Base URL of a session's sync clients: the user's save space (`users/<slug>`), or the server
+/// root before a user is picked (then nothing syncs: `config::require_user`).
+pub fn session_base_url(server_url: &str, user: Option<&str>) -> String {
+    match user {
+        Some(slug) => user_base_url(server_url, slug),
+        None => server_url.trim_end_matches('/').to_string(),
     }
-    let blocking = match make_blocking_dav(server_url, username.clone(), password.clone()).await {
-        Ok(b) => b,
-        Err(e) => {
-            log::warn!("[vault] keychain session restore: WebDAV client failed ({e:#})");
-            return None;
-        }
-    };
-    log::info!("[vault] keychain session restored");
-    Some(SessionCreds {
-        vault: Arc::new(vault),
-        dav: Arc::new(WebDavClient::new(server_url, username, password)),
+}
+
+/// Sync clients on `user`'s save space (or the root without one).
+async fn session_creds(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<SessionCreds> {
+    let base = session_base_url(server_url, user);
+    let blocking = make_blocking_dav(&base, username.clone(), password.clone()).await?;
+    log::info!(
+        "[session] WebDAV clients on {} (user={user:?})",
+        redact_userinfo(&base)
+    );
+    Ok(SessionCreds {
+        dav: Arc::new(WebDavClient::new(&base, username, password)),
         blocking_dav: Arc::new(blocking),
     })
 }
 
-/// New WebDAV clients with `password` for the same vault; persists it in the keychain session.
-pub async fn rebuild_creds(
+/// A blocking client on the server root (login check, users), dropped on the blocking thread.
+async fn with_root_dav<T: Send + 'static>(
     server_url: &str,
     username: Option<String>,
+    password: Option<String>,
+    work: impl FnOnce(&BlockingWebDav) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let url = server_url.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let root = BlockingWebDav::new(&url, username, password);
+        work(&root)
+    })
+    .await
+    .context("root WebDAV task")?
+}
+
+/// Makes sure the user's space exists on the server, once per opened session; a failure is
+/// only logged (the session still opens, the next write reports it).
+async fn prepare_user_space(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
+    password: Option<String>,
+) {
+    let Some(slug) = user.map(str::to_owned) else {
+        return;
+    };
+    log::info!("[user] ensuring the space of {slug}");
+    let outcome = with_root_dav(server_url, username, password, move |root| {
+        ensure_user_space(root, &slug).map_err(anyhow::Error::from)
+    })
+    .await;
+    if let Err(e) = outcome {
+        log::warn!("[user] ensuring the user space failed (session kept): {e:#}");
+    }
+}
+
+/// A session on `user`'s space with a known login (no login check): ensures the space first.
+pub async fn open_session(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<SessionCreds> {
+    prepare_user_space(server_url, user, username.clone(), password.clone()).await;
+    session_creds(server_url, user, username, password).await
+}
+
+/// Rebuilds the session from the keychain (no prompt) on `user`'s space; None when
+/// absent/other server/unusable. The user space is ensured in the background (an offline start
+/// must not wait for it).
+pub async fn restore_session(
+    store: &dyn SecretStore,
+    server_url: &str,
+    user: Option<&str>,
+    config_username: Option<String>,
+) -> Option<SessionCreds> {
+    log::info!(
+        "[session] restoring keychain session for {} (user={user:?})",
+        redact_userinfo(server_url)
+    );
+    let session = crate::keychain::load_session(store, server_url)?;
+    let (username, password) =
+        crate::cli_session::known_webdav_identity(Some(&session), config_username);
+    if crate::cli_session::needs_webdav_password(username.as_deref(), password.as_deref()) {
+        log::info!("[session] keychain session has no WebDAV password for {username:?}; prompting");
+        return None;
+    }
+    let creds = match session_creds(server_url, user, username.clone(), password.clone()).await {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("[session] keychain session restore: WebDAV client failed ({e:#})");
+            return None;
+        }
+    };
+    if let Some(slug) = user.map(str::to_owned) {
+        let url = server_url.to_owned();
+        tokio::spawn(async move {
+            prepare_user_space(&url, Some(&slug), username, password).await;
+        });
+    }
+    log::info!("[session] keychain session restored");
+    Some(creds)
+}
+
+/// New WebDAV clients on `user`'s space with `password`; persists it in the keychain session.
+pub async fn rebuild_creds(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
     password: Zeroizing<String>,
-    vault: Arc<Vault>,
     store: &dyn SecretStore,
 ) -> Result<SessionCreds> {
     let typed = || Some(password.to_string());
-    match make_blocking_dav(server_url, username.clone(), typed()).await {
-        Ok(blocking) => {
-            log::info!("[vault] WebDAV clients rebuilt with the new password");
-            let dav = WebDavClient::new(server_url, username.clone(), typed());
-            crate::cli_session::remember(store, server_url, username, &vault, typed());
-            Ok(SessionCreds {
-                vault,
-                dav: Arc::new(dav),
-                blocking_dav: Arc::new(blocking),
-            })
+    match session_creds(server_url, user, username.clone(), typed()).await {
+        Ok(creds) => {
+            log::info!("[session] WebDAV clients rebuilt with the new password");
+            crate::cli_session::remember(store, server_url, username, typed());
+            Ok(creds)
         }
         Err(e) => {
-            log::warn!("[vault] rebuilding WebDAV client failed: {e:#}");
+            log::warn!("[session] rebuilding WebDAV client failed: {e:#}");
             Err(e)
         }
     }
 }
 
-/// Unlocks with a passphrase or recovery key (`secret`, unused on an unencrypted server) and
-/// remembers the session in the keychain.
-pub async fn unlock(
+/// The session's login on `user`'s space (a user change: same password, new base URL).
+pub async fn rebase_creds(
+    creds: &SessionCreds,
     server_url: &str,
+    user: Option<&str>,
+) -> Result<SessionCreds> {
+    let (username, password) = creds.dav.login();
+    session_creds(server_url, user, username, password)
+        .await
+        .inspect(|_| log::info!("[session] session moved to user {user:?}"))
+        .inspect_err(|e| log::warn!("[session] moving the session to user {user:?} failed: {e:#}"))
+}
+
+/// Checks the login with a PROPFIND of the server root (a refused login fails with its status).
+async fn check_login(dav: &WebDavClient, server_url: &str) -> Result<()> {
+    log::info!(
+        "[net] checking the login on {} (PROPFIND /)",
+        redact_userinfo(server_url)
+    );
+    match dav.propfind("/").await {
+        Ok(entries) => {
+            log::info!(
+                "[net] login ok on {} ({} entr(ies) at the root)",
+                redact_userinfo(server_url),
+                entries.len()
+            );
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!(
+                "[net] login check on {} failed: {e:#}",
+                redact_userinfo(server_url)
+            );
+            Err(e)
+        }
+    }
+}
+
+/// Signs in with the WebDAV password (checks the login on the server root), ensures `user`'s
+/// space and remembers the session in the keychain. Without a user the session's clients sit on
+/// the root and nothing syncs until one is picked.
+pub async fn sign_in(
+    server_url: &str,
+    user: Option<&str>,
     username: Option<String>,
-    mut secret: Option<String>,
     webdav_password: Option<String>,
-    recovery: bool,
     store: &dyn SecretStore,
 ) -> Result<SessionCreds> {
     log::info!(
-        "[vault] unlock for {} (recovery={recovery})",
+        "[session] sign in to {} (login={username:?}, user={user:?})",
         redact_userinfo(server_url)
     );
-    let result = try_unlock(
-        server_url,
-        username.clone(),
-        secret.as_deref(),
-        webdav_password.clone(),
-        recovery,
-    )
-    .await;
-    secret.zeroize();
-    match result {
-        Ok((vault, dav, blocking_dav)) => {
-            log::info!("[vault] unlock ok (recovery={recovery})");
-            crate::cli_session::remember(store, server_url, username, &vault, webdav_password);
-            Ok(SessionCreds {
-                vault: Arc::new(vault),
-                dav: Arc::new(dav),
-                blocking_dav: Arc::new(blocking_dav),
-            })
+    match try_sign_in(server_url, user, username.clone(), webdav_password.clone()).await {
+        Ok(creds) => {
+            log::info!("[session] signed in to {}", redact_userinfo(server_url));
+            crate::cli_session::remember(store, server_url, username, webdav_password);
+            Ok(creds)
         }
         Err(e) => {
-            log::warn!("[vault] unlock failed (recovery={recovery}): {e:#}");
+            log::warn!(
+                "[session] sign in to {} failed: {e:#}",
+                redact_userinfo(server_url)
+            );
             Err(e)
         }
     }
 }
 
-async fn try_unlock(
+async fn try_sign_in(
     server_url: &str,
+    user: Option<&str>,
     username: Option<String>,
-    secret: Option<&str>,
     webdav_password: Option<String>,
-    recovery: bool,
-) -> Result<(Vault, WebDavClient, BlockingWebDav)> {
-    let vault = crate::cli_session::unlock_from_server(
-        server_url,
-        &username,
-        &webdav_password,
-        recovery,
-        || {
-            secret.map(str::to_owned).ok_or_else(|| {
-                log::warn!("[vault] unlock: encrypted server but no passphrase entered");
-                anyhow::anyhow!(crate::vault_ops::PASSPHRASE_REQUIRED)
-            })
-        },
-    )
-    .await?;
-    let dav = WebDavClient::new(server_url, username.clone(), webdav_password.clone());
-    let blocking_dav = make_blocking_dav(server_url, username, webdav_password).await?;
-    Ok((vault, dav, blocking_dav))
+) -> Result<SessionCreds> {
+    let root = WebDavClient::new(server_url, username.clone(), webdav_password.clone());
+    check_login(&root, server_url).await?;
+    drop(root);
+    prepare_user_space(server_url, user, username.clone(), webdav_password.clone()).await;
+    session_creds(server_url, user, username, webdav_password).await
 }
 
-/// First-run setup: joins a plain server or creates one (encrypted with `passphrase`).
-/// An existing encrypted server fails with `vault_ops::VaultExists` (downcast it to offer unlock).
+/// The server's users, listed from its root.
+pub async fn list_users(
+    server_url: &str,
+    username: Option<String>,
+    webdav_password: Option<String>,
+) -> Result<Vec<User>> {
+    log::info!(
+        "[user] listing the users of {}",
+        redact_userinfo(server_url)
+    );
+    with_root_dav(server_url, username, webdav_password, |root| {
+        waystone_sync::users::list_users(root).map_err(anyhow::Error::from)
+    })
+    .await
+    .inspect(|users| log::info!("[user] {} user(s) on the server", users.len()))
+    .inspect_err(|e| log::warn!("[user] listing users failed: {e:#}"))
+}
+
+/// Creates the user called `name`, or joins it when it exists; the caller saves it in the
+/// config and moves the session to its space.
+pub async fn choose_user(
+    server_url: &str,
+    username: Option<String>,
+    webdav_password: Option<String>,
+    name: &str,
+) -> Result<User> {
+    log::info!("[user] choosing user {name:?}");
+    let name = name.to_owned();
+    with_root_dav(server_url, username, webdav_password, move |root| {
+        create_user(root, &name).map_err(anyhow::Error::from)
+    })
+    .await
+    .inspect(|u| log::info!("[user] chose {} ({})", u.name, u.slug))
+    .inspect_err(|e| log::warn!("[user] choosing a user failed: {e:#}"))
+}
+
+/// `list_users` with the session's login.
+pub async fn list_users_in(creds: &SessionCreds, server_url: &str) -> Result<Vec<User>> {
+    let (username, password) = creds.dav.login();
+    list_users(server_url, username, password).await
+}
+
+/// `choose_user` with the session's login.
+pub async fn choose_user_in(creds: &SessionCreds, server_url: &str, name: &str) -> Result<User> {
+    let (username, password) = creds.dav.login();
+    choose_user(server_url, username, password, name).await
+}
+
+/// The profiles of the Lichii data dir `path` (blocking: reads `profiles.dat`).
+pub fn lichii_profiles(path: &std::path::Path) -> Result<Vec<LichiiProfileView>> {
+    let profiles = helpers::read_lichii_profiles(path)?;
+    Ok(profiles
+        .into_iter()
+        .map(|p| LichiiProfileView {
+            id: p.raw_id(),
+            name: p.username,
+        })
+        .collect())
+}
+
+/// First-run setup: the same login check as `sign_in` (a PROPFIND of the root), from the setup
+/// form's fields, where an empty `username` / `password` means none. No user is picked yet: the
+/// session sits on the root until `choose_user` + `rebase_creds`.
 pub async fn setup(
     server_url: &str,
     username: &str,
     mut password: String,
-    mut passphrase: Option<String>,
     store: &dyn SecretStore,
-) -> Result<(SessionCreds, SetupOutcome)> {
-    log::info!(
-        "[vault] setup for {} (encrypt={})",
-        redact_userinfo(server_url),
-        passphrase.is_some()
-    );
-    let result = try_setup(server_url, username, &password, passphrase.as_deref()).await;
-    passphrase.zeroize();
-    let remembered_password = (!password.is_empty()).then(|| password.clone());
-    password.zeroize();
-
-    match result {
-        Ok((vault, dav, blocking_dav, recovery_key, joined)) => {
-            let encrypted = vault.is_encrypted();
-            log::info!(
-                "[vault] setup ok for {} (encrypted={encrypted}, joined={joined})",
-                redact_userinfo(server_url)
-            );
-            crate::cli_session::remember(
-                store,
-                server_url,
-                (!username.is_empty()).then(|| username.to_owned()),
-                &vault,
-                remembered_password,
-            );
-            let creds = SessionCreds {
-                vault: Arc::new(vault),
-                dav: Arc::new(dav),
-                blocking_dav: Arc::new(blocking_dav),
-            };
-            let outcome = SetupOutcome {
-                recovery_key,
-                joined,
-                encrypted,
-            };
-            Ok((creds, outcome))
-        }
-        Err(e) => {
-            log::warn!(
-                "[vault] setup failed for {}: {e:#}",
-                redact_userinfo(server_url)
-            );
-            Err(e)
-        }
-    }
-}
-
-async fn try_setup(
-    server_url: &str,
-    username: &str,
-    password: &str,
-    passphrase: Option<&str>,
-) -> Result<(Vault, WebDavClient, BlockingWebDav, Option<String>, bool)> {
+) -> Result<SessionCreds> {
+    log::info!("[session] setup for {}", redact_userinfo(server_url));
     let user = (!username.is_empty()).then(|| username.to_owned());
-    let pass = (!password.is_empty()).then(|| password.to_owned());
-    let dav = WebDavClient::new(server_url, user.clone(), pass.clone());
-
-    let (vault, recovery_key, joined) = crate::vault_ops::init_vault(&dav, passphrase)
-        .await?
-        .into_parts();
-
-    let blocking_dav = make_blocking_dav(server_url, user, pass).await?;
-    Ok((vault, dav, blocking_dav, recovery_key, joined))
-}
-
-fn recovery_file_name(device_id: &str) -> String {
-    format!("recovery-{device_id}.txt")
-}
-
-/// Writes the recovery key next to the config (0600 on unix); returns the file path.
-pub fn save_recovery_file(key: &str, device_id: &str) -> Result<PathBuf> {
-    let result = write_recovery_file(key, device_id);
-    match &result {
-        Ok(p) => log::info!("[vault] recovery key saved to {}", p.display()),
-        Err(e) => log::warn!("[vault] saving the recovery key failed: {e:#}"),
-    }
-    result
-}
-
-fn write_recovery_file(key: &str, device_id: &str) -> Result<PathBuf> {
-    let dir = WaystoneConfig::config_dir()?;
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(recovery_file_name(device_id));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.write_all(key.as_bytes())?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&path, key)?;
-    }
-    Ok(path)
+    let pass = (!password.is_empty()).then(|| password.clone());
+    password.zeroize();
+    sign_in(server_url, None, user, pass, store).await
 }
 
 /// PNG of the 32x32 banner icon of the NDS ROM behind `group_key`; None when the target is not
@@ -1051,33 +1086,29 @@ mod tests {
     async fn restore_session_uses_keychain_only_for_the_same_server() {
         use crate::keychain::MemoryStore;
         let store = MemoryStore::default();
-        let vault = Vault::init("pw").unwrap().0;
-        crate::cli_session::remember(&store, "http://nopw", Some("bob".into()), &vault, None);
+        crate::cli_session::remember(&store, "http://nopw", Some("bob".into()), None);
         assert!(
-            restore_session(&store, "http://nopw", None).await.is_none(),
+            restore_session(&store, "http://nopw", None, None)
+                .await
+                .is_none(),
             "a user without a stored WebDAV password must be prompted"
         );
-        crate::cli_session::remember(
-            &store,
-            "http://srv",
-            Some("bob".into()),
-            &vault,
-            Some("pw".into()),
-        );
-        let creds = restore_session(&store, "http://srv", None)
+        crate::cli_session::remember(&store, "http://srv", Some("bob".into()), Some("pw".into()));
+        let creds = restore_session(&store, "http://srv", None, None)
             .await
             .expect("session restored");
-        assert_eq!(creds.vault.export_mdk(), vault.export_mdk());
         tokio::task::spawn_blocking(move || drop(creds))
             .await
             .unwrap();
         assert!(
-            restore_session(&store, "http://other", None)
+            restore_session(&store, "http://other", None, None)
                 .await
                 .is_none()
         );
         assert!(
-            restore_session(&store, "http://srv", None).await.is_none(),
+            restore_session(&store, "http://srv", None, None)
+                .await
+                .is_none(),
             "stale entry cleared"
         );
     }
@@ -1141,7 +1172,6 @@ mod tests {
     async fn test_creds() -> SessionCreds {
         let url = "http://127.0.0.1:9";
         SessionCreds {
-            vault: Arc::new(Vault::plain()),
             dav: Arc::new(WebDavClient::new(url, None, None)),
             blocking_dav: Arc::new(make_blocking_dav(url, None, None).await.unwrap()),
         }
@@ -1240,10 +1270,5 @@ mod tests {
             nds_icon_png(&target, "gba/AMCE-1A2B/battery").unwrap(),
             None
         );
-    }
-
-    #[test]
-    fn save_recovery_file_name_uses_the_device_id() {
-        assert_eq!(recovery_file_name("dev-1"), "recovery-dev-1.txt");
     }
 }

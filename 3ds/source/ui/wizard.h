@@ -33,7 +33,6 @@ public:
     void go_next();
     void go_back();
     void zeroize_secrets();
-    void reload_steps(std::vector<WizardStepDef> new_steps);
     // Footer actions appended to the hint bar; also makes step 0 draw a footer.
     void set_extra_hint_actions(const std::vector<WsAction>& acts) { extra_acts_ = acts; }
 private:
