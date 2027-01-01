@@ -7,6 +7,11 @@ describe("toCommandError", () => {
     expect(toCommandError(err)).toEqual(err);
   });
 
+  it("keeps a no_user error as is", () => {
+    const err = { code: "no_user", message: "pick a user first" };
+    expect(toCommandError(err)).toEqual(err);
+  });
+
   it("wraps an Error into a failed command error", () => {
     expect(toCommandError(new Error("boom"))).toEqual({ code: "failed", message: "boom" });
   });

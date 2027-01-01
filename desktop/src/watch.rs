@@ -35,7 +35,7 @@ enum ConfigChange {
 }
 
 fn config_change(old: &WaystoneConfig, new: &WaystoneConfig) -> ConfigChange {
-    if old.server_url != new.server_url || old.username != new.username {
+    if old.server_url != new.server_url || old.username != new.username || old.user != new.user {
         ConfigChange::Session
     } else if old.targets != new.targets {
         ConfigChange::Sources
@@ -380,6 +380,14 @@ mod tests {
         let mut user = old.clone();
         user.username = None;
         assert_eq!(config_change(&old, &user), ConfigChange::Session);
+    }
+
+    #[test]
+    fn another_save_space_user_changes_the_session() {
+        let old = config();
+        let mut new = old.clone();
+        new.user = Some(crate::config::tests::user("eve", "Eve"));
+        assert_eq!(config_change(&old, &new), ConfigChange::Session);
     }
 
     #[test]

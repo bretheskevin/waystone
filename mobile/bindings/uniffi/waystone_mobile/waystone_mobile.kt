@@ -819,7 +819,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_crc32_update(
     ): Int
+    external fun uniffi_waystone_mobile_checksum_func_create_user(
+    ): Int
     external fun uniffi_waystone_mobile_checksum_func_decide_pull(
+    ): Int
+    external fun uniffi_waystone_mobile_checksum_func_ensure_user_space(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_fetch_blob(
     ): Int
@@ -830,6 +834,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_waystone_mobile_checksum_func_jksv_to_native(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_list_history(
+    ): Int
+    external fun uniffi_waystone_mobile_checksum_func_list_users(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_local_hash(
     ): Int
@@ -876,6 +882,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_waystone_mobile_checksum_func_rom_system_badge(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_twilight_boxart_paths(
+    ): Int
+    external fun uniffi_waystone_mobile_checksum_func_user_base_url(
     ): Int
     external fun uniffi_waystone_mobile_checksum_func_version_newer(
     ): Int
@@ -989,8 +997,12 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_crc32_update(`crc`: Int,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_waystone_mobile_fn_func_create_user(`dav`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_decide_pull(`localHash`: RustBuffer.ByValue,`localMtime`: RustBuffer.ByValue,`heads`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_waystone_mobile_fn_func_ensure_user_space(`dav`: Long,`slug`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_waystone_mobile_fn_func_fetch_blob(`save`: RustBuffer.ByValue,`hash`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_fold_heads(`heads`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1000,6 +1012,8 @@ internal object UniffiLib {
     external fun uniffi_waystone_mobile_fn_func_jksv_to_native(`save`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_list_history(`save`: RustBuffer.ByValue,`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_waystone_mobile_fn_func_list_users(`dav`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_local_hash(`save`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1046,6 +1060,8 @@ internal object UniffiLib {
     external fun uniffi_waystone_mobile_fn_func_rom_system_badge(`system`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_twilight_boxart_paths(`romFileName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_waystone_mobile_fn_func_user_base_url(`serverUrl`: RustBuffer.ByValue,`slug`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_waystone_mobile_fn_func_version_newer(`latest`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
@@ -1203,7 +1219,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_waystone_mobile_checksum_func_crc32_update() != 9959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_waystone_mobile_checksum_func_create_user() != 18037) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_waystone_mobile_checksum_func_decide_pull() != 16687) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_waystone_mobile_checksum_func_ensure_user_space() != 26637) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_fetch_blob() != 739) {
@@ -1219,6 +1241,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_list_history() != 61983) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_waystone_mobile_checksum_func_list_users() != 39686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_local_hash() != 42071) {
@@ -1288,6 +1313,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_twilight_boxart_paths() != 63662) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_waystone_mobile_checksum_func_user_base_url() != 41884) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_waystone_mobile_checksum_func_version_newer() != 32498) {
@@ -3715,6 +3743,47 @@ public object FfiConverterTypeSyncSummary: FfiConverterRustBuffer<SyncSummary> {
 
 
 
+/**
+ * One person's save space on a shared server (`users/<slug>/`).
+ */
+data class User (
+    var `slug`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUser: FfiConverterRustBuffer<User> {
+    override fun read(buf: ByteBuffer): User {
+        return User(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: User) = (
+            FfiConverterString.allocationSize(value.`slug`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: User, buf: ByteBuffer) {
+            FfiConverterString.write(value.`slug`, buf)
+            FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
 
 enum class Confidence {
     
@@ -4103,6 +4172,17 @@ sealed class WaystoneException: kotlin.Exception() {
             get() = "msg=${ `msg` }"
     }
     
+    /**
+     * An argument refused before any request (e.g. a blank user name).
+     */
+    class Invalid(
+        
+        val `msg`: kotlin.String
+        ) : WaystoneException() {
+        override val message
+            get() = "msg=${ `msg` }"
+    }
+    
 
     
 
@@ -4144,6 +4224,9 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
                 FfiConverterString.read(buf),
                 )
             8 -> WaystoneException.Callback(
+                FfiConverterString.read(buf),
+                )
+            9 -> WaystoneException.Invalid(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -4192,6 +4275,11 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
                 4UL
                 + FfiConverterString.allocationSize(value.`msg`)
             )
+            is WaystoneException.Invalid -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`msg`)
+            )
         }
     }
 
@@ -4234,6 +4322,11 @@ public object FfiConverterTypeWaystoneError : FfiConverterRustBuffer<WaystoneExc
             }
             is WaystoneException.Callback -> {
                 buf.putInt(8)
+                FfiConverterString.write(value.`msg`, buf)
+                Unit
+            }
+            is WaystoneException.Invalid -> {
+                buf.putInt(9)
                 FfiConverterString.write(value.`msg`, buf)
                 Unit
             }
@@ -4717,6 +4810,34 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeUser: FfiConverterRustBuffer<List<User>> {
+    override fun read(buf: ByteBuffer): List<User> {
+        val len = buf.getInt()
+        return List<User>(len) {
+            FfiConverterTypeUser.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<User>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeUser.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<User>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeUser.write(it, buf)
+        }
+    }
+}
     @Throws(WaystoneException::class) fun `engineExecute`(`plan`: List<SyncPlanEntry>, `deviceId`: kotlin.String, `dav`: WebDav, `io`: SaveIo, `progress`: SyncProgressSink): SyncSummary {
             return FfiConverterTypeSyncSummary.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
@@ -4872,6 +4993,22 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     }
     
 
+        /**
+         * Creates the user called `name`, or joins it when it exists; `dav` is rooted at the server URL.
+         */
+    @Throws(WaystoneException::class) fun `createUser`(`dav`: WebDav, `name`: kotlin.String): User {
+            return FfiConverterTypeUser.lift(
+    uniffiRustCallWithError(WaystoneException) { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_create_user(
+    
+        
+        FfiConverterTypeWebDav.lower(`dav`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
     @Throws(WaystoneException::class) fun `decidePull`(`localHash`: kotlin.String?, `localMtime`: kotlin.String, `heads`: List<DeviceHead>, `deviceId`: kotlin.String, `policy`: ConflictPolicy): SyncDecision {
             return FfiConverterTypeSyncDecision.lift(
     uniffiRustCallWithError(WaystoneException) { _status ->
@@ -4886,6 +5023,21 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
 }
     )
     }
+    
+
+        /**
+         * Makes sure `users/<slug>` exists; `dav` is rooted at the server URL.
+         */
+    @Throws(WaystoneException::class) fun `ensureUserSpace`(`dav`: WebDav, `slug`: kotlin.String)
+        = 
+    uniffiRustCallWithError(WaystoneException) { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_ensure_user_space(
+    
+        
+        FfiConverterTypeWebDav.lower(`dav`),
+        FfiConverterString.lower(`slug`),_status)
+}
+    
     
 
     @Throws(WaystoneException::class) fun `fetchBlob`(`save`: NormalizedSave, `hash`: kotlin.String, `dav`: WebDav): kotlin.ByteArray {
@@ -4945,6 +5097,21 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     
         
         FfiConverterTypeNormalizedSave.lower(`save`),
+        FfiConverterTypeWebDav.lower(`dav`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Every user of the server; `dav` is rooted at the server URL.
+         */
+    @Throws(WaystoneException::class) fun `listUsers`(`dav`: WebDav): List<User> {
+            return FfiConverterSequenceTypeUser.lift(
+    uniffiRustCallWithError(WaystoneException) { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_list_users(
+    
+        
         FfiConverterTypeWebDav.lower(`dav`),_status)
 }
     )
@@ -5239,6 +5406,21 @@ public object FfiConverterSequenceTypeSyncPlanEntry: FfiConverterRustBuffer<List
     
         
         FfiConverterString.lower(`romFileName`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * WebDAV base URL of a user's save space: `<server_url>/users/<slug>`.
+         */ fun `userBaseUrl`(`serverUrl`: kotlin.String, `slug`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_waystone_mobile_fn_func_user_base_url(
+    
+        
+        FfiConverterString.lower(`serverUrl`),
+        FfiConverterString.lower(`slug`),_status)
 }
     )
     }

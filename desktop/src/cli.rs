@@ -35,7 +35,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Connect to a WebDAV server (checks the login and remembers it)
+    /// Connect to a WebDAV server (checks the login and remembers it) and pick your user
     Init {
         /// WebDAV server URL
         #[arg(long)]
@@ -43,6 +43,16 @@ enum Commands {
         /// WebDAV username (stored in config; password from WAYSTONE_WEBDAV_PASSWORD[_FILE] or prompt)
         #[arg(long)]
         username: Option<String>,
+        /// Your user on the server: created when new, joined when it exists (required unless one is configured for this server)
+        #[arg(long)]
+        user: Option<String>,
+    },
+    /// List the server's users (the current one marked with *)
+    Users,
+    /// Switch to another user of the server: created when new, joined when it exists
+    User {
+        /// The user's name
+        name: String,
     },
     /// Push local saves to the server
     Push {
@@ -55,7 +65,7 @@ enum Commands {
         /// System: switch | 3ds | gba | gbc | gb
         #[arg(long)]
         system: String,
-        /// WebDAV username override
+        /// WebDAV username override (the WebDAV login, not the Waystone user)
         #[arg(long)]
         username: Option<String>,
     },
@@ -70,7 +80,7 @@ enum Commands {
         /// System: switch | 3ds | gba | gbc | gb
         #[arg(long)]
         system: String,
-        /// WebDAV username override
+        /// WebDAV username override (the WebDAV login, not the Waystone user)
         #[arg(long)]
         username: Option<String>,
     },
@@ -96,7 +106,7 @@ enum Commands {
         /// System: switch | 3ds | gba | gbc | gb
         #[arg(long)]
         system: String,
-        /// WebDAV username override
+        /// WebDAV username override (the WebDAV login, not the Waystone user)
         #[arg(long)]
         username: Option<String>,
     },
@@ -149,6 +159,9 @@ enum SourceCommands {
         /// Separate save folder (ROM-keyed presets that keep saves apart from ROMs)
         #[arg(long)]
         save_dir: Option<PathBuf>,
+        /// Lichii only: the profile to sync, by name or id (default: the first one)
+        #[arg(long)]
+        lichii_profile: Option<String>,
     },
     /// List the configured sources
     List,
@@ -172,7 +185,7 @@ enum HistoryCommands {
         /// System: switch | 3ds | nds | gba | gbc | gb
         #[arg(long)]
         system: String,
-        /// WebDAV username override
+        /// WebDAV username override (the WebDAV login, not the Waystone user)
         #[arg(long)]
         username: Option<String>,
     },
@@ -187,7 +200,7 @@ enum HistoryCommands {
         /// System: switch | 3ds | nds | gba | gbc | gb
         #[arg(long)]
         system: String,
-        /// WebDAV username override
+        /// WebDAV username override (the WebDAV login, not the Waystone user)
         #[arg(long)]
         username: Option<String>,
         /// Restrict to a specific game key (required when multiple saves exist)
@@ -488,6 +501,7 @@ fn run_source(action: SourceCommands) -> Result<()> {
             name,
             preset,
             save_dir,
+            lichii_profile,
         } => {
             let add = sources::AddSource {
                 path,
@@ -496,6 +510,7 @@ fn run_source(action: SourceCommands) -> Result<()> {
                 name,
                 preset,
                 save_dir,
+                profile: lichii_profile,
             };
             log::info!("[saves] cli source add {}", add.path.display());
             let (next, id) = sources::add_source(&cfg, &add).inspect_err(|e| {
@@ -572,6 +587,13 @@ fn exit_code_for(e: &anyhow::Error) -> i32 {
     }
 }
 
+/// The config of a command that talks to the configured server: one must be set, and reachable.
+async fn online_config() -> Result<config::WaystoneConfig> {
+    let cfg = config::WaystoneConfig::load()?;
+    cli_session::ensure_online(cli_session::require_server(&cfg)?).await?;
+    Ok(cfg)
+}
+
 async fn run(cli: Cli) -> Result<()> {
     // watch logs to stdout too: its output is the service's journal.
     let echo = matches!(cli.command, Commands::Watch { .. });
@@ -584,32 +606,62 @@ async fn run(cli: Cli) -> Result<()> {
     }
 
     match cli.command {
-        Commands::Init { server, username } => {
+        Commands::Init {
+            server,
+            username,
+            user,
+        } => {
             let shown = waystone_core::url::redact_userinfo(&server);
-            log::info!("[session] cli init for {shown} (user={username:?})");
+            log::info!("[session] cli init for {shown} (login={username:?}, user={user:?})");
+            let cfg = config::WaystoneConfig::load()?;
+            let user = cli_session::init_user(&cfg, &server, user)?;
             cli_session::ensure_online(&server).await?;
-
-            let mut cfg = config::WaystoneConfig::load()?;
-            cfg.server_url = server.clone();
-            cfg.username = username.clone();
-            let password = cli_session::resolve_webdav_password(
-                username.as_deref(),
-                None,
-                &cli_session::prompt_secret,
-            )?;
-            let creds = crate::actions::setup(
+            let (cfg, chosen) = cli_session::init_with(
+                cfg,
                 &server,
-                username.as_deref().unwrap_or_default(),
-                password.unwrap_or_default(),
+                username,
+                user,
                 &keychain::OsKeychain,
+                &cli_session::prompt_secret,
             )
-            .await
-            .inspect_err(|e| log::warn!("[session] cli init failed: {e:#}"))?;
-            crate::actions::drop_off_runtime(creds);
+            .await?;
             cfg.save()?;
-            log::info!("[session] cli init done for {shown}");
+            log::info!("[session] cli init done for {shown} (user {})", chosen.slug);
             println!("Connected to {shown}");
+            println!("User: {} ({})", chosen.name, chosen.slug);
             println!("Device ID: {}", cfg.device_id);
+            Ok(())
+        }
+
+        Commands::Users => {
+            let cfg = online_config().await?;
+            let users = cli_session::list_users_with(
+                &cfg,
+                &keychain::OsKeychain,
+                &cli_session::prompt_secret,
+            )
+            .await?;
+            for line in cli_session::user_lines(&users, cfg.user.as_ref()) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+
+        Commands::User { name } => {
+            let mut cfg = online_config().await?;
+            let chosen = cli_session::choose_user_with(
+                &cfg,
+                &name,
+                &keychain::OsKeychain,
+                &cli_session::prompt_secret,
+            )
+            .await?;
+            cfg.user = Some(chosen.clone());
+            cfg.save().inspect_err(|e| {
+                log::warn!("[user] saving config after the user switch failed: {e:#}");
+            })?;
+            log::info!("[user] cli switched to {} ({})", chosen.name, chosen.slug);
+            println!("User: {} ({})", chosen.name, chosen.slug);
             Ok(())
         }
 
@@ -849,7 +901,12 @@ mod tests {
         let cli = Cli::try_parse_from(base.iter().chain(&["--username", "bob"])).unwrap();
         assert!(matches!(
             cli.command,
-            Commands::Init { server, username } if server == "http://x" && username.as_deref() == Some("bob")
+            Commands::Init { server, username, user: None } if server == "http://x" && username.as_deref() == Some("bob")
+        ));
+        let with_user = Cli::try_parse_from(base.iter().chain(&["--user", "Kevin"])).unwrap();
+        assert!(matches!(
+            with_user.command,
+            Commands::Init { user: Some(u), .. } if u == "Kevin"
         ));
         assert!(Cli::try_parse_from(base.iter().chain(&["--encrypt"])).is_err());
     }
@@ -882,6 +939,11 @@ mod tests {
             Ok(Commands::Sync { dry_run: true, .. })
         ));
         assert!(matches!(parse(&["logout"]), Ok(Commands::Logout)));
+        assert!(matches!(parse(&["users"]), Ok(Commands::Users)));
+        assert!(matches!(
+            parse(&["user", "Eve"]),
+            Ok(Commands::User { name }) if name == "Eve"
+        ));
         assert!(matches!(
             parse(&with(&["status", "--source", "/s"], &src)),
             Ok(Commands::Status { .. })
@@ -961,6 +1023,12 @@ mod tests {
                 assert_eq!(adapter, None);
             }
             _ => panic!("expected source add"),
+        }
+        match parse(&["source", "add", "--path", "/l", "--lichii-profile", "Guest"]) {
+            Ok(Commands::Source {
+                action: SourceCommands::Add { lichii_profile, .. },
+            }) => assert_eq!(lichii_profile.as_deref(), Some("Guest")),
+            _ => panic!("expected source add with a profile"),
         }
         match parse(&["source", "remove", "Lichii"]) {
             Ok(Commands::Source {

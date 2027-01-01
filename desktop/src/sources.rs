@@ -73,6 +73,8 @@ pub struct AddSource {
     pub name: Option<String>,
     pub preset: Option<String>,
     pub save_dir: Option<PathBuf>,
+    /// `lichii` only: the profile synced, by name (any case) or raw id; None = the first one.
+    pub profile: Option<String>,
 }
 
 /// `path` made absolute against the current folder (symlinks kept, as the app keeps them): the
@@ -125,6 +127,15 @@ fn input_for_add(add: &AddSource) -> Result<TargetInput, SourceError> {
         }
     };
     log::info!("[saves] source add {shown}: adapter={adapter} system={system:?}");
+    let profile = match add.profile.as_deref() {
+        None => None,
+        Some(_) if adapter != crate::helpers::LICHII_ADAPTER => {
+            return Err(refused(format!(
+                "--lichii-profile applies to Lichii sources only, not {adapter}."
+            )));
+        }
+        Some(wanted) => Some(lichii_profile_id(&path, wanted)?),
+    };
     Ok(TargetInput {
         name: add
             .name
@@ -135,7 +146,38 @@ fn input_for_add(add: &AddSource) -> Result<TargetInput, SourceError> {
         system,
         preset: add.preset.clone(),
         save_dir: save_dir.map(|d| d.display().to_string()),
+        profile,
     })
+}
+
+/// The raw id of the Lichii profile `wanted` names: an id, else a name (case-insensitive).
+fn lichii_profile_id(data_dir: &Path, wanted: &str) -> Result<String, SourceError> {
+    let profiles =
+        crate::helpers::read_lichii_profiles(data_dir).map_err(|e| refused(format!("{e:#}")))?;
+    let wanted = wanted.trim();
+    let wanted_name = wanted.to_lowercase();
+    let found = crate::helpers::find_lichii_profile(&profiles, wanted).or_else(|| {
+        profiles
+            .iter()
+            .find(|p| p.username.to_lowercase() == wanted_name)
+    });
+    match found {
+        Some(p) => {
+            log::info!(
+                "[saves] source add: lichii profile '{}' ({})",
+                p.username,
+                p.raw_id()
+            );
+            Ok(p.raw_id())
+        }
+        None => {
+            let names: Vec<&str> = profiles.iter().map(|p| p.username.as_str()).collect();
+            Err(refused(format!(
+                "No Lichii profile \"{wanted}\". Profiles: {}.",
+                names.join(", ")
+            )))
+        }
+    }
 }
 
 /// The config with the source `add` describes appended, and its id. Refuses a name already
@@ -298,6 +340,7 @@ mod tests {
             name: None,
             preset: None,
             save_dir: None,
+            profile: None,
         }
     }
 
@@ -325,6 +368,57 @@ mod tests {
         assert_eq!(input.system, "switch");
         assert_eq!(input.name, adapter_label("lichii"));
         assert_eq!(input.path, dir.path().display().to_string());
+    }
+
+    fn lichii_dir_with_profiles() -> tempfile::TempDir {
+        let dir = lichii_dir();
+        let dat = dir
+            .path()
+            .join(waystone_core::adapters::lichii::PROFILES_PATH);
+        std::fs::create_dir_all(dat.parent().unwrap()).unwrap();
+        std::fs::write(
+            &dat,
+            crate::helpers::tests::profiles_dat(&[([0x11; 16], "Kevin"), ([0x42; 16], "Guest")]),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn with_profile(path: &Path, profile: &str) -> AddSource {
+        AddSource {
+            profile: Some(profile.into()),
+            ..add(path)
+        }
+    }
+
+    #[test]
+    fn a_lichii_profile_is_picked_by_name_case_insensitively_or_by_id() {
+        let dir = lichii_dir_with_profiles();
+        let guest = "42".repeat(16);
+        let by_name = input_for_add(&with_profile(dir.path(), "guest")).unwrap();
+        assert_eq!(by_name.profile.as_deref(), Some(guest.as_str()));
+        let by_id = input_for_add(&with_profile(dir.path(), &guest)).unwrap();
+        assert_eq!(by_id.profile.as_deref(), Some(guest.as_str()));
+        assert_eq!(input_for_add(&add(dir.path())).unwrap().profile, None);
+    }
+
+    #[test]
+    fn an_unknown_lichii_profile_lists_the_profiles() {
+        let dir = lichii_dir_with_profiles();
+        let msg = invalid(input_for_add(&with_profile(dir.path(), "nobody")));
+        assert!(msg.contains("No Lichii profile \"nobody\""), "{msg}");
+        assert!(msg.contains("Kevin, Guest"), "{msg}");
+    }
+
+    #[test]
+    fn a_lichii_profile_on_another_adapter_is_refused() {
+        let dir = mgba_dir();
+        let gba = AddSource {
+            system: Some("gba".into()),
+            ..with_profile(dir.path(), "Kevin")
+        };
+        let msg = invalid(input_for_add(&gba));
+        assert!(msg.contains("--lichii-profile"), "{msg}");
     }
 
     #[test]

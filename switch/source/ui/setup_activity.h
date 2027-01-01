@@ -10,7 +10,8 @@
 #include <vector>
 
 // Welcome -> server URL -> WebDAV login. Finishing the login step checks the login against the
-// server, then writes config.json + session.bin and opens the title list.
+// server, then writes config.json + session.bin; the user picker follows for an account without
+// a Waystone user (push_dashboard), then the title list.
 class SetupActivity : public WizardActivity {
   public:
     explicit SetupActivity(Session* session);

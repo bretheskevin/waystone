@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { MainLayout } from "@/features/shell/MainLayout";
 import { useSelection } from "@/features/shell/selection";
 import { SetupWizard } from "@/features/setup/SetupWizard";
+import { UserStep } from "@/features/setup/UserStep";
 import { SignInScreen } from "@/features/signin/SignInScreen";
 import { api, logUi, onLocked } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -80,5 +81,7 @@ export default function App() {
     if (restore.isPending || restore.data?.unlocked) return <Busy />;
     return <SignInScreen serverUrl={app.serverUrl} offline={restore.data?.offline ?? null} onSignedIn={signedIn} />;
   }
+  // Signed in, but nothing syncs before a user (save space) on the server is picked.
+  if (!app.user) return <UserStep onDone={signedIn} />;
   return <MainLayout serverUrl={app.serverUrl} onSessionCleared={signOut} />;
 }

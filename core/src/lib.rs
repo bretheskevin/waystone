@@ -22,4 +22,5 @@ pub mod rom_pair;
 pub mod rom_systems;
 pub mod title_index;
 pub mod url;
+pub mod users;
 pub mod version;

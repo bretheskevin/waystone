@@ -351,6 +351,7 @@ describe("LibraryScreen", () => {
           system: "",
           preset: "retroarch",
           saveDir: "/home/player/.config/retroarch/saves",
+          profile: null,
         }),
       );
       await waitFor(() => expect(mockApi.detectSources).toHaveBeenCalledTimes(2));

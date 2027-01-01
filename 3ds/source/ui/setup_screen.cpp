@@ -168,13 +168,15 @@ void SetupScreen::on_login_checked() {
     }
     session_->config.server_url = wizard_.value(FIELD_SERVER);
     session_->config.username   = wizard_.value(FIELD_USERNAME);
-    session_->dav.server_url    = wizard_.value(FIELD_SERVER);
     session_->dav.user          = wizard_.value(FIELD_USERNAME);
+    // Setup always ends with the user step: a user chosen for an earlier server is dropped.
+    session_->config.user_slug.clear();
+    session_->config.user_name.clear();
     session_->dav.pass          = wizard_.value(FIELD_PASSWORD);
     persist_setup_login(session_->config, session_->config_path.c_str(), session_->dav.pass);
     wizard_.zeroize_secrets();
 
-    printf("[ui] setup: login ok -> loading titles\n");
+    printf("[ui] setup: login ok -> user step (LoadingScreen routes to the user picker)\n");
     update_.release();
     // set_screen deletes 'this' — no member access after this point
     App::instance().set_screen(new LoadingScreen(session_, false));

@@ -2,6 +2,8 @@ package dev.waystone.app.nav
 
 object Routes {
     const val SETUP = "setup"
+    /** The user picker: after setup, at start without a user, and from Settings. */
+    const val USER = "user"
     const val UNLOCK = "unlock"
     const val DASHBOARD = "dashboard"
     const val CONFLICTS = "conflicts"

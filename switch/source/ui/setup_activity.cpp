@@ -107,10 +107,9 @@ void SetupActivity::on_setup_done() {
         schedule_refresh();
         return;
     }
-    printf("[ui] setup: login ok -> saving config + session, dashboard\n");
+    printf("[ui] setup: login ok -> saving config + session, then the account's user (picker if unmapped)\n");
     session_->config.server_url = values_[FIELD_SERVER];
     session_->config.username   = values_[FIELD_USERNAME];
-    session_->dav.server_url    = values_[FIELD_SERVER];
     session_->dav.user          = values_[FIELD_USERNAME];
     session_->dav.pass          = values_[FIELD_PASSWORD];  // copy: zeroize_secrets wipes the source
     zeroize_secrets();

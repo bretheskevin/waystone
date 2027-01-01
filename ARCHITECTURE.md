@@ -14,7 +14,7 @@
 | Core job | Backup **and** cross-device sync, both core in v1 |
 | v1 sources | Native Switch + mGBA (emulator) together |
 | v1 devices | Switch + Android + 3DS on-device apps, + desktop app (GUI + CLI) |
-| Backend model | Self-host per user (BYO server) |
+| Backend model | Self-hosted (BYO server), shared by several users: one save space per user (`users/<slug>/`), one WebDAV login |
 | Backend impl | **Dumb WebDAV** (`dufs`) on Dokploy; no custom server logic |
 | Stack | **Rust pure core (no I/O) + native shells per platform** |
 | Extraction | On-device homebrew does its own save extraction |
@@ -189,13 +189,23 @@ Race-safety by data model (no server logic, no shared-file writes):
 
 ```
 webdav:/waystone/
-  <sys>/<game>/<slot>/              # path_segment slugs
-    heads/<deviceId>.json           # each device writes ONLY its own file
-    blobs/<sha256>.zip              # canonical zip, content-addressed
-    history/<ts>-<deviceId>.json     # append-only pointers
-  <sys>/_titles/<deviceId>.json     # title id -> game name, one per device, plain JSON
-                                    # (written by the Switch app, read by `lichii` targets)
+  users/<slug>/                       # one save space per user (slug = path_segment(name))
+    user.json                         # {"name": "Kévin"}: the display name
+    <sys>/<game>/<slot>/              # path_segment slugs
+      heads/<deviceId>.json           # each device writes ONLY its own file
+      blobs/<sha256>.zip              # canonical zip, content-addressed
+      history/<ts>-<deviceId>.json     # append-only pointers
+    <sys>/_titles/<deviceId>.json     # title id -> game name, one per device, plain JSON
+                                      # (written by the Switch app, read by `lichii` targets)
 ```
+
+**Users.** A device syncs under the WebDAV base `<server_url>/users/<slug>`
+(`core::users::user_base_url`), so every sync path above is relative to the user's
+space; only the login check and the user picker (PROPFIND `users/`, create or join a
+user) talk to the server root. The WebDAV login is shared: the split keeps saves
+apart, it does not stop a configured device from reading another user's space.
+Desktop, 3DS and Android hold one user each (config); the Switch maps each console
+account to a user (`sdmc:/waystone/accounts.tsv`), chosen once.
 
 Every mutable pointer is **per-device** (`heads/<deviceId>.json`); blobs and
 history are **immutable/append-only**. No two clients ever write the same path →
@@ -257,8 +267,8 @@ v1 adapters:
   target path = Lichii's data dir. Saves live under `nand/user/save/`, in the legacy
   layout (`0000000000000000/<profile id>/<TID>/`, device saves under a zero user) or the
   newer one (`account/<uuid hex>/<TID & ~0xFF>/0/`, `device/<TID>/0/`), which wins when it
-  exists. Only the **first** profile of `nand/system/save/8000000000000010/su/avators/profiles.dat`
-  is synced. Lichii keys saves by title id while the console keys group keys by game name:
+  exists. Each source syncs one profile of `nand/system/save/8000000000000010/su/avators/profiles.dat`:
+  the one picked in the source (`profile`), else the first. Lichii keys saves by title id while the console keys group keys by game name:
   the desktop fetches and merges every `switch/_titles/<deviceId>.json` (merged into
   `<config dir>/titles/switch.json`, which keeps names the server dropped), overridden per
   target by its `titles` map; saves whose title id has no name, or whose name normalizes like
@@ -343,5 +353,5 @@ the moment they land.
 ## 12. Deferred / open
 
 - Network transport ergonomics (FTP fallback, LAN discovery) — v1 is direct WebDAV.
-- Multi-user hosted service — explicitly out of scope (self-host per user).
+- Per-user isolation on the server (one WebDAV login per user) and a hosted service — out of scope.
 - GC/pruning policy for `history/` growth.

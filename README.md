@@ -64,6 +64,17 @@ window, with arguments it runs the command in the terminal (`waystone push …`,
 On a headless Linux server the `.deb` still installs the webview libraries, even though the
 CLI never opens a window.
 
+#### Server and user
+
+Several people can share one server: each has a Waystone user (a folder `users/<slug>/` on the
+server), and an install syncs one of them. They share the WebDAV login.
+
+```sh
+waystone init --server https://saves.example.com --username dav --user Kévin  # creates or joins Kévin
+waystone users                                       # the server's users, "*" marks this install's
+waystone user Alice                                  # switch to Alice (creates her if needed)
+```
+
 #### Sources
 
 The folders Waystone syncs live in `config.json`, shared with the app:
@@ -75,7 +86,8 @@ waystone source list                                  # "#<id>  name  adapter  s
 waystone source remove Lichii                         # by name or by number
 ```
 
-`add` also takes `--system`, `--name`, `--preset` and `--save-dir`.
+`add` also takes `--system`, `--name`, `--preset`, `--save-dir` and, for a Lichii source,
+`--lichii-profile <name>` (default: Lichii's first profile).
 
 #### Automatic sync on a server: `waystone watch`
 
@@ -160,7 +172,7 @@ WebDAV over plain HTTP; Dokploy/Traefik supplies TLS + Let's Encrypt.
 cargo build --workspace
 
 # Connect to the server (checks the login, stores it)
-cargo run -p waystone-app -- init --server http://localhost:5000
+cargo run -p waystone-app -- init --server http://localhost:5000 --user Kevin
 
 # Push saves
 cargo run -p waystone-app -- push --source ~/JKSV --adapter jksv --system switch

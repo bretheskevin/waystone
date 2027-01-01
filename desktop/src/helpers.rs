@@ -401,7 +401,8 @@ pub fn lichii_titles(
         .collect()
 }
 
-fn first_lichii_profile(data_dir: &Path) -> Result<LichiiProfile> {
+/// Every used profile slot of the Lichii data dir's `profiles.dat`, in slot order.
+pub fn read_lichii_profiles(data_dir: &Path) -> Result<Vec<LichiiProfile>> {
     let path = data_dir.join(LICHII_PROFILES_PATH);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
@@ -417,8 +418,41 @@ fn first_lichii_profile(data_dir: &Path) -> Result<LichiiProfile> {
             return Err(e).with_context(|| format!("[saves] lichii: read {}", path.display()));
         }
     };
-    let mut profiles = parse_profiles(&bytes).into_iter();
-    let Some(profile) = profiles.next() else {
+    let profiles = parse_profiles(&bytes);
+    log::info!(
+        "[saves] lichii: {} profile(s) in {}",
+        profiles.len(),
+        path.display()
+    );
+    Ok(profiles)
+}
+
+/// The profile of `profiles` whose raw uuid hex is `id` (any case).
+pub fn find_lichii_profile<'a>(
+    profiles: &'a [LichiiProfile],
+    id: &str,
+) -> Option<&'a LichiiProfile> {
+    profiles
+        .iter()
+        .find(|p| p.raw_id().eq_ignore_ascii_case(id))
+}
+
+/// The Lichii profile a target syncs: `profile` (raw uuid hex, any case), or the first used slot
+/// of `profiles.dat` when None.
+pub fn lichii_profile(data_dir: &Path, profile: Option<&str>) -> Result<LichiiProfile> {
+    let profiles = read_lichii_profiles(data_dir)?;
+    let picked = match profile {
+        None => profiles.first().cloned(),
+        Some(id) => {
+            let Some(found) = find_lichii_profile(&profiles, id).cloned() else {
+                log::warn!("[saves] lichii: profile {id} not in profiles.dat");
+                anyhow::bail!("[saves] lichii: profile {id} not in profiles.dat");
+            };
+            Some(found)
+        }
+    };
+    let Some(picked) = picked else {
+        let path = data_dir.join(LICHII_PROFILES_PATH);
         log::warn!("[saves] lichii: no user profile in {}", path.display());
         anyhow::bail!(
             "[saves] lichii: no user profile in {} -- create one in Lichii",
@@ -426,28 +460,25 @@ fn first_lichii_profile(data_dir: &Path) -> Result<LichiiProfile> {
         );
     };
     log::info!(
-        "[saves] lichii profile '{}' ({})",
-        profile.username,
-        profile.raw_id()
+        "[saves] lichii profile '{}' ({}){}",
+        picked.username,
+        picked.raw_id(),
+        if profile.is_none() {
+            " (first slot)"
+        } else {
+            ""
+        }
     );
-    let others: Vec<String> = profiles.map(|p| p.username).collect();
-    if !others.is_empty() {
-        log::info!(
-            "[saves] lichii: {} other profile(s) ignored: {}",
-            others.len(),
-            others.join(", ")
-        );
-    }
-    Ok(profile)
+    Ok(picked)
 }
 
-/// The adapter of a `lichii` target (first profile of `profiles.dat`) with the save tree it read
+/// The adapter of a `lichii` target (its profile, default the first of `profiles.dat`) with the save tree it read
 /// under `SAVE_ROOT` and each file's mtime; a missing save root is an empty tree.
 fn make_lichii_adapter(
     target: &SyncTarget,
     titles: &BTreeMap<String, String>,
 ) -> Result<(LichiiAdapter, RawTree, Vec<Option<std::time::SystemTime>>)> {
-    let profile = first_lichii_profile(&target.path)?;
+    let profile = lichii_profile(&target.path, target.profile.as_deref())?;
     let root = target.path.join(LICHII_SAVE_ROOT);
     let (raw, times) = read_source_tree_timed(&root)
         .inspect_err(|e| log::warn!("[saves] lichii: read {} failed: {e:#}", root.display()))?;
@@ -602,7 +633,7 @@ fn lichii_restore_target(target: &SyncTarget, save: &NormalizedSave) -> Result<R
             save.group_key
         );
     };
-    let profile = first_lichii_profile(&target.path)?;
+    let profile = lichii_profile(&target.path, target.profile.as_deref())?;
     let root = target.path.join(LICHII_SAVE_ROOT);
     let listing = rel_listing(&root)?;
     let adapter = LichiiAdapter::new(profile, BTreeMap::new(), listing.iter().map(String::as_str));
@@ -1901,7 +1932,7 @@ pub(crate) mod tests {
     pub(crate) const SMO: &str = "0100000000010000";
     const ZELDA: &str = "01007EF00011E000";
 
-    fn profiles_dat(users: &[([u8; 16], &str)]) -> Vec<u8> {
+    pub(crate) fn profiles_dat(users: &[([u8; 16], &str)]) -> Vec<u8> {
         let mut buf = vec![0u8; 0x650];
         for (i, (uuid, name)) in users.iter().enumerate() {
             let base = 0x10 + i * 0xC8;
@@ -2054,6 +2085,77 @@ pub(crate) mod tests {
 
         let keys: Vec<&str> = saves.iter().map(|s| s.group_key.as_str()).collect();
         assert_eq!(keys, vec!["switch/supermarioodyssey/main"]);
+    }
+
+    #[test]
+    fn lichii_profile_none_is_the_first_used_slot() {
+        let data = lichii_data_dir();
+        let p = lichii_profile(data.path(), None).unwrap();
+        assert_eq!(p.username, "kevin");
+        assert_eq!(p.uuid, LICHII_UUID);
+    }
+
+    #[test]
+    fn lichii_profile_some_picks_that_profile() {
+        let data = lichii_data_dir();
+        let id = LichiiProfile {
+            uuid: [0x42; 16],
+            username: String::new(),
+        }
+        .raw_id();
+        let p = lichii_profile(data.path(), Some(&id)).unwrap();
+        assert_eq!(p.username, "guest");
+        let upper = id.to_ascii_uppercase();
+        assert_eq!(
+            lichii_profile(data.path(), Some(&upper)).unwrap().username,
+            "guest"
+        );
+    }
+
+    #[test]
+    fn lichii_profile_missing_id_is_an_error() {
+        let data = lichii_data_dir();
+        let err = lichii_profile(data.path(), Some("deadbeef"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "[saves] lichii: profile deadbeef not in profiles.dat");
+    }
+
+    #[test]
+    fn lichii_profiles_lists_every_used_slot() {
+        let data = lichii_data_dir();
+        let names: Vec<String> = read_lichii_profiles(data.path())
+            .unwrap()
+            .into_iter()
+            .map(|p| p.username)
+            .collect();
+        assert_eq!(names, vec!["kevin", "guest"]);
+    }
+
+    #[test]
+    fn lichii_target_with_a_profile_reads_that_profiles_saves() {
+        let data = lichii_data_dir();
+        let guest = LichiiProfile {
+            uuid: [0x42; 16],
+            username: "guest".into(),
+        };
+        write(
+            &lichii_save_dir(
+                data.path(),
+                &format!("0000000000000000/{}/{SMO}/save.bin", guest.legacy_dir()),
+            ),
+            b"guest",
+        );
+        let mut titles = BTreeMap::new();
+        titles.insert(SMO.to_string(), "Super Mario Odyssey".to_string());
+        let first = load_lichii_saves(&lichii_target(data.path()), &titles).unwrap();
+        assert!(first.is_empty(), "the first profile has no save");
+        let target = SyncTarget {
+            profile: Some(guest.raw_id()),
+            ..lichii_target(data.path())
+        };
+        let saves = load_lichii_saves(&target, &titles).unwrap();
+        assert_eq!(saves.len(), 1);
     }
 
     #[test]

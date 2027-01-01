@@ -1,5 +1,6 @@
 // In-memory backend for previewing the UI in a plain browser (`pnpm dev` without Tauri).
-// `?mock=setup` starts on the setup wizard, `?mock=locked` on the sign-in screen.
+// `?mock=setup` starts on the setup wizard, `?mock=locked` on the sign-in screen, `?mock=nouser` on
+// the user step.
 import type { SyncEvents, Unlisten } from "./api";
 import { countOf } from "./format";
 import { shiftedTargetId } from "./scans";
@@ -9,6 +10,7 @@ import type {
   DetectedSource,
   FolderLayout,
   HistoryView,
+  LichiiProfile,
   SaveRow,
   Settings,
   SnapshotView,
@@ -18,6 +20,7 @@ import type {
   Target,
   TargetInput,
   TargetScan,
+  User,
 } from "./types";
 
 type Listener = (payload: unknown) => void;
@@ -156,6 +159,11 @@ export function createMockBackend() {
     unlocked: mode !== "setup" && mode !== "locked",
     serverUrl: "https://saves.home.example",
     username: "player" as string | null,
+    users: [
+      { slug: "player", name: "Player" },
+      { slug: "sam", name: "Sam" },
+    ] as User[],
+    user: (mode === "setup" || mode === "nouser" ? null : { slug: "player", name: "Player" }) as User | null,
     targets: seedTargets(),
     rows: seedRows(),
     settings: { conflictPolicy: "prompt", safetyBackup: true, autoSync: true, startAtLogin: false },
@@ -247,6 +255,7 @@ export function createMockBackend() {
       configured: state.configured,
       serverUrl: state.configured ? state.serverUrl : "",
       username: state.username,
+      user: state.user,
       unlocked: state.unlocked,
       logDir: "/home/player/.local/state/waystone/logs",
     }),
@@ -268,6 +277,21 @@ export function createMockBackend() {
       state.serverUrl = String(a.serverUrl);
       state.username = String(a.username);
     },
+    list_users: () => (requireUnlocked(), state.users),
+    choose_user: (a) => {
+      requireUnlocked();
+      const name = String(a.name).trim();
+      if (!name) throw { code: "invalid", message: "Name the user." };
+      const slug = name.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+      const user = state.users.find((u) => u.slug === slug) ?? { slug, name };
+      if (!state.users.includes(user)) state.users = [...state.users, user];
+      state.user = user;
+      return user;
+    },
+    lichii_profiles: (): LichiiProfile[] => [
+      { id: "00112233445566778899aabbccddeeff", name: "Player" },
+      { id: "42424242424242424242424242424242", name: "Guest" },
+    ],
     list_targets: () => (requireUnlocked(), state.targets),
     upsert_target: (a) => {
       const submitted = a.target as TargetInput;

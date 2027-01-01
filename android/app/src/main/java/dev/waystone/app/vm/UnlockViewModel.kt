@@ -47,6 +47,7 @@ class UnlockViewModel(
                     _navigateTo.value = NavEvent(Routes.DASHBOARD)
                     Log.i(TAG, "[session] auto sign-in succeeded (stored creds)")
                 }
+                UnlockResult.NeedsUser -> toUserStep("auto sign-in")
                 is UnlockResult.Form -> {
                     if (result.clearedStoredSession) {
                         Log.e(TAG, "[session] auto sign-in failed; server rejected stored creds, cleared them")
@@ -72,6 +73,7 @@ class UnlockViewModel(
                     _navigateTo.value = NavEvent(Routes.DASHBOARD)
                     Log.i(TAG, "[session] sign-in succeeded")
                 }
+                UnlockResult.NeedsUser -> toUserStep("sign-in")
                 is UnlockResult.Failed -> {
                     Log.e(TAG, "[session] sign-in failed: ${result.message}")
                     _uiState.value = UiState.Error(result.message)
@@ -97,6 +99,11 @@ class UnlockViewModel(
                 _uiState.value = UiState.Error(e.message ?: "Could not forget this server")
             }
         }
+    }
+
+    private fun toUserStep(how: String) {
+        Log.i(TAG, "[user] $how succeeded but no user is picked: user step")
+        _navigateTo.value = NavEvent(Routes.USER, clearBackStack = true)
     }
 
     fun consumeNavigation() {

@@ -4,13 +4,17 @@ import type {
   DetectedLayout,
   DetectedSource,
   FolderLayout,
+  LichiiProfile,
   SaveRow,
   Settings,
   SourceCatalog,
   Target,
   TargetInput,
   TargetScan,
+  User,
 } from "@/lib/types";
+
+export const user = (name: string, slug = name.toLowerCase()): User => ({ slug, name });
 
 export const appInfo = (over: Partial<AppInfo> = {}): AppInfo => ({
   version: "0.8.0",
@@ -18,6 +22,7 @@ export const appInfo = (over: Partial<AppInfo> = {}): AppInfo => ({
   configured: true,
   serverUrl: "https://saves.example.test",
   username: "player",
+  user: user("Kevin"),
   unlocked: true,
   logDir: "/logs",
   ...over,
@@ -115,6 +120,9 @@ export function makeApi() {
     signIn: vi.fn().mockResolvedValue(undefined),
     checkServerUrl: vi.fn().mockResolvedValue(undefined),
     setup: vi.fn().mockResolvedValue(undefined),
+    listUsers: vi.fn().mockResolvedValue([user("Bob"), user("Kevin")]),
+    chooseUser: vi.fn().mockImplementation(async (name: string) => user(name.trim())),
+    lichiiProfiles: vi.fn().mockResolvedValue([] as LichiiProfile[]),
     listTargets: vi.fn().mockResolvedValue([target()]),
     upsertTarget: vi.fn().mockResolvedValue([target()]),
     removeTarget: vi.fn().mockResolvedValue([]),

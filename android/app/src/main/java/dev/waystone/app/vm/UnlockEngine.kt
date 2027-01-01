@@ -1,6 +1,7 @@
 package dev.waystone.app.vm
 
 import dev.waystone.app.log.Log
+import dev.waystone.data.config.Settings
 import dev.waystone.data.sync.SyncRepository
 import dev.waystone.data.sync.runCatchingCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,6 +9,9 @@ import uniffi.waystone_mobile.WebDav
 
 sealed interface UnlockResult {
     data class Unlocked(val dav: WebDav, val sync: SyncRepository) : UnlockResult
+
+    /** Signed in, but no user is picked on this device yet: the user step comes first. */
+    data object NeedsUser : UnlockResult
 
     /** Show the sign-in form; true when the stored creds were cleared (fresh sign-in required). */
     data class Form(val clearedStoredSession: Boolean) : UnlockResult
@@ -50,11 +54,12 @@ class UnlockEngine(
         }
         creds.second.fill('\u0000')
         return runCatchingCancellable {
-            val dav = davProvider.current() ?: error("Server is not configured")
+            val root = davProvider.root() ?: error(NOT_CONFIGURED)
             // Probe the server so rejected stored creds (401) surface here, not mid-sync.
-            checkWebdavLogin(dav, log)
+            checkWebdavLogin(root, log)
             log("[session] auto sign-in: stored creds accepted")
-            UnlockResult.Unlocked(dav, SyncRepository(dav, settings.load().deviceId))
+            val loaded = settings.load()
+            openUserSession(root, loaded) { storedUserDav() }
         }.getOrElse { e ->
             log("[session] auto sign-in failed: ${e.javaClass.simpleName}; clearing stored creds")
             sessionCredStore.clear()
@@ -66,22 +71,29 @@ class UnlockEngine(
     suspend fun submit(): UnlockResult {
         val loaded = settings.load()
         val havePassword = webdavPassword.isNotEmpty()
-        val dav = when {
+        val username = loaded.username ?: ""
+        val root = when {
             havePassword -> {
-                if (loaded.serverUrl.isBlank()) return UnlockResult.Failed("Server is not configured")
-                davFactory.create(loaded.serverUrl, loaded.username ?: "", String(webdavPassword))
+                if (loaded.serverUrl.isBlank()) return UnlockResult.Failed(NOT_CONFIGURED)
+                davFactory.create(loaded.serverUrl, username, String(webdavPassword))
             }
             needsWebdavPassword.value -> return UnlockResult.Failed("WebDAV password is required")
-            else -> davProvider.current() ?: return UnlockResult.Failed("Server is not configured")
+            else -> davProvider.root() ?: return UnlockResult.Failed(NOT_CONFIGURED)
         }
         return try {
             runCatchingCancellable {
-                checkWebdavLogin(dav, log)
-                if (havePassword && !sessionCredStore.saveCreds(loaded.username ?: "", webdavPassword.copyOf())) {
+                checkWebdavLogin(root, log)
+                if (havePassword && !sessionCredStore.saveCreds(username, webdavPassword.copyOf())) {
                     log("[session] sign-in: storing the WebDAV creds failed; session kept for this run only")
                 }
                 log("[session] sign-in succeeded (newPassword=$havePassword)")
-                UnlockResult.Unlocked(dav, SyncRepository(dav, loaded.deviceId))
+                openUserSession(root, loaded) { slug ->
+                    if (havePassword) {
+                        davFactory.create(loaded.serverUrl, username, String(webdavPassword), slug)
+                    } else {
+                        storedUserDav()
+                    }
+                }
             }.getOrElse { e ->
                 log("[session] sign-in failed: ${e.javaClass.simpleName}: ${e.message}")
                 UnlockResult.Failed(e.message ?: "Sign-in failed")
@@ -91,9 +103,30 @@ class UnlockEngine(
         }
     }
 
+    /** After the login check: the user step when none is picked, else that user's session (space ensured once). */
+    private suspend fun openUserSession(
+        root: WebDav,
+        loaded: Settings,
+        userDav: suspend (slug: String) -> WebDav,
+    ): UnlockResult {
+        val slug = loaded.userSlug
+        if (slug == null) {
+            log("[user] no user picked on this device: user step")
+            return UnlockResult.NeedsUser
+        }
+        ensureUserSpaceLogged(root, slug, log)
+        val dav = userDav(slug)
+        log("[session] session opened for user $slug")
+        return UnlockResult.Unlocked(dav, SyncRepository(dav, loaded.deviceId))
+    }
+
+    /** The sync dav from the stored creds, at the saved user's space. */
+    private suspend fun storedUserDav(): WebDav = davProvider.current() ?: error(NOT_CONFIGURED)
+
     internal fun webdavPasswordRef(): CharArray = webdavPassword
 
     private companion object {
         const val TAG = "WS:UNLOCK"
+        const val NOT_CONFIGURED = "Server is not configured"
     }
 }

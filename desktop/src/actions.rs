@@ -5,7 +5,8 @@ use crate::config::{SyncTarget, WaystoneConfig};
 use crate::helpers;
 use crate::keychain::SecretStore;
 use crate::model::{
-    ConflictEntry, HeadInfo, HistoryView, SaveRow, SnapshotView, TargetScan, TargetStatus,
+    ConflictEntry, HeadInfo, HistoryView, LichiiProfileView, SaveRow, SnapshotView, TargetScan,
+    TargetStatus,
 };
 use crate::net_status::{self, NoInternetReason};
 use crate::sync_run::{self, NoProgress, RunMode, Selection};
@@ -16,7 +17,9 @@ use std::sync::Arc;
 use waystone_core::conflict::{self, ConflictPolicy, SyncDecision};
 use waystone_core::model::{NormalizedSave, SystemId};
 use waystone_core::url::redact_userinfo;
+use waystone_core::users::{User, user_base_url};
 use waystone_sync::engine::{self, PlanAction, PlanEntry, SyncProgressSink, SyncSummary};
+use waystone_sync::users::{create_user, ensure_user_space};
 use zeroize::{Zeroize, Zeroizing};
 
 /// A signed-in session. Drop the last `blocking_dav` on a blocking thread: reqwest's blocking
@@ -558,14 +561,93 @@ pub async fn restore_snapshot(
     Ok(())
 }
 
-/// Rebuilds the session from the keychain (no prompt); None when absent/other server/unusable.
+/// Base URL of a session's sync clients: the user's save space (`users/<slug>`), or the server
+/// root before a user is picked (then nothing syncs: `config::require_user`).
+pub fn session_base_url(server_url: &str, user: Option<&str>) -> String {
+    match user {
+        Some(slug) => user_base_url(server_url, slug),
+        None => server_url.trim_end_matches('/').to_string(),
+    }
+}
+
+/// Sync clients on `user`'s save space (or the root without one).
+async fn session_creds(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<SessionCreds> {
+    let base = session_base_url(server_url, user);
+    let blocking = make_blocking_dav(&base, username.clone(), password.clone()).await?;
+    log::info!(
+        "[session] WebDAV clients on {} (user={user:?})",
+        redact_userinfo(&base)
+    );
+    Ok(SessionCreds {
+        dav: Arc::new(WebDavClient::new(&base, username, password)),
+        blocking_dav: Arc::new(blocking),
+    })
+}
+
+/// A blocking client on the server root (login check, users), dropped on the blocking thread.
+async fn with_root_dav<T: Send + 'static>(
+    server_url: &str,
+    username: Option<String>,
+    password: Option<String>,
+    work: impl FnOnce(&BlockingWebDav) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let url = server_url.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let root = BlockingWebDav::new(&url, username, password);
+        work(&root)
+    })
+    .await
+    .context("root WebDAV task")?
+}
+
+/// Makes sure the user's space exists on the server, once per opened session; a failure is
+/// only logged (the session still opens, the next write reports it).
+async fn prepare_user_space(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
+    password: Option<String>,
+) {
+    let Some(slug) = user.map(str::to_owned) else {
+        return;
+    };
+    log::info!("[user] ensuring the space of {slug}");
+    let outcome = with_root_dav(server_url, username, password, move |root| {
+        ensure_user_space(root, &slug).map_err(anyhow::Error::from)
+    })
+    .await;
+    if let Err(e) = outcome {
+        log::warn!("[user] ensuring the user space failed (session kept): {e:#}");
+    }
+}
+
+/// A session on `user`'s space with a known login (no login check): ensures the space first.
+pub async fn open_session(
+    server_url: &str,
+    user: Option<&str>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<SessionCreds> {
+    prepare_user_space(server_url, user, username.clone(), password.clone()).await;
+    session_creds(server_url, user, username, password).await
+}
+
+/// Rebuilds the session from the keychain (no prompt) on `user`'s space; None when
+/// absent/other server/unusable. The user space is ensured in the background (an offline start
+/// must not wait for it).
 pub async fn restore_session(
     store: &dyn SecretStore,
     server_url: &str,
+    user: Option<&str>,
     config_username: Option<String>,
 ) -> Option<SessionCreds> {
     log::info!(
-        "[session] restoring keychain session for {}",
+        "[session] restoring keychain session for {} (user={user:?})",
         redact_userinfo(server_url)
     );
     let session = crate::keychain::load_session(store, server_url)?;
@@ -575,43 +657,56 @@ pub async fn restore_session(
         log::info!("[session] keychain session has no WebDAV password for {username:?}; prompting");
         return None;
     }
-    let blocking = match make_blocking_dav(server_url, username.clone(), password.clone()).await {
-        Ok(b) => b,
+    let creds = match session_creds(server_url, user, username.clone(), password.clone()).await {
+        Ok(c) => c,
         Err(e) => {
             log::warn!("[session] keychain session restore: WebDAV client failed ({e:#})");
             return None;
         }
     };
+    if let Some(slug) = user.map(str::to_owned) {
+        let url = server_url.to_owned();
+        tokio::spawn(async move {
+            prepare_user_space(&url, Some(&slug), username, password).await;
+        });
+    }
     log::info!("[session] keychain session restored");
-    Some(SessionCreds {
-        dav: Arc::new(WebDavClient::new(server_url, username, password)),
-        blocking_dav: Arc::new(blocking),
-    })
+    Some(creds)
 }
 
-/// New WebDAV clients with `password`; persists it in the keychain session.
+/// New WebDAV clients on `user`'s space with `password`; persists it in the keychain session.
 pub async fn rebuild_creds(
     server_url: &str,
+    user: Option<&str>,
     username: Option<String>,
     password: Zeroizing<String>,
     store: &dyn SecretStore,
 ) -> Result<SessionCreds> {
     let typed = || Some(password.to_string());
-    match make_blocking_dav(server_url, username.clone(), typed()).await {
-        Ok(blocking) => {
+    match session_creds(server_url, user, username.clone(), typed()).await {
+        Ok(creds) => {
             log::info!("[session] WebDAV clients rebuilt with the new password");
-            let dav = WebDavClient::new(server_url, username.clone(), typed());
             crate::cli_session::remember(store, server_url, username, typed());
-            Ok(SessionCreds {
-                dav: Arc::new(dav),
-                blocking_dav: Arc::new(blocking),
-            })
+            Ok(creds)
         }
         Err(e) => {
             log::warn!("[session] rebuilding WebDAV client failed: {e:#}");
             Err(e)
         }
     }
+}
+
+/// The session's login on `user`'s space (a user change: same password, new base URL).
+pub async fn rebase_creds(
+    creds: &SessionCreds,
+    server_url: &str,
+    user: Option<&str>,
+) -> Result<SessionCreds> {
+    let (username, password) = creds.dav.login();
+    session_creds(server_url, user, username, password)
+        .await
+        .inspect(|_| log::info!("[session] session moved to user {user:?}"))
+        .inspect_err(|e| log::warn!("[session] moving the session to user {user:?} failed: {e:#}"))
 }
 
 /// Checks the login with a PROPFIND of the server root (a refused login fails with its status).
@@ -639,19 +734,21 @@ async fn check_login(dav: &WebDavClient, server_url: &str) -> Result<()> {
     }
 }
 
-/// Signs in with the WebDAV password (checks the login) and remembers the session in the
-/// keychain.
+/// Signs in with the WebDAV password (checks the login on the server root), ensures `user`'s
+/// space and remembers the session in the keychain. Without a user the session's clients sit on
+/// the root and nothing syncs until one is picked.
 pub async fn sign_in(
     server_url: &str,
+    user: Option<&str>,
     username: Option<String>,
     webdav_password: Option<String>,
     store: &dyn SecretStore,
 ) -> Result<SessionCreds> {
     log::info!(
-        "[session] sign in to {} (user={username:?})",
+        "[session] sign in to {} (login={username:?}, user={user:?})",
         redact_userinfo(server_url)
     );
-    match try_sign_in(server_url, username.clone(), webdav_password.clone()).await {
+    match try_sign_in(server_url, user, username.clone(), webdav_password.clone()).await {
         Ok(creds) => {
             log::info!("[session] signed in to {}", redact_userinfo(server_url));
             crate::cli_session::remember(store, server_url, username, webdav_password);
@@ -669,20 +766,80 @@ pub async fn sign_in(
 
 async fn try_sign_in(
     server_url: &str,
+    user: Option<&str>,
     username: Option<String>,
     webdav_password: Option<String>,
 ) -> Result<SessionCreds> {
-    let dav = WebDavClient::new(server_url, username.clone(), webdav_password.clone());
-    check_login(&dav, server_url).await?;
-    let blocking_dav = make_blocking_dav(server_url, username, webdav_password).await?;
-    Ok(SessionCreds {
-        dav: Arc::new(dav),
-        blocking_dav: Arc::new(blocking_dav),
+    let root = WebDavClient::new(server_url, username.clone(), webdav_password.clone());
+    check_login(&root, server_url).await?;
+    drop(root);
+    prepare_user_space(server_url, user, username.clone(), webdav_password.clone()).await;
+    session_creds(server_url, user, username, webdav_password).await
+}
+
+/// The server's users, listed from its root.
+pub async fn list_users(
+    server_url: &str,
+    username: Option<String>,
+    webdav_password: Option<String>,
+) -> Result<Vec<User>> {
+    log::info!(
+        "[user] listing the users of {}",
+        redact_userinfo(server_url)
+    );
+    with_root_dav(server_url, username, webdav_password, |root| {
+        waystone_sync::users::list_users(root).map_err(anyhow::Error::from)
     })
+    .await
+    .inspect(|users| log::info!("[user] {} user(s) on the server", users.len()))
+    .inspect_err(|e| log::warn!("[user] listing users failed: {e:#}"))
+}
+
+/// Creates the user called `name`, or joins it when it exists; the caller saves it in the
+/// config and moves the session to its space.
+pub async fn choose_user(
+    server_url: &str,
+    username: Option<String>,
+    webdav_password: Option<String>,
+    name: &str,
+) -> Result<User> {
+    log::info!("[user] choosing user {name:?}");
+    let name = name.to_owned();
+    with_root_dav(server_url, username, webdav_password, move |root| {
+        create_user(root, &name).map_err(anyhow::Error::from)
+    })
+    .await
+    .inspect(|u| log::info!("[user] chose {} ({})", u.name, u.slug))
+    .inspect_err(|e| log::warn!("[user] choosing a user failed: {e:#}"))
+}
+
+/// `list_users` with the session's login.
+pub async fn list_users_in(creds: &SessionCreds, server_url: &str) -> Result<Vec<User>> {
+    let (username, password) = creds.dav.login();
+    list_users(server_url, username, password).await
+}
+
+/// `choose_user` with the session's login.
+pub async fn choose_user_in(creds: &SessionCreds, server_url: &str, name: &str) -> Result<User> {
+    let (username, password) = creds.dav.login();
+    choose_user(server_url, username, password, name).await
+}
+
+/// The profiles of the Lichii data dir `path` (blocking: reads `profiles.dat`).
+pub fn lichii_profiles(path: &std::path::Path) -> Result<Vec<LichiiProfileView>> {
+    let profiles = helpers::read_lichii_profiles(path)?;
+    Ok(profiles
+        .into_iter()
+        .map(|p| LichiiProfileView {
+            id: p.raw_id(),
+            name: p.username,
+        })
+        .collect())
 }
 
 /// First-run setup: the same login check as `sign_in` (a PROPFIND of the root), from the setup
-/// form's fields, where an empty `username` / `password` means none.
+/// form's fields, where an empty `username` / `password` means none. No user is picked yet: the
+/// session sits on the root until `choose_user` + `rebase_creds`.
 pub async fn setup(
     server_url: &str,
     username: &str,
@@ -693,7 +850,7 @@ pub async fn setup(
     let user = (!username.is_empty()).then(|| username.to_owned());
     let pass = (!password.is_empty()).then(|| password.clone());
     password.zeroize();
-    sign_in(server_url, user, pass, store).await
+    sign_in(server_url, None, user, pass, store).await
 }
 
 /// PNG of the 32x32 banner icon of the NDS ROM behind `group_key`; None when the target is not
@@ -931,23 +1088,27 @@ mod tests {
         let store = MemoryStore::default();
         crate::cli_session::remember(&store, "http://nopw", Some("bob".into()), None);
         assert!(
-            restore_session(&store, "http://nopw", None).await.is_none(),
+            restore_session(&store, "http://nopw", None, None)
+                .await
+                .is_none(),
             "a user without a stored WebDAV password must be prompted"
         );
         crate::cli_session::remember(&store, "http://srv", Some("bob".into()), Some("pw".into()));
-        let creds = restore_session(&store, "http://srv", None)
+        let creds = restore_session(&store, "http://srv", None, None)
             .await
             .expect("session restored");
         tokio::task::spawn_blocking(move || drop(creds))
             .await
             .unwrap();
         assert!(
-            restore_session(&store, "http://other", None)
+            restore_session(&store, "http://other", None, None)
                 .await
                 .is_none()
         );
         assert!(
-            restore_session(&store, "http://srv", None).await.is_none(),
+            restore_session(&store, "http://srv", None, None)
+                .await
+                .is_none(),
             "stale entry cleared"
         );
     }

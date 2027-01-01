@@ -23,6 +23,9 @@ public:
         bool success = false;
         std::string error;
         std::vector<TitleInfo> titles;  // populated by worker on success
+        // success but session->uid has no Waystone user yet: the user picker opens with `users`.
+        bool needs_user = false;
+        std::vector<WsUser> users;
     };
 
     // worker: runs on a background thread; must not touch borealis.
@@ -77,5 +80,16 @@ private:
 // session->uid. session->dav must be populated.
 std::vector<TitleInfo> load_titles_after_sign_in(Session* session);
 
-// After setup: run load_titles_after_sign_in on a LoadingActivity, then push the dashboard.
+// Worker thread, once the login is known good: session->uid's Waystone user (accounts.tsv) ->
+// open_session_as. An unmapped account clears the sync URL and returns needs_user with the
+// server's users (error when they cannot be listed).
+LoadingActivity::LoadResult open_user_session(Session* session);
+
+// Worker thread: the session syncs as `user` (sync URL), ensure_user_space (failure logged, not
+// fatal), title list. Used directly once a user is picked, so a failed accounts.tsv write still
+// opens the picked user's session (asked again at the next boot).
+LoadingActivity::LoadResult open_session_as(Session* session, const WsUser& user);
+
+// After setup: run open_user_session on a LoadingActivity, then push the dashboard (or the
+// user picker).
 void push_dashboard(Session* session);

@@ -93,3 +93,19 @@ pub struct RomPairing {
     pub save_paths: Vec<String>,
     pub flavor: String,
 }
+
+/// One person's save space on a shared server (`users/<slug>/`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct User {
+    pub slug: String,
+    pub name: String,
+}
+
+impl From<waystone_core::users::User> for User {
+    fn from(u: waystone_core::users::User) -> Self {
+        Self {
+            slug: u.slug,
+            name: u.name,
+        }
+    }
+}

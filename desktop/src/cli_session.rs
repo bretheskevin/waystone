@@ -1,11 +1,12 @@
 use crate::actions::{self, SessionCreds};
-use crate::config::WaystoneConfig;
+use crate::config::{WaystoneConfig, require_user};
 use crate::keychain::{SecretStore, StoredSession, load_session, save_session};
 use crate::net_status::{self, NoInternetReason};
-use crate::webdav::{BlockingWebDav, make_blocking_dav};
+use crate::webdav::BlockingWebDav;
 use anyhow::Result;
 use std::sync::Arc;
 use waystone_core::url::redact_userinfo;
+use waystone_core::users::User;
 use zeroize::Zeroizing;
 
 /// The server (or the whole network) is unreachable; the CLI exits with code 2.
@@ -108,6 +109,7 @@ async fn open_headless_with(
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Option<SessionCreds>> {
     let url = require_server(cfg)?;
+    let slug = require_user(cfg)?.slug.as_str();
     log::info!("[net] headless open: probing {}", redact_userinfo(url));
     if let Some(reason) = actions::offline_reason(url.to_string()).await {
         log::info!(
@@ -116,7 +118,9 @@ async fn open_headless_with(
         );
         return Ok(None);
     }
-    if let Some(creds) = actions::restore_session(store, url, cfg.username.clone()).await {
+    if let Some(creds) =
+        actions::restore_session(store, url, Some(slug), cfg.username.clone()).await
+    {
         log::info!("[session] headless open: keychain session restored");
         return Ok(Some(creds));
     }
@@ -131,7 +135,7 @@ async fn open_headless_with(
         );
     }
     log::info!("[session] headless open: signing in");
-    match actions::sign_in(url, username, password, store).await {
+    match actions::sign_in(url, Some(slug), username, password, store).await {
         Ok(creds) => {
             log::info!("[session] headless open: signed in");
             Ok(Some(creds))
@@ -265,6 +269,7 @@ pub async fn open(
     username_override: Option<String>,
     store: &dyn SecretStore,
 ) -> Result<CliSession> {
+    require_user(cfg)?;
     ensure_online(&cfg.server_url).await?;
     open_with(cfg, username_override, store, &prompt_secret).await
 }
@@ -275,8 +280,38 @@ pub async fn open_with(
     store: &dyn SecretStore,
     prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<CliSession> {
+    let slug = require_user(cfg)?.slug.as_str();
+    let stored = load_session(store, &cfg.server_url);
+    let had_session = stored.is_some();
+    let (username, password) = webdav_login(cfg, stored, username_override, store, prompt)?;
+    let creds = if had_session {
+        let creds = actions::open_session(&cfg.server_url, Some(slug), username, password).await?;
+        log::info!("[session] CLI session opened from the keychain (user {slug})");
+        creds
+    } else {
+        let creds =
+            actions::sign_in(&cfg.server_url, Some(slug), username, password, store).await?;
+        log::info!("[session] CLI session opened after signing in (user {slug})");
+        creds
+    };
+    let blocking = Arc::clone(&creds.blocking_dav);
+    actions::drop_off_runtime(creds);
+    Ok(CliSession { blocking })
+}
+
+/// The WebDAV login for `cfg`'s server, without checking it: the keychain session's (`stored`)
+/// identity (`session_identity`) or the configured username, and its password
+/// (`resolve_webdav_password`, prompting when unknown). A password typed for a keychain session
+/// that had none is remembered.
+pub fn webdav_login(
+    cfg: &WaystoneConfig,
+    stored: Option<StoredSession>,
+    username_override: Option<String>,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(Option<String>, Option<String>)> {
     let username = username_override.or_else(|| cfg.username.clone());
-    match load_session(store, &cfg.server_url) {
+    match stored {
         Some(s) => {
             let (username, stored) = session_identity(&s, username);
             let had_stored = stored.is_some();
@@ -284,32 +319,135 @@ pub async fn open_with(
             if !had_stored && password.is_some() {
                 remember(store, &cfg.server_url, username.clone(), password.clone());
             }
-            let blocking = make_blocking_dav(&cfg.server_url, username, password).await?;
-            log::info!("[session] CLI session opened from the keychain");
-            Ok(CliSession {
-                blocking: Arc::new(blocking),
-            })
+            Ok((username, password))
         }
         None => {
             let password = resolve_webdav_password(username.as_deref(), None, prompt)?;
-            let creds = actions::sign_in(&cfg.server_url, username, password, store).await?;
-            log::info!("[session] CLI session opened after signing in");
-            let blocking = Arc::clone(&creds.blocking_dav);
-            actions::drop_off_runtime(creds);
-            Ok(CliSession { blocking })
+            Ok((username, password))
         }
     }
+}
+
+/// The configured server and its WebDAV login (`webdav_login` with the keychain session), for
+/// the user commands that talk to the server root.
+fn root_login<'a>(
+    cfg: &'a WaystoneConfig,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(&'a str, Option<String>, Option<String>)> {
+    let url = require_server(cfg)?;
+    let (username, password) = webdav_login(cfg, load_session(store, url), None, store, prompt)?;
+    Ok((url, username, password))
+}
+
+/// `waystone users`: the server's users, listed from its root.
+pub async fn list_users_with(
+    cfg: &WaystoneConfig,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<Vec<User>> {
+    let (url, username, password) = root_login(cfg, store, prompt)?;
+    actions::list_users(url, username, password).await
+}
+
+/// `waystone user <name>`: creates or joins `name` (the caller saves it in the config).
+pub async fn choose_user_with(
+    cfg: &WaystoneConfig,
+    name: &str,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<User> {
+    let (url, username, password) = root_login(cfg, store, prompt)?;
+    actions::choose_user(url, username, password, name).await
+}
+
+/// The lines of `waystone users`: `name (slug)`, the configured user marked with `*`.
+pub fn user_lines(users: &[User], current: Option<&User>) -> Vec<String> {
+    if users.is_empty() {
+        return vec!["No users yet.".to_string()];
+    }
+    users
+        .iter()
+        .map(|u| {
+            let mark = if current.is_some_and(|c| c.slug == u.slug) {
+                '*'
+            } else {
+                ' '
+            };
+            format!("{mark} {} ({})", u.name, u.slug)
+        })
+        .collect()
+}
+
+/// The user `waystone init` ends with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitUser {
+    /// `--user <name>`: created when new, joined when it exists.
+    Choose(String),
+    /// No `--user`: the configured user, on the same server.
+    Keep(User),
+}
+
+/// `waystone init`'s user, decided before any request: `--user`, else the one `cfg` keeps on
+/// `server` (`WaystoneConfig::user_for`); neither is an error.
+pub fn init_user(
+    cfg: &WaystoneConfig,
+    server: &str,
+    user_name: Option<String>,
+) -> Result<InitUser> {
+    if let Some(name) = user_name {
+        return Ok(InitUser::Choose(name));
+    }
+    let Some(kept) = cfg.user_for(server) else {
+        log::warn!("[user] init refused: no --user and none configured for this server");
+        anyhow::bail!("pick a user with --user <name> (created when new, joined when it exists)");
+    };
+    log::info!("[user] init keeps user {} ({})", kept.name, kept.slug);
+    Ok(InitUser::Keep(kept))
+}
+
+/// `waystone init`: checks the login on `server` (remembering it), then creates or joins the
+/// user (`init_user`). Returns the config to save and its user.
+pub async fn init_with(
+    mut cfg: WaystoneConfig,
+    server: &str,
+    username: Option<String>,
+    user: InitUser,
+    store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<(WaystoneConfig, User)> {
+    let password = resolve_webdav_password(username.as_deref(), None, prompt)?;
+    let creds = actions::setup(
+        server,
+        username.as_deref().unwrap_or_default(),
+        password.clone().unwrap_or_default(),
+        store,
+    )
+    .await
+    .inspect_err(|e| log::warn!("[session] cli init failed: {e:#}"))?;
+    actions::drop_off_runtime(creds);
+    cfg.server_url = server.to_string();
+    cfg.username = username.clone();
+    let user = match user {
+        InitUser::Choose(name) => actions::choose_user(server, username, password, &name).await?,
+        InitUser::Keep(kept) => kept,
+    };
+    cfg.user = Some(user.clone());
+    Ok((cfg, user))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::is_no_user;
+    use crate::config::tests::user;
     use crate::keychain::MemoryStore;
     use crate::webdav::WebDavClient;
 
     fn cfg(url: &str) -> WaystoneConfig {
         WaystoneConfig {
             server_url: url.into(),
+            user: Some(user("kevin", "Kevin")),
             ..Default::default()
         }
     }
@@ -516,6 +654,14 @@ mod tests {
 
     /// `stub_server` that also records each request line.
     fn logged_stub_server(status: &'static str, body: Vec<u8>) -> (String, RequestLog) {
+        routed_stub_server(move |_| (status, body.clone()))
+    }
+
+    /// A server answering each request with what `route` gives for its request line
+    /// (`GET /users/kevin/user.json HTTP/1.1`); records the request lines.
+    fn routed_stub_server(
+        route: impl Fn(&str) -> (&'static str, Vec<u8>) + Send + 'static,
+    ) -> (String, RequestLog) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -531,12 +677,12 @@ mod tests {
                     _ => continue,
                 };
                 let text = String::from_utf8_lossy(&request[..n]);
-                if let Some(line) = text.lines().next() {
-                    requests
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(line.to_string());
-                }
+                let line = text.lines().next().unwrap_or_default().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(line.clone());
+                let (status, body) = route(&line);
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
@@ -628,7 +774,7 @@ mod tests {
     async fn sign_in_checks_the_login_without_keys_json() {
         let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
         let store = MemoryStore::default();
-        let creds = actions::sign_in(&url, None, None, &store)
+        let creds = actions::sign_in(&url, None, None, None, &store)
             .await
             .expect("signed in");
         tokio::task::spawn_blocking(move || drop(creds))
@@ -710,6 +856,281 @@ mod tests {
         let url = stub_server("503 Service Unavailable", Vec::new());
         let opened = headless(&cfg(&url), &[]).await;
         assert!(matches!(opened, Ok(None)), "retried, not fatal");
+    }
+
+    #[tokio::test]
+    async fn sign_in_for_a_user_checks_the_root_and_syncs_under_its_space() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        let creds = actions::sign_in(&url, Some("kevin"), None, None, &store)
+            .await
+            .expect("signed in");
+        creds.dav.get("probe.json").await.unwrap();
+        let blocking = Arc::clone(&creds.blocking_dav);
+        tokio::task::spawn_blocking(move || {
+            waystone_sync::WebDav::get(blocking.as_ref(), "blocking.json").unwrap();
+            drop(blocking);
+            drop(creds);
+        })
+        .await
+        .unwrap();
+        let seen = requests(&log);
+        assert!(seen[0].starts_with("PROPFIND / "), "{seen:?}");
+        assert!(
+            seen.iter().any(|r| r.starts_with("MKCOL /users/kevin ")),
+            "the user space is ensured: {seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("GET /users/kevin/probe.json ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("GET /users/kevin/blocking.json ")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn session_base_url_is_the_user_space_or_the_root() {
+        assert_eq!(
+            actions::session_base_url("http://nas/dav/", Some("kevin")),
+            "http://nas/dav/users/kevin"
+        );
+        assert_eq!(
+            actions::session_base_url("http://nas/dav", None),
+            "http://nas/dav"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_with_without_a_user_fails_with_no_user() {
+        let store = MemoryStore::default();
+        seed(&store, "http://127.0.0.1:1");
+        let c = WaystoneConfig {
+            user: None,
+            ..cfg("http://127.0.0.1:1")
+        };
+        let err = match open_with(&c, None, &store, &|_| panic!("must not prompt")).await {
+            Ok(_) => panic!("expected NO_USER"),
+            Err(e) => e,
+        };
+        assert!(is_no_user(&err), "{err:#}");
+        assert!(err.to_string().contains("pick a user first"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn open_headless_without_a_user_is_fatal_with_no_user() {
+        let url = stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let c = WaystoneConfig {
+            user: None,
+            ..cfg(&url)
+        };
+        let err = match headless(&c, &[]).await {
+            Err(e) => e,
+            Ok(s) => panic!("expected NO_USER, got a session: {}", s.is_some()),
+        };
+        assert!(is_no_user(&err), "{err:#}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_with_a_keychain_session_syncs_under_the_user_space() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let s = open_with(&cfg(&url), None, &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || {
+            waystone_sync::WebDav::get(s.blocking.as_ref(), "x.json").unwrap();
+            drop(s);
+        })
+        .await
+        .unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("MKCOL /users/kevin ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("GET /users/kevin/x.json ")),
+            "{seen:?}"
+        );
+    }
+
+    fn users_server() -> (String, RequestLog) {
+        routed_stub_server(|line| {
+            let body = |s: &str| s.as_bytes().to_vec();
+            if line.starts_with("PROPFIND /users ") {
+                (
+                    "207 Multi-Status",
+                    body(
+                        r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/users/</D:href></D:response><D:response><D:href>/users/kevin/</D:href></D:response><D:response><D:href>/users/bob/</D:href></D:response></D:multistatus>"#,
+                    ),
+                )
+            } else if line.starts_with("GET /users/kevin/user.json ") {
+                ("200 OK", body(r#"{"name":"Kevin"}"#))
+            } else if line.starts_with("GET /users/bob/user.json ") {
+                ("200 OK", body(r#"{"name":"Bob"}"#))
+            } else if line.starts_with("GET ") {
+                ("404 Not Found", Vec::new())
+            } else if line.starts_with("PUT ") || line.starts_with("MKCOL ") {
+                ("201 Created", Vec::new())
+            } else {
+                ("207 Multi-Status", EMPTY_MULTISTATUS.to_vec())
+            }
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn users_lists_the_server_users_from_its_root() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let users = list_users_with(&cfg(&url), &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        assert_eq!(users, vec![user("bob", "Bob"), user("kevin", "Kevin")]);
+        assert!(
+            requests(&log)
+                .iter()
+                .any(|r| r.starts_with("PROPFIND /users ")),
+            "listed at the root"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_lists_and_chooses_users_at_the_root_then_moves_to_the_chosen_space() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        let creds = actions::sign_in(&url, None, Some("alice".into()), Some("pw".into()), &store)
+            .await
+            .unwrap();
+        let users = actions::list_users_in(&creds, &url).await.unwrap();
+        assert_eq!(users, vec![user("bob", "Bob"), user("kevin", "Kevin")]);
+        let chosen = actions::choose_user_in(&creds, &url, "bob").await.unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        let moved = actions::rebase_creds(&creds, &url, Some("bob"))
+            .await
+            .unwrap();
+        moved.dav.get("x.json").await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            drop(creds);
+            drop(moved);
+        })
+        .await
+        .unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("GET /users/bob/x.json ")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn user_lines_mark_the_current_user() {
+        let current = user("kevin", "Kevin");
+        assert_eq!(
+            user_lines(
+                &[user("bob", "Bob"), user("kevin", "Kevin")],
+                Some(&current)
+            ),
+            vec!["  Bob (bob)".to_string(), "* Kevin (kevin)".to_string()]
+        );
+        assert_eq!(user_lines(&[], None), vec!["No users yet.".to_string()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn user_creates_a_new_user_with_its_user_json() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let chosen = choose_user_with(&cfg(&url), "Eve", &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        assert_eq!(chosen, user("Eve", "Eve"));
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("MKCOL /users/Eve ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("PUT /users/Eve/user.json ")),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn user_joins_an_existing_user() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        seed(&store, &url);
+        let chosen = choose_user_with(&cfg(&url), "bob", &store, &|_| panic!("must not prompt"))
+            .await
+            .unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        assert!(!requests(&log).iter().any(|r| r.starts_with("PUT ")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn init_with_a_user_signs_in_and_saves_server_login_and_user() {
+        let (url, _log) = users_server();
+        let store = MemoryStore::default();
+        let start = WaystoneConfig::default();
+        let (next, chosen) = init_with(
+            start,
+            &url,
+            Some("alice".into()),
+            InitUser::Choose("bob".into()),
+            &store,
+            &|_| Ok("dav-pw".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        assert_eq!(next.server_url, url);
+        assert_eq!(next.username.as_deref(), Some("alice"));
+        assert_eq!(next.user, Some(user("bob", "Bob")));
+        let stored = load_session(&store, &url).expect("remembered");
+        assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
+    }
+
+    #[test]
+    fn init_user_is_the_named_one_else_the_one_configured_for_that_server() {
+        let named = init_user(&WaystoneConfig::default(), "http://a", Some("Eve".into())).unwrap();
+        assert_eq!(named, InitUser::Choose("Eve".into()));
+        let kept = init_user(&cfg("http://a"), "http://a", None).unwrap();
+        assert_eq!(kept, InitUser::Keep(user("kevin", "Kevin")));
+        for (c, server) in [
+            (WaystoneConfig::default(), "http://a"),
+            (cfg("http://a"), "http://b"),
+        ] {
+            let err = init_user(&c, server, None).unwrap_err().to_string();
+            assert!(err.contains("--user"), "{err}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn init_without_a_user_keeps_the_configured_one() {
+        let (url, log) = users_server();
+        let store = MemoryStore::default();
+        let kept = init_user(&cfg(&url), &url, None).unwrap();
+        let (next, chosen) = init_with(cfg(&url), &url, None, kept, &store, &|_| {
+            panic!("must not prompt")
+        })
+        .await
+        .unwrap();
+        assert_eq!(chosen, user("kevin", "Kevin"));
+        assert_eq!(next.user, Some(user("kevin", "Kevin")));
+        assert!(
+            !requests(&log)
+                .iter()
+                .any(|r| r.starts_with("PUT ") || r.contains("/users")),
+            "a kept user is neither created nor listed"
+        );
     }
 
     #[test]

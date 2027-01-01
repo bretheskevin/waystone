@@ -339,6 +339,65 @@ bool get_active_account(AccountUid* out_uid) {
     return true;
 }
 
+// Nickname of one account through an open account service; "" when unavailable.
+static std::string profile_nickname(AccountUid uid) {
+    AccountProfile profile;
+    Result rc = accountGetProfile(&profile, uid);
+    if (R_FAILED(rc)) {
+        printf("[user] accountGetProfile failed rc=0x%x\n", rc);
+        return "";
+    }
+    AccountProfileBase base;
+    memset(&base, 0, sizeof base);
+    rc = accountProfileGet(&profile, nullptr, &base);
+    accountProfileClose(&profile);
+    if (R_FAILED(rc)) {
+        printf("[user] accountProfileGet failed rc=0x%x\n", rc);
+        return "";
+    }
+    size_t len = 0;
+    while (len < sizeof base.nickname && base.nickname[len] != '\0') len++;
+    return std::string(base.nickname, len);
+}
+
+std::vector<SwitchAccount> list_accounts() {
+    std::vector<SwitchAccount> out;
+    Result rc = accountInitialize(AccountServiceType_Administrator);
+    if (R_FAILED(rc)) {
+        printf("[user] list accounts: accountInitialize failed rc=0x%x\n", rc);
+        return out;
+    }
+    AccountUid uids[ACC_USER_LIST_SIZE];
+    s32 total = 0;
+    rc = accountListAllUsers(uids, ACC_USER_LIST_SIZE, &total);
+    if (R_FAILED(rc)) {
+        printf("[user] accountListAllUsers failed rc=0x%x\n", rc);
+    } else {
+        for (s32 i = 0; i < total && i < ACC_USER_LIST_SIZE; i++) {
+            if (!accountUidIsValid(&uids[i])) continue;
+            SwitchAccount a;
+            a.uid = uids[i];
+            a.nickname = profile_nickname(uids[i]);
+            out.push_back(a);
+        }
+    }
+    accountExit();
+    printf("[user] %zu console account(s) listed\n", out.size());
+    return out;
+}
+
+std::string account_nickname(AccountUid uid) {
+    Result rc = accountInitialize(AccountServiceType_Administrator);
+    if (R_FAILED(rc)) {
+        printf("[user] account nickname: accountInitialize failed rc=0x%x\n", rc);
+        return "";
+    }
+    std::string name = profile_nickname(uid);
+    accountExit();
+    printf("[user] account nickname %s\n", name.empty() ? "unavailable" : "read");
+    return name;
+}
+
 std::string current_utc_time() {
     time_t now = time(nullptr);
     struct tm t;

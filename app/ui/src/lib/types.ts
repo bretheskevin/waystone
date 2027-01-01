@@ -3,12 +3,17 @@
 
 export type OfflineInfo = { headline: string; detail: string };
 
+// A person's save space on the shared server (`users/<slug>/`).
+export type User = { slug: string; name: string };
+
 export type AppInfo = {
   version: string;
   deviceId: string;
   configured: boolean;
   serverUrl: string;
   username: string | null;
+  // The save space this install syncs; null until one is picked.
+  user: User | null;
   unlocked: boolean;
   logDir: string;
 };
@@ -38,9 +43,14 @@ export type Target = {
   system: string;
   preset: string | null;
   saveDir: string | null;
+  // Lichii only: the profile synced (raw id); null or absent = the first profile.
+  profile?: string | null;
 };
 
 export type TargetInput = Omit<Target, "id">;
+
+// A Lichii profile of the data folder's profiles.dat.
+export type LichiiProfile = { id: string; name: string };
 
 export type DetectedSource = {
   emulator: string;
@@ -202,6 +212,8 @@ export type ErrorCode =
   | "offline"
   | "invalid"
   | "notFound"
+  // Signed in, but no user picked on the server yet.
+  | "no_user"
   | "failed";
 
 export type CommandError = { code: ErrorCode; message: string };
