@@ -8,7 +8,7 @@ use crate::auto_sync::{AutoSync, AutoSyncHost};
 use crate::cli;
 use crate::cli_session;
 use crate::config::{CONFIG_FILE_NAME, WaystoneConfig};
-use crate::keychain::{NoKeychain, OsKeychain, SecretStore};
+use crate::keychain::{self, SecretStore};
 use crate::sources;
 use crate::sync_lock::{self, SyncLock};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -303,11 +303,7 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
         );
     }
     let auto = AutoSync::new();
-    let store: Box<dyn SecretStore> = if no_keychain {
-        Box::new(NoKeychain)
-    } else {
-        Box::new(OsKeychain)
-    };
+    let store = keychain::store(no_keychain);
     let targets = cfg.targets.clone();
     let host = Arc::new(CliHost {
         auto: auto.clone(),
@@ -415,7 +411,7 @@ mod tests {
             auto: AutoSync::new(),
             config: Mutex::new(cfg),
             session: Mutex::new(session),
-            store: Box::new(NoKeychain),
+            store: Box::new(keychain::NoKeychain),
             config_dir: std::env::temp_dir(),
         }
     }
