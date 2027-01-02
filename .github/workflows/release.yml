@@ -22,7 +22,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         name: Check VERSION matches the tag
         shell: bash
@@ -44,7 +44,7 @@ jobs:
     # which is gitignored and absent in CI).
     container: devkitpro/devkitarm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust nightly + rust-src
         shell: bash
@@ -92,7 +92,7 @@ jobs:
           test -f 3ds/waystone-3ds-spike.cia
 
       - name: Upload 3DS artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: waystone-3ds
           path: |
@@ -116,7 +116,7 @@ jobs:
             apt-get install -y --no-install-recommends git ca-certificates
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Mark workspace safe for git
         shell: bash
@@ -174,7 +174,7 @@ jobs:
           [ "$FAIL" = "0" ]
 
       - name: Upload Switch artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: waystone-switch
           path: switch/waystone.nro
@@ -186,17 +186,14 @@ jobs:
     env:
       NDK_VERSION: 27.1.12297006
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      # v3's default "tools platform-tools" fails: Google no longer serves the legacy `tools` package.
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
+      - uses: android-actions/setup-android@v4
 
       - name: Install SDK platform, build-tools, NDK
         shell: bash
@@ -251,7 +248,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Upload Android artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: waystone-android
           path: dist-android/waystone.apk
@@ -270,7 +267,7 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, arch: x64, ext: ".exe", run_check: true }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # A release must never ship with the placeholder updater key or unsigned updater bundles.
       - name: Check updater signing setup
@@ -361,7 +358,7 @@ jobs:
           fi
 
       - name: Upload desktop artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: waystone-app-${{ matrix.target }}
           path: dist-desktop/*
@@ -371,7 +368,7 @@ jobs:
     needs: [version, build-3ds, build-switch, build-android, build-desktop]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
 
@@ -417,7 +414,7 @@ jobs:
         run: ls -lR dist
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/waystone-3ds/waystone-3ds-spike.3dsx
