@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
+use waystone_core::adapters::watched_paths;
 use waystone_sync::engine::{SyncProgressSink, SyncSummary};
 
 /// What a shell (the app, `waystone watch`) provides to the runner.
@@ -117,7 +118,9 @@ impl AutoSync {
         self.stopping.load(Ordering::SeqCst)
     }
 
-    /// Watches every target's folder and save folder; None when no watcher could be built.
+    /// Watches what every target's adapter reads in its folder, and its save folder
+    /// (`watch_plan`); events outside it are dropped (`root_map`). None when no watcher could be
+    /// built.
     fn watch(self: &Arc<Self>, targets: &[SyncTarget]) -> Option<RecommendedWatcher> {
         // Weak: the watcher lives in the service, a strong reference would keep it alive forever.
         let service: Weak<AutoSync> = Arc::downgrade(self);
@@ -138,15 +141,10 @@ impl AutoSync {
                 return None;
             }
         };
-        let configured: BTreeSet<&PathBuf> = targets.iter().flat_map(roots_of).collect();
-        for root in configured {
-            if !root.is_dir() {
-                log::warn!("[saves] not watching {}: no such folder", root.display());
-                continue;
-            }
-            match watcher.watch(root, RecursiveMode::Recursive) {
-                Ok(()) => log::info!("[saves] watching {}", root.display()),
-                Err(e) => log::warn!("[saves] watching {} failed: {e}", root.display()),
+        for (path, mode) in watch_plan(targets) {
+            match watcher.watch(&path, mode) {
+                Ok(()) => log::info!("[saves] watching {} ({mode:?})", path.display()),
+                Err(e) => log::warn!("[saves] watching {} ({mode:?}) failed: {e}", path.display()),
             }
         }
         Some(watcher)
@@ -502,28 +500,100 @@ impl Scheduler {
     }
 }
 
-/// The folders a target's saves live in: its `path`, and its `save_dir` when it has one.
-fn roots_of(target: &SyncTarget) -> impl Iterator<Item = &PathBuf> {
-    std::iter::once(&target.path).chain(target.save_dir.as_ref())
+/// The folders a target's saves live in, each with the paths under it its adapter reads (empty:
+/// the whole folder): its `path`, and its whole `save_dir` when it has one.
+fn roots_of(target: &SyncTarget) -> Vec<(&Path, &'static [&'static str])> {
+    let mut roots = vec![(target.path.as_path(), watched_paths(&target.adapter))];
+    roots.extend(target.save_dir.as_deref().map(|dir| (dir, &[][..])));
+    roots
 }
 
-/// Every watched root paired with its target's folder, also under the root's canonical path:
-/// macOS reports events under canonical paths (symlinks resolved).
+/// The paths read under `base`: each of `rels`, or `base` itself when there are none.
+fn under(base: &Path, rels: &[&str]) -> Vec<PathBuf> {
+    if rels.is_empty() {
+        vec![base.to_path_buf()]
+    } else {
+        rels.iter().map(|rel| base.join(rel)).collect()
+    }
+}
+
+/// Every read path (`roots_of`) paired with its target's folder, also under its folder's
+/// canonical path and its own (a read path may sit behind a symlink of its own, e.g. Lichii's
+/// `nand` moved to another disk): macOS reports events under canonical paths (symlinks resolved).
 fn root_map(targets: &[SyncTarget]) -> Vec<(PathBuf, PathBuf)> {
     targets
         .iter()
-        .flat_map(|t| roots_of(t).map(move |root| (root, &t.path)))
-        .flat_map(|(root, folder)| {
-            let canonical = root.canonicalize().ok().filter(|c| c != root);
-            std::iter::once(root.clone())
-                .chain(canonical)
-                .map(move |r| (r, folder.clone()))
+        .flat_map(|t| {
+            roots_of(t).into_iter().flat_map(move |(base, rels)| {
+                let mut roots = under(base, rels);
+                if let Some(canonical) = base.canonicalize().ok().filter(|c| c != base) {
+                    roots.extend(under(&canonical, rels));
+                }
+                let resolved: Vec<PathBuf> =
+                    roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
+                roots.extend(resolved);
+                roots.sort();
+                roots.dedup();
+                roots.into_iter().map(move |root| (root, t.path.clone()))
+            })
         })
         .collect()
 }
 
-/// The folders (each target's `path`) of every target whose root (`root_map`) holds an event
-/// path: a source's tree is read recursively, so nested sources may all hold the changed save.
+/// What to watch for the read paths (`roots_of`), sorted: a folder recursively, a file through
+/// its parent folder (a rename would drop a watch on the file), a missing path through its
+/// deepest existing folder inside its base (recursively, until the next `set_watched`). A base
+/// folder that doesn't exist is skipped; a path inside a recursive one is dropped.
+fn watch_plan(targets: &[SyncTarget]) -> Vec<(PathBuf, RecursiveMode)> {
+    let configured: BTreeSet<(&Path, &[&str])> = targets.iter().flat_map(roots_of).collect();
+    let mut wanted: BTreeMap<PathBuf, RecursiveMode> = BTreeMap::new();
+    for (base, rels) in configured {
+        if !base.is_dir() {
+            log::warn!("[saves] not watching {}: no such folder", base.display());
+            continue;
+        }
+        for root in under(base, rels) {
+            let (path, mode) = if root.is_dir() {
+                (root, RecursiveMode::Recursive)
+            } else if root.exists() {
+                let Some(parent) = root.parent() else {
+                    continue;
+                };
+                (parent.to_path_buf(), RecursiveMode::NonRecursive)
+            } else {
+                let ancestor = root
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|a| a.starts_with(base))
+                    .find(|a| a.is_dir())
+                    .unwrap_or(base);
+                log::info!(
+                    "[saves] {} missing yet: watching {} until it exists",
+                    root.display(),
+                    ancestor.display()
+                );
+                (ancestor.to_path_buf(), RecursiveMode::Recursive)
+            };
+            let entry = wanted.entry(path).or_insert(mode);
+            if mode == RecursiveMode::Recursive {
+                *entry = mode;
+            }
+        }
+    }
+    let recursive: Vec<PathBuf> = wanted
+        .iter()
+        .filter(|(_, mode)| **mode == RecursiveMode::Recursive)
+        .map(|(path, _)| path.clone())
+        .collect();
+    wanted
+        .into_iter()
+        .filter(|(path, _)| !recursive.iter().any(|r| r != path && path.starts_with(r)))
+        .collect()
+}
+
+/// The folders (each target's `path`) of every target whose read path (`root_map`) holds an
+/// event path: nested sources may all read the changed save. Other paths (an emulator's logs)
+/// are none of the adapters' business.
 fn folders_of(roots: &[(PathBuf, PathBuf)], path: &Path) -> BTreeSet<PathBuf> {
     roots
         .iter()
@@ -872,6 +942,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn folders_of_maps_canonical_event_paths_of_a_symlinked_read_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let disk = dir.path().join("disk/nand");
+        std::fs::create_dir_all(disk.join("user/save")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(&disk, data.join("nand")).unwrap();
+        let roots = root_map(&[lichii(&data)]);
+        let canonical_event = disk
+            .canonicalize()
+            .unwrap()
+            .join("user/save/0000000000000000/x");
+        assert_eq!(
+            folders_of(&roots, &canonical_event),
+            BTreeSet::from([data]),
+            "an event under the resolved save root maps to the configured folder"
+        );
+    }
+
     #[test]
     fn folders_of_maps_a_path_to_every_target_folder_holding_it() {
         let targets = root_map(&[
@@ -899,6 +990,152 @@ mod tests {
             folders_of(&targets, Path::new("/romsextra/x.sav")).is_empty(),
             "a prefix is a whole path component"
         );
+    }
+
+    fn lichii(path: &Path) -> SyncTarget {
+        SyncTarget::plain("Lichii", path, "lichii", "switch")
+    }
+
+    #[test]
+    fn folders_of_a_lichii_source_keeps_only_its_saves_and_profiles() {
+        let roots = root_map(&[lichii(Path::new("/data"))]);
+        for ignored in [
+            "/data/log/lichii.log",
+            "/data/shader/x.bin",
+            "/data/sdmc/a",
+            "/data/nand/system/save/8000000000000010/su/avators/other.dat",
+            "/data/nand/user/saveextra/x",
+        ] {
+            assert!(
+                folders_of(&roots, Path::new(ignored)).is_empty(),
+                "{ignored} is not read by the adapter"
+            );
+        }
+        for read in [
+            "/data/nand/user/save/0000000000000000/0123456789abcdef0123456789abcdef/0100000000010000/file",
+            "/data/nand/user/save/account/00112233445566778899aabbccddeeff/0100000000010000/0/file",
+            "/data/nand/user/save/account",
+            "/data/nand/system/save/8000000000000010/su/avators/profiles.dat",
+        ] {
+            assert_eq!(
+                folders_of(&roots, Path::new(read)),
+                BTreeSet::from([p("/data")]),
+                "{read} is read by the adapter"
+            );
+        }
+    }
+
+    const AVATORS: &str = "nand/system/save/8000000000000010/su/avators";
+
+    #[test]
+    fn watch_plan_narrows_a_lichii_source_to_its_save_root_and_profiles_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("nand/user/save")).unwrap();
+        std::fs::create_dir_all(data.join(AVATORS)).unwrap();
+        std::fs::write(data.join(AVATORS).join("profiles.dat"), b"p").unwrap();
+        assert_eq!(
+            watch_plan(&[lichii(&data)]),
+            vec![
+                (data.join(AVATORS), RecursiveMode::NonRecursive),
+                (data.join("nand/user/save"), RecursiveMode::Recursive),
+            ]
+        );
+    }
+
+    #[test]
+    fn watch_plan_watches_the_deepest_existing_folder_of_a_missing_save_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("log")).unwrap();
+        assert_eq!(
+            watch_plan(&[lichii(&data)]),
+            vec![(data.clone(), RecursiveMode::Recursive)]
+        );
+    }
+
+    #[test]
+    fn watch_plan_drops_a_root_inside_another_recursive_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("nand/user/save")).unwrap();
+        assert_eq!(
+            watch_plan(&[lichii(&data)]),
+            vec![(data.join("nand"), RecursiveMode::Recursive)],
+            "the profiles' deepest existing folder also holds the save root"
+        );
+    }
+
+    #[test]
+    fn watch_plan_watches_a_whole_folder_and_skips_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("roms");
+        std::fs::create_dir_all(&folder).unwrap();
+        let missing = dir.path().join("missing");
+        assert_eq!(
+            watch_plan(&[
+                target(folder.to_str().unwrap(), None),
+                lichii(&missing),
+                target(missing.to_str().unwrap(), None),
+            ]),
+            vec![(folder, RecursiveMode::Recursive)]
+        );
+    }
+
+    /// Waits up to 5 s for a pending change, calling `write` between polls (a new folder's
+    /// watch is added asynchronously: a write racing it may go unseen, a game writes again).
+    fn wait_pending(auto: &AutoSync, write: impl Fn()) {
+        let deadline = Instant::now() + s(5);
+        while auto.scheduler().next_wake(Instant::now()).is_none() {
+            assert!(Instant::now() < deadline, "no change seen");
+            write();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn stays_quiet(auto: &AutoSync) {
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(auto.scheduler().next_wake(Instant::now()), None);
+    }
+
+    const SAVE: &str = "nand/user/save/account/00112233445566778899aabbccddeeff/0100000000010000/0";
+
+    #[test]
+    fn a_lichii_save_is_pending_while_its_log_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().canonicalize().unwrap().join("data");
+        std::fs::create_dir_all(data.join("log")).unwrap();
+        std::fs::create_dir_all(data.join("nand/user/save")).unwrap();
+        let auto = AutoSync::new();
+        *auto.scheduler() = started(Instant::now());
+        auto.set_watched(&[lichii(&data)], true);
+        std::fs::write(data.join("log/lichii.log"), b"log").unwrap();
+        stays_quiet(&auto);
+        std::fs::create_dir_all(data.join(SAVE)).unwrap();
+        wait_pending(&auto, || {
+            std::fs::write(data.join(SAVE).join("file"), b"save").unwrap()
+        });
+        let later = Instant::now() + QUIET;
+        assert_eq!(
+            auto.scheduler().next_batch(later),
+            Some(Batch::Push(vec![data]))
+        );
+    }
+
+    #[test]
+    fn a_first_lichii_save_is_seen_before_its_save_root_existed() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().canonicalize().unwrap().join("data");
+        std::fs::create_dir_all(data.join("log")).unwrap();
+        let auto = AutoSync::new();
+        *auto.scheduler() = started(Instant::now());
+        auto.set_watched(&[lichii(&data)], true);
+        std::fs::write(data.join("log/x"), b"log").unwrap();
+        stays_quiet(&auto);
+        std::fs::create_dir_all(data.join(SAVE)).unwrap();
+        wait_pending(&auto, || {
+            std::fs::write(data.join(SAVE).join("file"), b"save").unwrap()
+        });
     }
 
     #[test]

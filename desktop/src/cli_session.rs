@@ -38,8 +38,44 @@ pub fn prompt_secret(label: &str) -> Result<String> {
     Ok(rpassword::prompt_password(label)?)
 }
 
+/// The CLI's password prompt: without the keychain, only on a terminal (else it fails at once).
+pub fn prompt_for(no_keychain: bool) -> fn(&str) -> Result<String> {
+    if no_keychain {
+        prompt_if_terminal
+    } else {
+        prompt_secret
+    }
+}
+
+fn prompt_if_terminal(label: &str) -> Result<String> {
+    use std::io::IsTerminal;
+    prompt_on_terminal(std::io::stdin().is_terminal(), label, &prompt_secret)
+}
+
+fn prompt_on_terminal(
+    is_terminal: bool,
+    label: &str,
+    prompt: &dyn Fn(&str) -> Result<String>,
+) -> Result<String> {
+    if is_terminal {
+        log::info!("[session] no keychain: asking for the WebDAV password on the terminal");
+        return prompt(label);
+    }
+    let msg = format!(
+        "no terminal to type the WebDAV password: {}",
+        password_vars_hint()
+    );
+    log::warn!("[session] {msg}");
+    anyhow::bail!(msg)
+}
+
 /// The WebDAV password's variable (or its `_FILE` form), read by every command.
 const WEBDAV_PASSWORD_VAR: &str = "WAYSTONE_WEBDAV_PASSWORD";
+
+/// How to give the WebDAV password when nobody can type it.
+fn password_vars_hint() -> String {
+    format!("set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE")
+}
 
 fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -131,7 +167,8 @@ async fn open_headless_with(
         let user = username.unwrap_or_default();
         log::error!("[session] headless open: WebDAV user '{user}' has no password");
         anyhow::bail!(
-            "WebDAV user '{user}' has no password: set {WEBDAV_PASSWORD_VAR} or {WEBDAV_PASSWORD_VAR}_FILE"
+            "WebDAV user '{user}' has no password: {}",
+            password_vars_hint()
         );
     }
     log::info!("[session] headless open: signing in");
@@ -268,10 +305,11 @@ pub async fn open(
     cfg: &WaystoneConfig,
     username_override: Option<String>,
     store: &dyn SecretStore,
+    prompt: &dyn Fn(&str) -> Result<String>,
 ) -> Result<CliSession> {
     require_user(cfg)?;
     ensure_online(&cfg.server_url).await?;
-    open_with(cfg, username_override, store, &prompt_secret).await
+    open_with(cfg, username_override, store, prompt).await
 }
 
 pub async fn open_with(
@@ -441,7 +479,7 @@ mod tests {
     use super::*;
     use crate::config::is_no_user;
     use crate::config::tests::user;
-    use crate::keychain::MemoryStore;
+    use crate::keychain::{MemoryStore, NoKeychain};
     use crate::webdav::WebDavClient;
 
     fn cfg(url: &str) -> WaystoneConfig {
@@ -816,6 +854,60 @@ mod tests {
         assert!(!seen.iter().any(|r| r.contains("keys.json")), "{seen:?}");
         let stored = load_session(&store, &url).expect("remembered");
         assert_eq!(stored.webdav_password.as_deref(), Some("dav-pw"));
+    }
+
+    #[test]
+    fn without_a_terminal_the_password_prompt_fails_naming_the_variables() {
+        let err = prompt_on_terminal(false, "WebDAV password for bob: ", &|_| {
+            panic!("must not prompt")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("WAYSTONE_WEBDAV_PASSWORD "), "{err}");
+        assert!(err.contains("WAYSTONE_WEBDAV_PASSWORD_FILE"), "{err}");
+    }
+
+    #[test]
+    fn on_a_terminal_the_password_prompt_asks() {
+        let got = prompt_on_terminal(true, "WebDAV password for bob: ", &|label| {
+            assert_eq!(label, "WebDAV password for bob: ");
+            Ok("typed".into())
+        })
+        .unwrap();
+        assert_eq!(got, "typed");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn open_with_without_a_keychain_signs_in_though_nothing_is_remembered() {
+        let (url, log) = logged_stub_server("207 Multi-Status", EMPTY_MULTISTATUS.to_vec());
+        let s = open_with(&cfg(&url), None, &NoKeychain, &|_| {
+            panic!("must not prompt")
+        })
+        .await
+        .unwrap();
+        tokio::task::spawn_blocking(move || drop(s)).await.unwrap();
+        let seen = requests(&log);
+        assert!(
+            seen.iter().any(|r| r.starts_with("PROPFIND / ")),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn init_without_a_keychain_signs_in_though_nothing_is_remembered() {
+        let (url, _log) = users_server();
+        let (next, chosen) = init_with(
+            WaystoneConfig::default(),
+            &url,
+            Some("alice".into()),
+            InitUser::Choose("bob".into()),
+            &NoKeychain,
+            &|_| Ok("dav-pw".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(chosen, user("bob", "Bob"));
+        assert_eq!(next.user, Some(user("bob", "Bob")));
     }
 
     #[tokio::test]

@@ -89,13 +89,31 @@ waystone source remove Lichii                         # by name or by number
 `add` also takes `--system`, `--name`, `--preset`, `--save-dir` and, for a Lichii source,
 `--lichii-profile <name>` (default: Lichii's first profile).
 
+#### Without the keychain
+
+The global `--no-keychain` flag, or `WAYSTONE_NO_KEYCHAIN=1`, applies to every command (`init`,
+`sync`, `push`, `pull`, `users`, `user`, `history`, the restores, `watch`): nothing is read from or
+saved to the OS keychain. Use it where a locked KWallet or Secret Service would pop an unlock
+prompt, for example a sync run in a desktop session right before a game:
+
+```sh
+WAYSTONE_NO_KEYCHAIN=1 WAYSTONE_WEBDAV_PASSWORD_FILE=~/.config/waystone/webdav-password \
+  waystone sync --target Lichii
+```
+
+The WebDAV password then comes from `WAYSTONE_WEBDAV_PASSWORD` or
+`WAYSTONE_WEBDAV_PASSWORD_FILE`. Without either, a command asks for it only when run in a
+terminal; otherwise it exits 1 naming the two variables. `logout` does nothing.
+
 #### Automatic sync on a server: `waystone watch`
 
 `waystone watch` runs until stopped: one full sync at start, then it pushes a source's saves
 once they stopped changing for a few seconds. It never pulls (a running emulator could write
 its in-memory save over a pulled one); run `waystone sync` for that. It follows edits to
 `config.json` (for example `waystone source add`) without a restart, logs to stdout and to
-`waystone.log`, and ignores the app's auto sync switch.
+`waystone.log`, and ignores the app's auto sync switch. For a Lichii source it follows only
+the saves (`nand/user/save`) and the profiles file, so Lichii's logs and shader cache never
+delay a push.
 
 Nobody types anything, so the secrets come from the environment. Each variable also has a
 `_FILE` form naming a file that holds the value (one trailing newline is ignored):
@@ -103,10 +121,11 @@ Nobody types anything, so the secrets come from the environment. Each variable a
 | Variable | Use |
 |---|---|
 | `WAYSTONE_WEBDAV_PASSWORD` | the WebDAV password, when the config has a username (every command reads it) |
-| `WAYSTONE_NO_KEYCHAIN=1` | same as `--no-keychain`: never touch the OS keychain |
+| `WAYSTONE_NO_KEYCHAIN=1` | same as the global `--no-keychain`: never touch the OS keychain (every command) |
 
 Without `--no-keychain`, a session already in the keychain is used first. On a server, pass
-`--no-keychain`: a locked Secret Service could wait forever on an unlock prompt.
+`--no-keychain` (a global flag, see [Without the keychain](#without-the-keychain)): a locked
+Secret Service could wait forever on an unlock prompt.
 
 Exit codes: 0 once stopped (SIGINT or SIGTERM stop it after the save being synced; a second
 signal exits at once with 130), 1 when it cannot go on without help: no server configured, a

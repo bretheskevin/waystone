@@ -36,8 +36,8 @@ impl SecretStore for OsKeychain {
     }
 }
 
-/// No keychain at all (`waystone watch --no-keychain`): a locked Secret Service could block on an
-/// unlock prompt nobody answers. Nothing is read or remembered.
+/// No keychain at all (any CLI command with `--no-keychain` / `WAYSTONE_NO_KEYCHAIN`): a locked
+/// Secret Service could block on, or pop up, an unlock prompt. Nothing is read or remembered.
 pub struct NoKeychain;
 
 impl SecretStore for NoKeychain {
@@ -54,6 +54,17 @@ impl SecretStore for NoKeychain {
     fn delete(&self, key: &str) -> Result<()> {
         log::info!("[session] keychain disabled: '{key}' not deleted");
         Ok(())
+    }
+}
+
+/// The CLI's store: none at all with `--no-keychain`, else the OS keychain.
+pub fn store(no_keychain: bool) -> Box<dyn SecretStore> {
+    if no_keychain {
+        log::info!("[session] keychain off (--no-keychain / WAYSTONE_NO_KEYCHAIN)");
+        Box::new(NoKeychain)
+    } else {
+        log::info!("[session] keychain on");
+        Box::new(OsKeychain)
     }
 }
 
@@ -230,6 +241,14 @@ mod tests {
     #[test]
     fn no_keychain_refuses_to_save_a_session() {
         let err = save_session(&NoKeychain, &session("https://a")).unwrap_err();
+        assert_eq!(err.to_string(), "keychain disabled (--no-keychain)");
+    }
+
+    #[test]
+    fn the_store_without_a_keychain_reads_nothing_and_refuses_to_write() {
+        let store = store(true);
+        assert!(store.get(SESSION_KEY).unwrap().is_none());
+        let err = store.set(SESSION_KEY, "x").unwrap_err();
         assert_eq!(err.to_string(), "keychain disabled (--no-keychain)");
     }
 

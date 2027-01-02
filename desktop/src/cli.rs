@@ -29,6 +29,15 @@ impl std::error::Error for Exit {}
 #[derive(Parser)]
 #[command(name = "waystone", version = APP_VERSION, about = "Game-save sync tool")]
 struct Cli {
+    /// Never touch the OS keychain (the WebDAV password comes from
+    /// WAYSTONE_WEBDAV_PASSWORD[_FILE], or a prompt on a terminal)
+    #[arg(
+        long,
+        global = true,
+        env = "WAYSTONE_NO_KEYCHAIN",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    no_keychain: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -121,15 +130,7 @@ enum Commands {
         action: SnapshotCommands,
     },
     /// Sync automatically until stopped: a full sync at start, then push changed saves (never pulls)
-    Watch {
-        /// Never touch the OS keychain (secrets come from the environment only)
-        #[arg(
-            long,
-            env = "WAYSTONE_NO_KEYCHAIN",
-            value_parser = clap::builder::FalseyValueParser::new()
-        )]
-        no_keychain: bool,
-    },
+    Watch,
     /// Add, list or remove the save folders Waystone syncs
     Source {
         #[command(subcommand)]
@@ -385,6 +386,13 @@ fn cli_target(
     cfg.resolve_target(SyncTarget::plain("cli", path, adapter, system))
 }
 
+/// Where a command's sign-in reads and remembers its secrets (`--no-keychain` decides).
+#[derive(Clone, Copy)]
+struct Login<'a> {
+    store: &'a dyn keychain::SecretStore,
+    prompt: &'a dyn Fn(&str) -> Result<String>,
+}
+
 /// Push/pull one ad-hoc CLI path.
 async fn run_adhoc(
     path: PathBuf,
@@ -392,6 +400,7 @@ async fn run_adhoc(
     system: String,
     username: Option<String>,
     mode: sync_run::RunMode,
+    login: Login<'_>,
 ) -> Result<()> {
     let cfg = config::WaystoneConfig::load()?;
     let target = cli_target(&cfg, &path, &adapter, &system);
@@ -402,11 +411,12 @@ async fn run_adhoc(
         mode,
         username,
         false,
+        login,
     )
     .await
 }
 
-async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
+async fn run_sync(dry_run: bool, target_name: Option<String>, login: Login<'_>) -> Result<()> {
     let mut cfg = config::WaystoneConfig::load()?;
     if cfg.targets.is_empty() {
         anyhow::bail!(
@@ -424,7 +434,16 @@ async fn run_sync(dry_run: bool, target_name: Option<String>) -> Result<()> {
         ),
     };
     let targets = std::mem::take(&mut cfg.targets);
-    run_planned(cfg, targets, sel, sync_run::RunMode::Sync, None, dry_run).await
+    run_planned(
+        cfg,
+        targets,
+        sel,
+        sync_run::RunMode::Sync,
+        None,
+        dry_run,
+        login,
+    )
+    .await
 }
 
 /// Plan + (unless `dry_run`) execute through the shared engine; exits 1 when any item failed.
@@ -436,8 +455,9 @@ async fn run_planned(
     mode: sync_run::RunMode,
     username: Option<String>,
     dry_run: bool,
+    login: Login<'_>,
 ) -> Result<()> {
-    let session = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
+    let session = cli_session::open(&cfg, username, login.store, login.prompt).await?;
     let backups_root = helpers::default_backups_root()?;
     // Held until the run ends: the app or `waystone watch` must not write the same saves.
     let _lock = if dry_run {
@@ -596,7 +616,7 @@ async fn online_config() -> Result<config::WaystoneConfig> {
 
 async fn run(cli: Cli) -> Result<()> {
     // watch logs to stdout too: its output is the service's journal.
-    let echo = matches!(cli.command, Commands::Watch { .. });
+    let echo = matches!(cli.command, Commands::Watch);
     match config::WaystoneConfig::config_dir().and_then(|d| logging::init(&d, echo)) {
         Ok(p) => log::info!(
             "[app] waystone v{APP_VERSION} ({APP_TARGET}) cli start; log={}",
@@ -604,6 +624,14 @@ async fn run(cli: Cli) -> Result<()> {
         ),
         Err(e) => eprintln!("warning: file logging disabled: {e:#}"),
     }
+
+    let no_keychain = cli.no_keychain;
+    let store = keychain::store(no_keychain);
+    let prompt = cli_session::prompt_for(no_keychain);
+    let login = Login {
+        store: store.as_ref(),
+        prompt: &prompt,
+    };
 
     match cli.command {
         Commands::Init {
@@ -616,15 +644,9 @@ async fn run(cli: Cli) -> Result<()> {
             let cfg = config::WaystoneConfig::load()?;
             let user = cli_session::init_user(&cfg, &server, user)?;
             cli_session::ensure_online(&server).await?;
-            let (cfg, chosen) = cli_session::init_with(
-                cfg,
-                &server,
-                username,
-                user,
-                &keychain::OsKeychain,
-                &cli_session::prompt_secret,
-            )
-            .await?;
+            let (cfg, chosen) =
+                cli_session::init_with(cfg, &server, username, user, login.store, login.prompt)
+                    .await?;
             cfg.save()?;
             log::info!("[session] cli init done for {shown} (user {})", chosen.slug);
             println!("Connected to {shown}");
@@ -635,12 +657,7 @@ async fn run(cli: Cli) -> Result<()> {
 
         Commands::Users => {
             let cfg = online_config().await?;
-            let users = cli_session::list_users_with(
-                &cfg,
-                &keychain::OsKeychain,
-                &cli_session::prompt_secret,
-            )
-            .await?;
+            let users = cli_session::list_users_with(&cfg, login.store, login.prompt).await?;
             for line in cli_session::user_lines(&users, cfg.user.as_ref()) {
                 println!("{line}");
             }
@@ -649,13 +666,8 @@ async fn run(cli: Cli) -> Result<()> {
 
         Commands::User { name } => {
             let mut cfg = online_config().await?;
-            let chosen = cli_session::choose_user_with(
-                &cfg,
-                &name,
-                &keychain::OsKeychain,
-                &cli_session::prompt_secret,
-            )
-            .await?;
+            let chosen =
+                cli_session::choose_user_with(&cfg, &name, login.store, login.prompt).await?;
             cfg.user = Some(chosen.clone());
             cfg.save().inspect_err(|e| {
                 log::warn!("[user] saving config after the user switch failed: {e:#}");
@@ -670,23 +682,48 @@ async fn run(cli: Cli) -> Result<()> {
             adapter,
             system,
             username,
-        } => run_adhoc(source, adapter, system, username, sync_run::RunMode::Push).await,
+        } => {
+            run_adhoc(
+                source,
+                adapter,
+                system,
+                username,
+                sync_run::RunMode::Push,
+                login,
+            )
+            .await
+        }
 
         Commands::Pull {
             dest,
             adapter,
             system,
             username,
-        } => run_adhoc(dest, adapter, system, username, sync_run::RunMode::Pull).await,
+        } => {
+            run_adhoc(
+                dest,
+                adapter,
+                system,
+                username,
+                sync_run::RunMode::Pull,
+                login,
+            )
+            .await
+        }
 
-        Commands::Sync { dry_run, target } => run_sync(dry_run, target).await,
+        Commands::Sync { dry_run, target } => run_sync(dry_run, target, login).await,
 
-        Commands::Watch { no_keychain } => watch::run(no_keychain).await,
+        Commands::Watch => watch::run(store).await,
 
         Commands::Source { action } => run_source(action),
 
+        Commands::Logout if no_keychain => {
+            log::info!("[session] logout with the keychain disabled: nothing to clear");
+            println!("Keychain disabled (--no-keychain / WAYSTONE_NO_KEYCHAIN): nothing to clear.");
+            Ok(())
+        }
         Commands::Logout => {
-            keychain::clear_session(&keychain::OsKeychain)?;
+            keychain::clear_session(login.store)?;
             println!("Logged out (keychain session cleared).");
             Ok(())
         }
@@ -740,7 +777,7 @@ async fn run(cli: Cli) -> Result<()> {
                     let target = cli_target(&cfg, &source, &adapter, &system);
                     let cli_session::CliSession {
                         blocking: blocking_dav,
-                    } = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
+                    } = cli_session::open(&cfg, username, login.store, login.prompt).await?;
 
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         let saves = helpers::load_target_saves(&target)?;
@@ -779,7 +816,7 @@ async fn run(cli: Cli) -> Result<()> {
                     let target = cli_target(&cfg, &dest, &adapter, &system);
                     let cli_session::CliSession {
                         blocking: blocking_dav,
-                    } = cli_session::open(&cfg, username, &keychain::OsKeychain).await?;
+                    } = cli_session::open(&cfg, username, login.store, login.prompt).await?;
                     let safety_backup = cfg.safety_backup;
                     // Held until the restore ends (see `run_planned`).
                     let _lock = sync_lock_for_writing()?;
@@ -912,8 +949,7 @@ mod tests {
     }
 
     fn parse(args: &[&str]) -> Result<Commands, clap::Error> {
-        Cli::try_parse_from(std::iter::once("waystone").chain(args.iter().copied()))
-            .map(|c| c.command)
+        parse_cli(args).map(|c| c.command)
     }
 
     #[test]
@@ -977,27 +1013,42 @@ mod tests {
         ));
     }
 
+    /// The whole `Cli`, blind to a WAYSTONE_NO_KEYCHAIN the test process may have.
+    fn parse_cli(args: &[&str]) -> Result<Cli, clap::Error> {
+        use clap::{CommandFactory, FromArgMatches};
+        let cmd = Cli::command().mut_arg("no_keychain", |a| a.env(None));
+        let m =
+            cmd.try_get_matches_from(std::iter::once("waystone").chain(args.iter().copied()))?;
+        Cli::from_arg_matches(&m)
+    }
+
     #[test]
-    fn watch_parses_with_and_without_the_keychain() {
+    fn no_keychain_is_a_flag_of_every_command() {
+        for args in [
+            &["--no-keychain", "sync"][..],
+            &["sync", "--no-keychain"],
+            &["watch", "--no-keychain"],
+            &["init", "--server", "u", "--no-keychain"],
+        ] {
+            let cli = parse_cli(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            assert!(cli.no_keychain, "{args:?}");
+        }
+        assert!(!parse_cli(&["sync"]).unwrap().no_keychain);
         assert!(matches!(
-            parse(&["watch"]),
-            Ok(Commands::Watch { no_keychain: false })
-        ));
-        assert!(matches!(
-            parse(&["watch", "--no-keychain"]),
-            Ok(Commands::Watch { no_keychain: true })
+            parse_cli(&["watch"]).unwrap().command,
+            Commands::Watch
         ));
     }
 
     #[test]
     fn the_no_keychain_variable_is_read_as_a_boolean() {
         use clap::CommandFactory;
-        let watch = Cli::command();
-        let watch = watch.find_subcommand("watch").unwrap();
-        let arg = watch
+        let cli = Cli::command();
+        let arg = cli
             .get_arguments()
             .find(|a| a.get_id() == "no_keychain")
             .unwrap();
+        assert!(arg.is_global_set());
         assert_eq!(
             arg.get_env(),
             Some(std::ffi::OsStr::new("WAYSTONE_NO_KEYCHAIN"))

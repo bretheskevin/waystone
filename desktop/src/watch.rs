@@ -8,7 +8,7 @@ use crate::auto_sync::{AutoSync, AutoSyncHost};
 use crate::cli;
 use crate::cli_session;
 use crate::config::{CONFIG_FILE_NAME, WaystoneConfig};
-use crate::keychain::{NoKeychain, OsKeychain, SecretStore};
+use crate::keychain::SecretStore;
 use crate::sources;
 use crate::sync_lock::{self, SyncLock};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -280,7 +280,7 @@ fn handle_signals(auto: Arc<AutoSync>) -> tokio::task::JoinHandle<()> {
 
 /// `waystone watch`: a full sync at start, then pushes changed saves until stopped. Err: a fatal
 /// problem (no server, missing or wrong credentials); offline is retried.
-pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
+pub async fn run(store: Box<dyn SecretStore>) -> anyhow::Result<()> {
     let config_dir = WaystoneConfig::config_dir()?;
     // Before the first load: an edit made from then on waits in the channel for the reloader.
     let (tx, rx) = mpsc::channel(1);
@@ -288,9 +288,8 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
     let cfg = WaystoneConfig::load()?;
     let server = redact_userinfo(cli_session::require_server(&cfg)?);
     log::info!(
-        "[sync] watch start: {} source(s), server {server}, keychain {}",
-        cfg.targets.len(),
-        if no_keychain { "off" } else { "on" }
+        "[sync] watch start: {} source(s), server {server}",
+        cfg.targets.len()
     );
     log::info!(
         "[sync] watch: the auto_sync setting ({}) is the app's; watch syncs regardless",
@@ -303,11 +302,6 @@ pub async fn run(no_keychain: bool) -> anyhow::Result<()> {
         );
     }
     let auto = AutoSync::new();
-    let store: Box<dyn SecretStore> = if no_keychain {
-        Box::new(NoKeychain)
-    } else {
-        Box::new(OsKeychain)
-    };
     let targets = cfg.targets.clone();
     let host = Arc::new(CliHost {
         auto: auto.clone(),
@@ -415,7 +409,7 @@ mod tests {
             auto: AutoSync::new(),
             config: Mutex::new(cfg),
             session: Mutex::new(session),
-            store: Box::new(NoKeychain),
+            store: Box::new(crate::keychain::NoKeychain),
             config_dir: std::env::temp_dir(),
         }
     }
